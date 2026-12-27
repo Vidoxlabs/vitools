@@ -69,7 +69,7 @@ metadata:
 | `YT_OUTPUT_PATH_UNSAFE` | 2 | Output targets a blocked folder, escapes the workspace, or the workspace is a root/home folder | Write inside the workspace, set `YT_MD_WORKSPACE`, or pass `--allow-external-output` |
 | `YT_VIDEO_UNAVAILABLE` | 3 | Private, deleted, members-only, or geo-blocked video | Confirm the video is public and reachable |
 | `YT_CAPTIONS_UNAVAILABLE` | 4 | No caption track matched (and `max_tier="captions"`) | Retry with `max_tier="asr"` or `allow_translation=True` |
-| `YT_IP_BLOCKED` | 5 | YouTube blocked the request IP | Set `YT_MD_WEBSHARE_USER/PASS` or `YT_MD_PROXY_URL`; never use account cookies |
+| `YT_IP_BLOCKED` | 5 | YouTube blocked the request IP (per-IP, usually temporary) | **Stop the batch — do not retry immediately** (each retry adds load and can extend the block). Wait and resume later, or set `YT_MD_WEBSHARE_USER/PASS` or `YT_MD_PROXY_URL` and verify with `yt_doctor` (`proxy_configured`). The ASR fallback also needs YouTube, so it usually fails too. Never use account cookies |
 | `YT_MISSING_FFMPEG` | 6 | ffmpeg absent when audio extraction is needed | Install ffmpeg, then re-run |
 | `YT_MISSING_JS_RUNTIME` | 6 | No deno/node/qjs/bun for yt-dlp challenge solving | Install deno (recommended) or node |
 | `YT_ASR_NOT_INSTALLED` | 6 | Captions unavailable with `max_tier="asr"`, but the `[asr]` speech extra is absent; raised BEFORE any audio download | Install the extra with the exact command in the remediation (the `uvx --from "vitools-yt-md[asr] @ …"` form), then re-run; `yt_doctor` reports `asr.status` + `fix_command` |

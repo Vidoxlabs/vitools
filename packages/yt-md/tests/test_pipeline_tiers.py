@@ -320,7 +320,10 @@ def test_asr_not_installed_fails_fast_before_any_download(workspace: Path) -> No
 
 
 def test_asr_not_installed_also_covers_ip_blocked_fallback(workspace: Path) -> None:
-    """IP-blocked captions with max_tier=asr take the same ASR fallback path."""
+    """Behavior changed by the 2026-12-27 owner report fix: an IP block is the
+    root cause and is surfaced as YT_IP_BLOCKED (exit 5) with the missing-extra
+    detail chained in the message — installing the extra would not help until
+    the block clears. The no-download guarantee is preserved and asserted."""
     captions = FakeCaptionProvider(error=YtMdError.ip_blocked("blocked"))
     media = FakeMediaExtractor(metadata=make_metadata())
     asr = FakeWhisperBackend(result=make_asr_result(), status="not_installed")
@@ -328,9 +331,10 @@ def test_asr_not_installed_also_covers_ip_blocked_fallback(workspace: Path) -> N
         make_transcriber(workspace, captions, media, asr).transcribe(
             TranscribeOptions(url_or_id=VIDEO_ID, output_dir="notes", max_tier="asr")
         )
-    assert excinfo.value.code == "YT_ASR_NOT_INSTALLED"
-    assert excinfo.value.exit_code == 6
-    assert media.audio_dirs == []
+    assert excinfo.value.code == "YT_IP_BLOCKED"
+    assert excinfo.value.exit_code == 5
+    assert "YT_ASR_NOT_INSTALLED" in excinfo.value.message
+    assert media.audio_dirs == [], "no audio download may be attempted"
 
 
 def test_captions_max_tier_unaffected_by_absent_speech(workspace: Path) -> None:
@@ -392,3 +396,34 @@ def test_unsupported_platform_keeps_existing_flow(workspace: Path) -> None:
         )
     assert excinfo.value.code == "YT_ASR_FAILED"
     assert excinfo.value.exit_code == 7
+
+
+def test_ip_blocked_root_cause_survives_failed_asr_fallback(workspace: Path) -> None:
+    """Owner report 2026-12-27: with max_tier="asr" an IP block must not be
+    masked by a generic fallback error — the user needs the block guidance."""
+    captions = FakeCaptionProvider(error=YtMdError.ip_blocked("blocked"))
+    media = FakeMediaExtractor(metadata=make_metadata())
+    asr = FakeWhisperBackend(error=YtMdError.asr_failed("audio download failed"))
+    with pytest.raises(YtMdError) as excinfo:
+        make_transcriber(workspace, captions, media, asr).transcribe(
+            TranscribeOptions(url_or_id=VIDEO_ID, output_dir="notes", max_tier="asr")
+        )
+    assert excinfo.value.code == "YT_IP_BLOCKED"
+    assert excinfo.value.exit_code == 5
+    assert "ASR fallback" in excinfo.value.message
+    assert "YT_ASR_FAILED" in excinfo.value.message
+
+
+def test_ip_blocked_root_cause_survives_missing_speech_extra(workspace: Path) -> None:
+    """With max_tier="asr" and no [asr] extra, an IP block is still the root
+    cause: installing the extra would not help until the block clears."""
+    captions = FakeCaptionProvider(error=YtMdError.ip_blocked("blocked"))
+    media = FakeMediaExtractor(metadata=make_metadata())
+    asr = FakeWhisperBackend(status="not_installed")
+    with pytest.raises(YtMdError) as excinfo:
+        make_transcriber(workspace, captions, media, asr).transcribe(
+            TranscribeOptions(url_or_id=VIDEO_ID, output_dir="notes", max_tier="asr")
+        )
+    assert excinfo.value.code == "YT_IP_BLOCKED"
+    assert excinfo.value.exit_code == 5
+    assert "YT_ASR_NOT_INSTALLED" in excinfo.value.message

@@ -84,3 +84,16 @@ def test_asr_install_command_stays_in_sync_with_vitool_manifest() -> None:
         f'#subdirectory={runtime["package_dir"]}" {mcp_binary}'
     )
     assert expected == ASR_EXTRA_INSTALL_COMMAND
+
+
+def test_ip_blocked_remediation_tells_the_user_to_stop_retrying() -> None:
+    """Owner report 2026-12-27: an agent retried a blocked IP across a link
+    batch. The remediation must say to stop, why, and what actually helps."""
+    remediation = DEFAULT_REMEDIATIONS["YT_IP_BLOCKED"]
+    assert "Do not retry immediately" in remediation
+    assert "per-IP" in remediation
+    assert "YT_MD_WEBSHARE_USER" in remediation and "YT_MD_PROXY_URL" in remediation
+    assert "yt-md doctor" in remediation
+    assert "stop" in remediation.lower()
+    assert "batch" in remediation.lower()
+    assert "cookies" in remediation

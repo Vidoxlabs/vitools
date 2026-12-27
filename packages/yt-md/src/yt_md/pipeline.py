@@ -277,6 +277,7 @@ class Transcriber:
         source_language = ""
         is_translated = False
         asr_model: str | None = None
+        caption_error: YtMdError | None = None
         try:
             caption = self._captions.fetch_captions(
                 video_id, options.languages, options.allow_translation
@@ -291,6 +292,7 @@ class Transcriber:
                 exc.code in ("YT_CAPTIONS_UNAVAILABLE", "YT_IP_BLOCKED")
                 and options.max_tier == "asr"
             ):
+                caption_error = exc
                 warnings.append(f"captions unavailable ({exc.code}); falling back to local ASR")
             else:
                 raise
@@ -303,16 +305,37 @@ class Transcriber:
             # "unsupported_platform" (Intel macOS) keeps the existing flow: the
             # backend raises YT_ASR_FAILED with the platform explanation.
             if options.max_tier == "asr" and self._asr.speech_status() == "not_installed":
-                raise YtMdError.asr_not_installed(
+                fallback_exc = YtMdError.asr_not_installed(
                     "captions are unavailable and the [asr] speech extra is not "
                     "installed, so the local ASR fallback cannot run; no audio "
                     "was downloaded"
                 )
-            with self._media.audio_session(video_id) as wav_path:
-                # Language hint is deliberately None: auto-detection avoids
-                # transcribing audio in a wrong hinted language (recorded in
-                # docs/decisions.md).
-                asr = self._asr.transcribe(wav_path, options.whisper_model, None)
+                if caption_error is not None and caption_error.code == "YT_IP_BLOCKED":
+                    # Owner report 2026-12-27: never mask an IP block behind a
+                    # fallback error — the block is the root cause and the
+                    # actionable one (installing the extra would not help yet).
+                    raise YtMdError.ip_blocked(
+                        "YouTube blocked the caption request and the ASR fallback "
+                        f"could not run ({fallback_exc.code}: {fallback_exc.message})"
+                    ) from fallback_exc
+                raise fallback_exc
+            try:
+                with self._media.audio_session(video_id) as wav_path:
+                    # Language hint is deliberately None: auto-detection avoids
+                    # transcribing audio in a wrong hinted language (recorded in
+                    # docs/decisions.md).
+                    asr = self._asr.transcribe(wav_path, options.whisper_model, None)
+            except YtMdError as fallback_exc:
+                if caption_error is not None and caption_error.code == "YT_IP_BLOCKED":
+                    # Owner report 2026-12-27: the audio download also needs
+                    # YouTube, so on a blocked IP it usually fails too — surface
+                    # the IP block (exit 5) with the fallback failure chained,
+                    # never a generic error that hides the root cause.
+                    raise YtMdError.ip_blocked(
+                        "YouTube blocked the caption request and the ASR fallback "
+                        f"could not run ({fallback_exc.code}: {fallback_exc.message})"
+                    ) from fallback_exc
+                raise
             segments = asr.segments
             tier = asr.tier
             asr_model = asr.model

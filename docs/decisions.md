@@ -1186,7 +1186,7 @@ changes). Each entry records the decision, the evidence, and a reverse path.
 
 ## 2026-12-27 (Round 2 M3 follow-up, branch `r2/m3-clients`)
 
-Fix for the automated review finding on PR #1 (Cursor Bugbot, Medium,
+Fix for the automated review finding on PR #1 (an automated review bot, Medium,
 Bug ID d9f7943e-05ef-4915-a1f4-da5d0954be87) against `clients.py`
 `isolated_env`.
 
@@ -1221,7 +1221,7 @@ Bug ID d9f7943e-05ef-4915-a1f4-da5d0954be87) against `clients.py`
   Windows-style real profile in the base env, so they fail on any host OS
   before the fix): `test_isolated_env_redirects_windows_profile_vars_on_every_os`
   and `test_isolated_env_redirects_windows_vars_with_posix_style_base`.
-  Before-fix output: both FAILED (`assert '/Users/real' == '.../client/home'`
+  Before-fix output: both FAILED (`assert '<real-profile>' == '.../client/home'`
   — the real profile path leaked through). After the fix: 31 passed in
   test_clients.py, 486 passed overall.
 - **Verification:** full local gate green (ruff check + format, mypy strict on

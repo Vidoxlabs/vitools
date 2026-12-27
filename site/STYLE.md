@@ -1,159 +1,117 @@
 # ViTools visual system (`site/STYLE.md`)
 
-Working name: **night museum exhibit**. Every generated picture shows one physical object on display in a dark, quiet room.
+**Direction A · Option 3: Vioxniv Personal Sister-Kit (Dual-Theme Parity).**
+
+Personal repositories under `Vioxniv/*` combine the live `https://vioxniv.com` identity (`Familjen Grotesk`, Nocturne / Editorial Daylight surfaces, personal cat-ear `V` monogram) with the open-source editorial discipline of `Vidoxlabs/videsign` (`brand/repo-banners/banners-spec.md`: flat geometric craft, uniform-stroke monoline glyphs, VWXYZ five-bar signature stripe seated on a `#121214` chip in light mode, zero glow or 3D chrome).
 
 ## Order of authority
 
 1. Task specification and contributor rules (`AGENTS.md`, `docs/decisions.md`).
-2. Live website code, tokens, and components at `https://vioxniv.com` (`public/css/tokens.css`, `DESIGN.md`).
-3. Public ViDesign rules in `Vidoxlabs/videsign` (`DESIGN.md`).
+2. Live `https://vioxniv.com` identity, tokens, and components (`public/css/tokens.css`, `DESIGN.md`, `public/favicon.svg`).
+3. Public `Vidoxlabs/videsign` design system and banner discipline (`DESIGN.md`, `brand/README.md`, `brand/repo-banners/banners-spec.md`).
 4. Taste.
 
-Where (2) and (3) disagree, the live site wins for web UI and diagrams.
+## Brand identity and signature stripe
 
-## Live site tokens and ViDesign reconciliation
+- **Mark:** Personal Vioxniv Nocturne cat-ear `V` monogram (`#11121a` tile, `#8b5cf6` rim, `#a78bfa` ears, `#f4f4f8` `V`). Do not redraw, approximate, or substitute Vidoxlabs Mark C on `Vioxniv/*` personal repositories.
+- **VWXYZ five-bar signature stripe** (left to right, official order, `28×5` pills, `rx="2.5"`, `3px` gap, `152px` total width):
+  - Violet `#8B5CF6`
+  - Wisteria `#B4A7F2`
+  - Xylia `#D92B3A`
+  - Yarrow `#F0A020`
+  - Zinnia `#E13D9E`
+- **Contrast rules:**
+  - **Light-mode chip:** Wisteria (`#B4A7F2`) and Yarrow (`#F0A020`) are ~2.01:1 on light surfaces (below the 3:1 WCAG 1.4.11 non-text floor). On every light surface, seat the five-bar stripe inside a `#121214` pill chip (`x="-8" y="-6" width="168" height="17" rx="4"`).
+  - **Violet text rule:** White on `#8B5CF6` is 4.23:1 (fails normal text). Never set normal-size text on `#8B5CF6`.
+  - **Xylia rule:** Never set `#D92B3A` as text and never use it alone; it appears only as one bar of the five-bar stripe.
+  - **Neutral mixing rule:** On web CSS, use `color-mix(in oklab, ...)` rather than `in oklch` when mixing low-chroma neutrals to avoid powerless-hue tinting in Chromium.
 
-Exact values read from `https://vioxniv.com` (`public/css/tokens.css`, checked 2026-12-27). Hex equivalents are converted from sRGB-gamut OKLCH.
+## Tokens (Nocturne dark and Editorial Daylight light)
 
 ### Dark theme (`Nocturne`, default)
 
-| Token | Value | sRGB hex | Use |
+| Role | Token / source | Hex | Use |
 | :-- | :-- | :-- | :-- |
-| `--bg-recessed` | `oklch(0.125 0.012 275)` | `#05060B` | Recessed bands and code frames |
-| `--bg-primary` | `oklch(0.145 0.014 275)` | `#080A10` | Page canvas |
-| `--bg-elevated` | `oklch(0.185 0.016 275)` | `#10121A` | Elevated cards and diagram boxes |
-| `--bg-floating` | `oklch(0.220 0.018 275)` | `#181A23` | Popovers and hover states |
-| `--text-primary` | `oklch(0.965 0.006 275)` | `#F2F3F8` | Headings and primary body copy |
-| `--text-secondary` | `oklch(0.760 0.014 275)` | `#AEB1BA` | Supporting prose and captions |
-| `--text-muted` | `oklch(0.640 0.014 275)` | `#898C95` | Subtle metadata and labels |
-| `--border-subtle` | `oklch(0.265 0.016 275)` | `#23252D` | Dividers and bordered figure frames |
-| `--border-strong` | `oklch(0.355 0.022 275)` | `#383B48` | Emphasized outlines and arrows |
-| `--accent-brand` | `oklch(0.560 0.230 292.7)` | `#7F49EC` | Primary buttons and key accents |
-| `--accent-focus` | `oklch(0.660 0.220 292.7)` | `#9B6EFF` | Focus rings and active diagram step |
-| `--accent-text` | `oklch(0.780 0.160 292.7)` | `#BCA2FF` | Accent labels on dark surfaces |
-| `--state-asks` | `oklch(0.815 0.145 78)` | `#F6B645` | "Needs approval / partial" status |
-| `--state-runs` | `oklch(0.790 0.155 162)` | `#3FD99C` | "Tested / passing" status |
+| Banner field | `brand-field-dark` | `#121214` | GitHub README dark banner (`1280×320`) |
+| Recessed surface | `--bg-recessed` | `#05060B` | Recessed bands and code frames |
+| Primary canvas | `--bg-primary` | `#080A10` | Cover, spot, and diagram outer canvas |
+| Elevated plate | `--bg-elevated` | `#10121A` | Rounded plates and cards |
+| Floating surface | `--bg-floating` | `#181A23` | Solid motif blocks inside plates |
+| Primary ink | `--text-primary` | `#F2F3F8` | Titles, glyphs (`#F7F7F5` on banner), headings (>16:1) |
+| Secondary ink | `--text-secondary` | `#AEB1BA` | Taglines and mono sub-labels (>8.5:1 on `#10121A`) |
+| Control / line border | `--border-control` | `#656876` | Meaningful diagram borders and connectors (>= 3:1) |
+| Accent rule | `--accent-brand` | `#7F49EC` | Flat surgical seam or top rule (never a glow) |
+| Accent text | `--accent-text` | `#BCA2FF` | Text accent labels on dark surfaces |
 
-### Light theme (`Editorial Daylight`, `[data-theme="light"]`)
+### Light theme (`Editorial Daylight`)
 
-| Token | Value | sRGB hex | Use |
+| Role | Token / source | Hex | Use |
 | :-- | :-- | :-- | :-- |
-| `--bg-recessed` | `oklch(0.942 0.008 275)` | `#EAEBF1` | Recessed bands and code frames |
-| `--bg-primary` | `oklch(0.968 0.006 275)` | `#F3F4F9` | Page canvas |
-| `--bg-elevated` | `oklch(1.000 0 0)` | `#FFFFFF` | Elevated cards and diagram boxes |
-| `--bg-floating` | `oklch(0.928 0.009 275)` | `#E5E7ED` | Popovers and hover states |
-| `--text-primary` | `oklch(0.185 0.018 275)` | `#10121B` | Headings and primary body copy |
-| `--text-secondary` | `oklch(0.385 0.018 275)` | `#41434E` | Supporting prose and captions |
-| `--text-muted` | `oklch(0.480 0.016 275)` | `#5B5D67` | Subtle metadata and labels |
-| `--border-subtle` | `oklch(0.865 0.010 275)` | `#D0D2D9` | Dividers and bordered figure frames |
-| `--border-strong` | `oklch(0.755 0.016 275)` | `#ACAFBA` | Emphasized outlines and arrows |
-| `--accent-brand` | `oklch(0.460 0.240 292.7)` | `#6519CE` | Primary buttons and key accents |
-| `--accent-text` | `oklch(0.440 0.235 292.7)` | `#5F11C4` | Accent labels on light surfaces |
-| `--state-asks` | `oklch(0.440 0.120 68)` | `#7C4200` | "Needs approval / partial" status |
-| `--state-runs` | `oklch(0.400 0.120 162)` | `#005A33` | "Tested / passing" status |
+| Banner field | `brand-field-light` | `#F7F7F5` | GitHub README light banner (`1280×320`) |
+| Recessed surface | `--bg-recessed` | `#EAEBF1` | Recessed bands and code frames |
+| Primary canvas | `--bg-primary` | `#F3F4F9` | Cover, spot, and diagram outer canvas |
+| Elevated plate | `--bg-elevated` | `#FFFFFF` | Rounded plates and cards |
+| Primary ink | `--text-primary` | `#10121B` | Titles, glyphs (`#121214` on banner), headings (>17:1) |
+| Secondary ink | `--text-secondary` | `#41434E` | Taglines and mono sub-labels (>9.5:1 on `#FFFFFF`) |
+| Control / line border | `--border-control` | `#7D808B` | Meaningful diagram borders and connectors (>= 3:1) |
+| Accent rule | `--accent-brand` | `#6519CE` | Flat surgical seam or top rule (never a glow) |
+| Accent text | `--accent-text` | `#5F11C4` | Text accent labels on light surfaces |
 
-### Typography, radii, and shadows
+### Typography
 
-- Sans font: `"Familjen Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif` (body weight `430`, strong `590`, title `680`, heading tracking `-0.015em`, sentence case).
-- Mono font: `ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace` (commands, slugs, flags, small identifiers).
-- Radii: `--radius-sm: 0.375rem` (6 px), `--radius-md: 0.625rem` (10 px), `--radius-pill: 999rem`.
-- Figure shadow: `--shadow-cover` (`0 1px 0 oklch(1 0 0 / 0.04) inset, 0 18px 40px oklch(0 0 0 / 0.45)` on dark; softer cool shadow on light).
+- **Sans:** `"Familjen Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif` (body weight `430`, strong `590`, title `680`, heading tracking `-0.015em` to `-0.02em`, sentence case).
+- **Mono:** `ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace` (only real code names, slugs, flags, identifiers).
 
-### Conflicts between live site and ViDesign (`Vidoxlabs/videsign/DESIGN.md`)
+## Dual-theme parity and accessibility rules
 
-| Area | Live site (`vioxniv.com`) | ViDesign (`DESIGN.md`) | Resolution |
-| :-- | :-- | :-- | :-- |
-| Font family | `Familjen Grotesk` + system monospace | `Geist` + `Geist Mono` | **Live site wins** for web pages and SVG diagrams. |
-| Surface tokens | OKLCH hue 275 (`#080A10`/`#10121A` dark; `#F3F4F9`/`#FFFFFF` light) | Legacy hex (`#0A0A0E`/`#12121A`/`#1C1C24` dark; `#F8F9FA` light) and ADR-027/029 chroma ramp | **Live site wins** for web pages and SVG diagrams. Generated exhibit prompts keep `#0A0A0E` fading to `#12121A`, which sits cleanly inside the live site's dark bordered figure frames. |
-| Violet accent steps | OKLCH hue 292.7 (`#7F49EC`/`#743ADE` dark; `#6519CE` light) | `#8B5CF6` / `#6D28D9` / `#5B21B6` | **Live site wins** for UI and SVG tokens. Generated exhibit prompts specify `#8B5CF6` as the violet light accent (same hue family `292.7`). |
-| Card framing | Borderless stepped tonal cards for prose; dark bordered rounded frames (`--radius-md`, `--border-subtle`, `--shadow-cover`) for dark visuals | Mixed thin-border cards | Use borderless stepped tonal surfaces for prose and dark bordered rounded frames for generated visuals in **both** themes. |
-| Generated image rules | None | None | Defined in this document (`site/STYLE.md`). |
+- **Zero layout shift:** Every dark/light pair shares byte-identical `viewBox`, `width`, `height`, coordinates, font sizes, and glyph placement. Only fills, strokes, and the light-mode `#121214` five-bar chip differ.
+- **No generic AI chrome:** No glow, gradients, 3D renders, smoked glass, drop shadows, dot-grid or noise textures, `01`/`02`/`03` counter numbers, all-caps eyebrow labels, or glowing highlighted step cards.
+- **Contrast floors:** Text `>= 4.5:1` (WCAG 1.4.3); meaningful UI borders, diagram boxes, and arrows `>= 3:1` (WCAG 1.4.11). Never rely on `#23252D` alone for meaningful boundaries.
+- **Forced Colors Mode:** Every SVG includes `@media (forced-colors: active)` mapping surfaces to `Canvas`, inks/strokes/glyphs to `CanvasText`, and surgical accent rules to `Highlight`.
+- **Clean standalone SVGs:** Explicit `viewBox`, `width`, `height`, `role="img"`, `aria-labelledby`, non-empty `<title>` and `<desc>`, zero `<script>`, zero inline `on*=` event handlers, zero external URLs or font fetches.
 
 ## Picture-type decision table
 
-Choose the asset type by what the reader must learn. This rule overrides style.
-
 | The reader needs | Use | Made by |
 | :-- | :-- | :-- |
-| A feeling for what the tool is | Cover or small spot picture | Built-in image tool |
-| How data moves, what happens in which order, what connects to what | Diagram | Hand-written SVG with real text |
-| What it looks like in use | Real terminal output or real screenshot captured from a run | The tool itself |
+| Repo identity and at-a-glance summary | Dual-theme README banner (`1280×320` SVG pair) | Hand-constructed SVG |
+| Visual framing for a tool or overview guide | Dual-theme cover (`1280×720` 16:9 SVG pair) | Hand-constructed flat geometric SVG |
+| Small iconographic concept marker | Dual-theme spot glyph (`512×512` 1:1 SVG pair) | Hand-constructed 64u monoline SVG |
+| Flow, order, or architecture | Dual-theme diagram (`1120×340` SVG pair) | Hand-constructed SVG with real text |
+| What it looks like in use | Real terminal output or screenshot | Captured from a real run |
 | Exact options, limits, and errors | HTML or Markdown table | Generated from repository data |
 
-No generated picture may carry information that the reader needs, and no generated picture may imitate a terminal, an app, or a diagram. All labels are real text in HTML, Markdown, or SVG.
+## Asset specifications
 
-## The look: night museum exhibit
+| Asset | Dimensions | Grid / geometry rules |
+| :-- | :-- | :-- |
+| README banner (`banner-{dark,light}.svg`) | `1280×320` (4:1) | `80px` side margin; Vioxniv mark (`62px`), title (`60px`), tagline (`22px`, no terminal period), five-bar stripe; `190px` monoline glyph on the right. |
+| Tool cover (`cover-{dark,light}.svg`) | `1280×720` (16:9) | Outer canvas + rounded plate (`rx="18"`, `1.5px` `--border-control` stroke); left editorial block (`56px` mark, `64px` title, `25px` two-line tagline, five-bar); right flat geometric motif with one surgical `#7F49EC`/`#6519CE` rule. |
+| Spot glyph (`spot-*-{dark,light}.svg`) | `512×512` (1:1) | `64×64` unit grid with `6u` inset, uniform stroke `1.6u` (`1/40` of square), round caps and joins, single ink (`#F2F3F8` dark / `#10121B` light), rendered at `256px` with label below. |
+| Pipeline diagram (`how-it-works-{dark,light}.svg`) | `1120×340` | Four equal-width horizontal stage cards (`228×166`, `36px` gap, `>= 3:1` borders and arrows), flat violet top accent rule on the primary stage (`Compile` for ViTools, `Captions first` for `yt-md`), single-row chip strip below. |
+| Social card (`social-dark.png`) | `1200×630` | Composed dark Nocturne OpenGraph PNG rendered from standalone SVG with zero metadata chunks (`< 100 KB`): Vioxniv mark, real `Familjen Grotesk` title and tagline, VWXYZ five-bar stripe, and flat tool motif. |
+| Plugin / package icon (`logo.png`) | `512×512` (1:1 RGBA PNG) | Opaque Nocturne `#10121A` plate with subtle `#656876` rounded frame (`rx="44"`, inset `24px`) and crisp flat tool/brand motif (`brand_color = "#7F49EC"`), zero text, zero glow, `< 100 KB`, zero metadata chunks. |
+| Antigravity icon (`logo-antigravity.png`) | `512×512` (1:1 RGBA PNG) | Same flat Nocturne emblem inside a `412×412` rounded tile (`rx="72"`, `#7F49EC` rim) centered over a `50px` (~10%) fully transparent margin (`rgba(0,0,0,0)`). |
 
-- **Background:** near-black `#0A0A0E` fading softly and evenly to `#12121A`. No scenery, grid, dots, stars, circuit boards, room reflections, or floating particles.
-- **Subject:** one clear physical object or one simple arrangement representing what the tool does.
-- **Materials:** matte charcoal graphite, dark smoked glass, and crisp pale warm-white paper.
-- **Light:** one soft diffused key light from the upper left, plus one violet accent `#8B5CF6` marking the single part that matters. Violet covers no more than about 10% of the frame.
-- **Camera:** three-quarter view from slightly above, fixed 50mm studio product focal length, sharp focus, subject filling roughly 60% of the frame with calm space around every edge.
-- **Both themes:** use the exact same dark picture in both dark and light site themes, inside the site's bordered rounded figure frame (matching how product screenshots appear on `https://vioxniv.com`).
-- **Never:** words, letters, numbers, typography, labels, symbols, fake interfaces, terminals, logos, brand marks, people, hands, robots, glowing brains, neon city scenes, lens flare, rainbow gradients, or new versions of existing mascot or companion characters.
+### Dual-theme HTML / README embedding
 
-## Fixed prompt template
+Use `<picture>` with `prefers-color-scheme: dark` and set explicit `width` and `height` to prevent layout shift. On `vioxniv.com`, set `fetchpriority="high"` (and never `loading="lazy"`) on the single hero/LCP visual above the fold, and `loading="lazy"` on below-the-fold visuals.
 
-Only `{SUBJECT}` and `{VIOLET_MARK}` change between pictures. Copy the rest verbatim.
-
-```text
-Minimal studio still-life photograph styled as a night museum exhibit in a dark, quiet room.
-Background: solid near-black #0A0A0E fading softly and evenly to #12121A behind the object, completely empty with no scenery, grid, dots, stars, circuit boards, reflections of a room, or floating particles.
-Subject: {SUBJECT}
-Materials: matte charcoal graphite, dark smoked glass, and crisp pale warm-white paper.
-Lighting: one soft diffused key light from the upper left casting gentle grounded shadows, plus a single restrained violet (#8B5CF6) accent glow covering no more than 10% of the frame that marks {VIOLET_MARK}.
-Camera: three-quarter view from slightly above, fixed 50mm studio product focal length, sharp focus across the object, the object centered and filling about 60% of the frame with generous calm dark space around all edges.
-Strictly forbidden: any words, letters, numbers, typography, labels, symbols, fake interfaces, terminals, logos, brand marks, people, hands, robots, glowing brains, neon cities, lens flare, or rainbow gradients.
+```html
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/visuals/vitools/banner-dark.svg">
+  <img src="site/visuals/vitools/banner-light.svg" alt="ViTools banner: ..." width="1280" height="320">
+</picture>
 ```
 
-## Anchors and reference reuse
+## Manifest and packaging isolation
 
-1. Generate the four anchor pictures first: `vitools/cover.webp`, `yt-md/cover.webp`, `vitools/spot-sync.webp`, and `yt-md/spot-boundary.webp`.
-2. Approve the two cover anchors first, then pass approved anchor file paths as reference images when generating the spot anchors and every later tool picture.
-3. Compare candidates side by side on a single contact sheet against real dark and light site screenshots.
+- `site/visuals/manifest.json` records every file under `site/visuals/` with `path`, `tool`, `type` (`banner`, `cover`, `spot`, `diagram`, `screenshot`, `social`), `theme` (`dark`, `light`, `adaptive`), `alt`, `sha256`, `size_bytes`, `width`, `height`, `date`, and `how_made`.
+- Nothing under `site/` may enter built wheels (`packages/*/pyproject.toml`) or generated plugins (`plugins/**`).
+- `vitools site export` enforces manifest coverage, non-empty `alt` text, exact SHA-256/size checks, SVG `<title>`/`<desc>`/no-script/no-external-ref checks, zero symlinks, and strict privacy scans.
 
-## File, diagram, and metadata rules
+## Design evolution
 
-- **Generated raster files:** stored under `site/visuals/<tool>/` as WebP, `1600` px on the long side, at most `300,000` bytes (300 KB). Covers are `16:9` (`1600×900`). Spots are `1:1` (`1600×1600`).
-- **Diagrams:** hand-written SVG under `site/visuals/<tool>/` with `<title>`, `<desc>`, real text, CSS custom properties (or `currentColor`) supporting both dark and light themes via `@media (prefers-color-scheme: light)` and `[data-theme="light"]`, zero `<script>` elements, zero inline event handlers, and zero external URLs or references. Keep labels readable at small widths; the website renders a stacked variant at `320` px wide instead of shrinking tiny text.
-- **Social cards (`1200×630`):** composed by script from an approved cover plus real text. The image tool never draws text.
-- **Manifest:** `site/visuals/manifest.json` lists every file with `path`, `tool`, `type`, `alt`, `sha256`, `size_bytes`, `width`, `height`, `date`, and `how_made`. Generated entries also record the full `prompt`, `references`, `model` (or `"not shown"`), `attempts`, and 7-criterion `scores`.
-- **Metadata hygiene:** strip any personal or machine EXIF metadata (paths, usernames, hostnames, editor names). Do not strip provider AI watermarks or content credentials.
-- **Packaging isolation:** nothing under `site/` may ever enter built wheels (`packages/*/pyproject.toml`) or generated plugins (`plugins/**`).
-
-## Scoring rubric and QA checklist
-
-Score every candidate from 1 to 5 on all seven criteria:
-
-1. **Background** — smooth near-black `#0A0A0E` to `#12121A`, completely empty.
-2. **Light** — one soft upper-left key light with gentle grounded shadow.
-3. **Violet share** — restrained `#8B5CF6` accent marking the key feature, <= 10% of frame.
-4. **Camera** — three-quarter view from slightly above, ~50mm feel, ~60% subject fill, calm margins.
-5. **Material** — believable matte graphite, smoked glass, and pale paper.
-6. **Subject clarity** — readable silhouette and clear metaphor for what the tool does.
-7. **Absence of text** — zero letters, numbers, symbols, fake UI, warped shapes, extra objects, or brand lookalikes.
-
-Rules:
-- Any score below **4** triggers regeneration (at most 3 retries per picture; total budget < 60 generated images including rejects).
-- If a picture still fails after 3 retries, use a diagram or omit the picture.
-- Inspect every final WebP at **full size** and at **320 px wide**.
-
-## Accepted and rejected examples
-
-### Accepted M1 anchors (4 generated, 4 kept, 0 rejected; image model: `not shown`)
-
-| File | Aspect | Size | Scores (Bg / Light / Violet / Cam / Mat / Clarity / No-text) | Why accepted |
-| :-- | :-- | :-- | :-- | :-- |
-| `vitools/cover.webp` | 16:9 (`1600×900`) | 43.8 KB | 5 / 5 / 5 / 5 / 5 / 5 / 5 | One matte block enters a dark press and exits as six distinct shapes on a pale runner; tiny violet seam marks the split; zero text. |
-| `yt-md/cover.webp` | 16:9 (`1600×900`) | 35.6 KB | 5 / 5 / 5 / 4 / 5 / 5 / 5 | Continuous smoked-glass ribbon folds cleanly into crisp pale paper at a hairline violet crease; plinth sits slightly low (camera 4/5) but stays balanced at 320 px. |
-| `vitools/spot-sync.webp` | 1:1 (`1600×1600`) | 87.2 KB | 5 / 5 / 5 / 5 / 5 / 5 / 5 | Generated with both cover anchors as references; eight distinct smoked-glass tabs fan cleanly from one graphite spine with restrained violet accent. |
-| `yt-md/spot-boundary.webp` | 1:1 (`1600×1600`) | 81.0 KB | 5 / 5 / 5 / 5 / 5 / 5 / 5 | Generated with both cover anchors as references; crisp paper stack enclosed in a smoked-glass vitrine marked by a single top-edge violet hairline. |
-
-### Rejection triggers (apply to every future candidate)
-
-No M1 candidate required regeneration. Reject and regenerate any future candidate showing:
-
-- **Stray glyphs or fake UI** (score < 4 on *absence of text*) — e.g. engraved letters on a plinth, terminal lines on paper, or logo-like silhouettes.
-- **Over-lit violet wash** (score < 4 on *violet share*) — e.g. purple haze filling the background or exceeding ~10% of the frame.
-- **Busy backdrop** (score < 4 on *background*) — e.g. visible room walls, grids, starfields, dust particles, or lens flare.
-- **Drifting materials or camera** (score < 4 on *material* or *camera*) — e.g. chrome sci-fi objects, dramatic top-down/low-angle tilt, or tight crops touching frame edges.
+1. **M1 initial pass (superseded):** Explored four generated dark-studio 3D still-life renders ("night museum exhibit"; 4 images generated via the built-in image tool, model `not shown`, 0 rejected) plus a numbered pipeline SVG.
+2. **Brandkit alignment review:** Auditing against `Vidoxlabs/videsign` (`banners-spec.md`), `vioxniv.com`, and Modern Web Guidance flagged the mismatch between 3D glowing renders and the flat geometric brandkits, plus `01–04` counters, eyebrows, and `< 3:1` hairlines in the diagram.
+3. **Direction A · Option 3 locked in (current):** Explored three side-by-side 1440 px boards in Stitch (`projects/17941561038145128663`) and implemented **Option 3 — Dual-Theme Parity Board** as 12 crisp standalone production SVGs (dark + light pairs, 1.9–6.8 KB each, zero AI raster renders shipped).

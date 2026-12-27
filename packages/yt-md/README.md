@@ -1,5 +1,10 @@
 # yt-md (vitools-yt-md)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../site/visuals/yt-md/cover-dark.svg">
+  <img src="../../site/visuals/yt-md/cover-light.svg" alt="yt-md cover showing a film strip folding across a violet bridge into a crisp layered stack of Markdown note sheets, with the tagline Captions-first YouTube notes with explicit trust boundaries." width="1280" height="720">
+</picture>
+
 Tiered YouTube-to-Markdown transcription and Roblox dev research tool for
 ViTools. Captions-first via `youtube-transcript-api`, with local yt-dlp audio
 extraction and MLX Whisper / Faster-Whisper fallback when captions are

@@ -15,7 +15,7 @@
       "Read",
       "Write"
     ],
-    "brandColor": "#FF0033",
+    "brandColor": "#7F49EC",
     "logo": "./assets/logo.png",
     "defaultPrompt": [
       "Transcribe https://www.youtube.com/watch?v=dQw4w9WgXcQ into ./notes/transcripts",

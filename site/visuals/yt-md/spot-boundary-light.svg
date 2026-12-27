@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="yt-md-spot-boundary-light-title yt-md-spot-boundary-light-desc">
+  <title id="yt-md-spot-boundary-light-title">Untrusted transcript boundary (light theme)</title>
+  <desc id="yt-md-spot-boundary-light-desc">Monoline glyph showing a folded-corner Markdown note enclosed inside a protective boundary box.</desc>
+  <style>
+    .t-sans { font-family: "Familjen Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .t-mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
+    @media (forced-colors: active) {
+      .fc-canvas { fill: Canvas; }
+      .fc-plate { fill: Canvas; stroke: CanvasText; }
+      .fc-card { fill: Canvas; stroke: CanvasText; }
+      .fc-chip { fill: Canvas; stroke: CanvasText; }
+      .fc-ink { fill: CanvasText; }
+      .fc-muted { fill: CanvasText; }
+      .fc-accent-fill { fill: Highlight; }
+      .fc-accent-stroke { stroke: Highlight; }
+      .fc-line { stroke: CanvasText; }
+    }
+  </style>
+  <rect class="fc-canvas" x="0" y="0" width="512" height="512" fill="#F3F4F9"/>
+  <rect class="fc-plate" x="24" y="24" width="464" height="464" rx="16" fill="#FFFFFF" stroke="#7D808B" stroke-width="1.5"/>
+  <g transform="translate(128 96) scale(4)" fill="none" stroke="#10121B" class="fc-line" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="48" height="48" rx="4"/><path d="M18 16 H38 L46 24 V48 H18 Z"/><path d="M38 16 V24 H46"/><line x1="24" y1="31" x2="40" y2="31"/><line x1="24" y1="37" x2="40" y2="37"/><line x1="24" y1="43" x2="34" y2="43"/></g>
+  <line class="fc-line" x1="128" y1="388" x2="384" y2="388" stroke="#7D808B" stroke-width="1.5"/>
+  <text class="t-sans fc-ink" x="256" y="432" font-size="24" font-weight="590" text-anchor="middle" letter-spacing="-0.3" fill="#10121B">Untrusted transcript boundary</text>
+</svg>

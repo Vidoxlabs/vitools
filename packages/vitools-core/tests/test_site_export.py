@@ -603,3 +603,56 @@ def test_built_wheel_and_plugins_exclude_site_files(tmp_path: Path) -> None:
         name.startswith("site/") or "/site/" in name or name.endswith((".webp", ".svg"))
         for name in names
     )
+
+
+def test_public_export_excludes_gitignored_files(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    out_clean = tmp_path / "out-clean"
+    out_draft = tmp_path / "out-draft"
+    _make_site_repo(repo)
+    _write(repo / ".gitignore", "docs/local-notes.md\nskills/demo-skill/scratch.md\n")
+    _git(repo, "add", ".gitignore")
+    _git(repo, "commit", "-m", "add gitignore")
+
+    fake_secret = "ghp_" + "B" * 24
+    _write(repo / "docs" / "local-notes.md", f"Private token: {fake_secret}\n")
+    _write(repo / "skills" / "demo-skill" / "scratch.md", "local scratch notes\n")
+
+    # Clean commit export must ignore gitignored files (even with secrets inside)
+    res_clean = export_site(repo, out_clean, visibility="public")
+    assert res_clean.draft is False
+    clean_files = sorted(k[len("files/") :] for k in _snapshot(out_clean) if k.startswith("files/"))
+    assert "docs/guide.md" in clean_files
+    assert "docs/local-notes.md" not in clean_files
+    assert "skills/demo-skill/scratch.md" not in clean_files
+
+    # Dirty draft export must also exclude gitignored files
+    _write(repo / "README.md", "# Demo ViTools (draft)\n")
+    res_draft = export_site(repo, out_draft, visibility="public", allow_dirty=True)
+    assert res_draft.draft is True
+    draft_files = sorted(k[len("files/") :] for k in _snapshot(out_draft) if k.startswith("files/"))
+    assert "docs/local-notes.md" not in draft_files
+    assert "skills/demo-skill/scratch.md" not in draft_files
+
+
+def test_banner_and_theme_visual_schema(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    out = tmp_path / "out"
+    _make_site_repo(repo)
+    export_site(repo, out)
+    index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+    for theme in ("dark", "light"):
+        sample = {
+            **index["visuals"][0],
+            "path": f"vitools/banner-{theme}.svg",
+            "type": "banner",
+            "theme": theme,
+            "how_made": "hand-written-svg",
+            "width": 1280,
+            "height": 320,
+        }
+        sample.pop("prompt", None)
+        sample.pop("references", None)
+        sample.pop("model", None)
+        index["visuals"].append(sample)
+    assert validate_site_index(index) == []

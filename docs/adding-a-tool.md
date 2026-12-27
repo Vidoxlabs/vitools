@@ -100,6 +100,12 @@ every command from the repository root.
     uv run vitools check
     ```
 
+11. **Add visuals and a site guide.** Follow
+    [docs/adding-tool-visuals.md](adding-tool-visuals.md) to add Option 3
+    dual-theme SVGs, plugin PNG icons, `site/guides/<slug>.md`, and verify
+    `uv run vitools site export` (or opt out with `site = false` and a reason
+    in `site/export.toml`).
+
 ## Rules that bite most often
 
 - **Never hand-edit generated files.** Fix the authored source, re-run

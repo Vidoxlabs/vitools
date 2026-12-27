@@ -1,10 +1,11 @@
 """Thin CI verification wrapper for ViTools.
 
-Runs the M1 gate — ``uv run vitools validate --strict`` — and exits with the
-same code. Later milestones extend this wrapper: the drift gate
-(``--check-drift``) is added by M2 once the generator exists, and the smoke
-gate by M3; see docs/decisions.md. Subprocess calls always use argument lists
-(never ``shell=True``) and always set a timeout.
+Runs the aggregate M3 gate — ``uv run vitools check`` (ruff, ruff format,
+mypy, pytest, validate --strict, drift, smoke --all in one pass/fail table) —
+and exits with the same code. The individual M1/M2 steps remain in
+.github/workflows/ci.yml for per-step granularity; this wrapper runs the
+aggregate gate (decision recorded in docs/decisions.md). Subprocess calls
+always use argument lists (never ``shell=True``) and always set a timeout.
 """
 
 from __future__ import annotations
@@ -14,10 +15,10 @@ import sys
 from pathlib import Path
 
 COMMANDS: list[list[str]] = [
-    ["uv", "run", "vitools", "validate", "--strict"],
+    ["uv", "run", "vitools", "check"],
 ]
 
-TIMEOUT_SECONDS = 300
+TIMEOUT_SECONDS = 900
 
 
 def main() -> int:

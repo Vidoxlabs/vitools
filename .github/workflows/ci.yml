@@ -60,3 +60,6 @@ jobs:
 
       - name: Validate repository (incl. generated-file drift, correction 22)
         run: uv run vitools validate --strict --check-drift
+
+      - name: "Aggregate gate (M3: lint, types, tests, validate, drift, smoke)"
+        run: uv run vitools check

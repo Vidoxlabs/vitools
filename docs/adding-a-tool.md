@@ -42,6 +42,12 @@ every command from the repository root.
    scaffolded package is standalone-installable: it declares **zero workspace
    dependencies** (only PyPI-resolvable dependencies; no `[tool.uv.sources]`
    workspace entries — the `package-isolation` validator rule fails otherwise).
+   **Add tests for your logic** in `packages/<slug>/tests/` (the scaffolded
+   test file covers only the scaffold defaults): the aggregate gate
+   (`vitools check`) runs pytest over every package, and the repo's definition
+   of done requires the suite green — a tool whose logic has no tests still
+   passes the gates but ships unverified behavior. (Step added after the
+   round-2 M5 newcomer test found the guide never mentioned tests.)
 
 5. **Edit `packages/<slug>/vitool.toml`** fields that need real values:
    `short_description`, `keywords`, `homepage`, `logo`/`antigravity_logo`

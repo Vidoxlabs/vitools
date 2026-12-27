@@ -16,14 +16,22 @@ bundle.
    - `--into`: the slug of the owning tool (e.g. `yt-md`) or bundle (e.g.
      `vitools-meta`). The scaffolder appends a `[[skills]]` entry to the
      owner's manifest (`vitool.toml` or `bundle.toml`) with role
-     `tool-usage` for tools and `meta-authoring` for bundles.
+     `tool-usage` for tools and `meta-authoring` for bundles, and reports the
+     new `SKILL.md` as `created` and the owner manifest as `updated` (it is
+     appended to, never recreated).
    - `--description`: third person, no second-person pronouns; the combined
      skill description must stay ≤ 1024 chars.
    - The scaffolder validates in memory before writing and re-runs
-     `vitools sync` automatically.
+     `vitools sync` automatically. The scaffolded `SKILL.md` body references
+     the **owner's** manifest path and the **owner's** slug in its `smoke` /
+     `bump` commands (round-2 M5 fix: with the skill's own slug those
+     commands fail with "unknown slug" whenever the skill slug differs from
+     the owner slug).
 
-2. **Edit `skills/<slug>/SKILL.md`** to fill in the body. The contract
-   (enforced by `uv run vitools validate [--strict]`):
+2. **Edit `skills/<slug>/SKILL.md`** to fill in the body. The scaffolded body
+   is a generic starting point — replace the Purpose/Procedure sections with
+   your skill's real workflow (keep the frontmatter contract below). The
+   contract (enforced by `uv run vitools validate [--strict]`):
 
    | Rule | Detail |
    | :-- | :-- |

@@ -12,8 +12,12 @@ Adapters are PURE: no disk, network, clock, or environment access. The
 generator (:mod:`vitools_core.generator`) is the only component that reads or
 writes the filesystem.
 
-Adding a harness means: one new adapter module here + one registry line in
-:data:`ADAPTERS` + one schema enum value + golden fixtures.
+Adding a harness means: one new adapter module here + registry entries in
+:data:`ADAPTERS` (import line + tuple entry) + one schema enum value in EACH
+of the three schema files (`schemas/vitool.schema.json`,
+`schemas/bundle.schema.json`, `schemas/catalog.schema.json`) + the
+golden-fixture repo in ``tests/conftest.py`` + golden fixtures. See
+``docs/adding-a-harness.md`` for the full measured procedure.
 """
 
 from __future__ import annotations

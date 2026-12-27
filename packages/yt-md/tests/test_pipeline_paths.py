@@ -109,6 +109,66 @@ def test_blocked_folder_names_list_is_exact() -> None:
     )
 
 
+# --- Unicode confusable helpers for the blocked-folder regression tests ------
+# Built from code points (not literal characters) so the test source stays pure
+# ASCII; ruff RUF001/RUF002 flag literal confusable characters in source, and a
+# security regression test must pin the EXACT code points it exercises.
+LONG_S = "\u017f"  # LATIN SMALL LETTER LONG S; casefold() maps it to "s"
+
+
+def _fullwidth(text: str) -> str:
+    """Return the fullwidth (U+FF01-U+FF5E) form of printable ASCII ``text``."""
+    return "".join(chr(ord(ch) + 0xFEE0) if 0x21 <= ord(ch) <= 0x7E else ch for ch in text)
+
+
+@pytest.mark.parametrize(
+    "folder",
+    [
+        ".agent" + LONG_S,  # long s: APFS aliases this with .agents
+        ".Agent" + LONG_S,  # mixed case + long s
+        ".agentS",  # plain capital S still folds to .agents
+        "." + LONG_S + LONG_S + "h",  # long s twice: aliases .ssh
+        ".cur" + LONG_S + "or",  # long s: aliases .cursor
+        "." + _fullwidth("Git"),  # fullwidth: NFKC folds to .git
+        "." + _fullwidth("ssh"),  # fullwidth: NFKC folds to .ssh
+        "." + _fullwidth("claude"),  # fullwidth claude
+        ".co" + _fullwidth("d") + "e" + _fullwidth("x"),  # mixed ASCII + fullwidth
+    ],
+)
+def test_blocked_folders_rejected_unicode_confusables(workspace: Path, folder: str) -> None:
+    """Unicode confusables of blocked names are refused on every filesystem.
+
+    macOS APFS is case-insensitive AND normalization-insensitive, so it aliases a
+    name ending in U+017F (long s) with the ``s``-ending blocked name; a
+    ``lower()``-only check let a write to such a folder land inside the blocked
+    one. The comparison now folds each path part with NFKC + casefold, which also
+    catches fullwidth compatibility forms. The check is purely string-based on
+    the resolved path, so it holds on case-sensitive filesystems too.
+    """
+    with pytest.raises(YtMdError) as excinfo:
+        resolve_output_dir(workspace, folder, allow_external=False)
+    assert excinfo.value.code == "YT_OUTPUT_PATH_UNSAFE"
+    # The blocked-folder check (not containment) must be what fired.
+    assert "blocked folder" in excinfo.value.message
+    # Blocked names apply even with the external-output override.
+    with pytest.raises(YtMdError) as excinfo_override:
+        resolve_output_dir(workspace, folder, allow_external=True)
+    assert excinfo_override.value.code == "YT_OUTPUT_PATH_UNSAFE"
+    assert "blocked folder" in excinfo_override.value.message
+
+
+def test_non_blocked_confusable_is_allowed(workspace: Path) -> None:
+    """A confusable that does NOT fold to a blocked name stays allowed.
+
+    Negative control: a name ending in U+017F after ``cod`` folds to ``.cods``
+    (not a blocked name), so it must not be refused — the fold must not
+    over-block legitimate names.
+    """
+    name = ".cod" + LONG_S
+    resolved = resolve_output_dir(workspace, name, allow_external=False)
+    assert resolved == (workspace / name).resolve()
+
+
 def test_blocked_folder_as_parent_component_rejected(workspace: Path) -> None:
     nested = workspace / ".CoDeX" / "notes"
     nested.mkdir(parents=True)

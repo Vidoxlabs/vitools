@@ -151,6 +151,30 @@ def test_corrupt_cache_file_is_ignored(workspace: Path) -> None:
     assert len(captions.fetch_calls) == calls_before + 1
 
 
+def test_malformed_yaml_note_is_a_cache_miss(workspace: Path) -> None:
+    """A hand-dropped note with invalid YAML frontmatter is a cache MISS, not a crash.
+
+    Regression: the cache reader caught only (ValueError, OSError), so a
+    yaml.ScannerError/ParserError from a malformed note escaped and crashed the
+    run (CLI exit 1 / non-ToolError over MCP). yaml.YAMLError is now caught and
+    treated as a cache miss.
+    """
+    transcriber, captions, _ = make_transcriber(workspace)
+    options = TranscribeOptions(url_or_id=VIDEO_ID, output_dir="notes")
+    transcriber.transcribe(options)  # create a valid note first
+    note_path = next((workspace / "notes").glob(f"{VIDEO_ID}-*.md"))
+    # Well-delimited frontmatter whose YAML is invalid (unclosed flow sequence)
+    # so the failure comes from yaml.safe_load, not the structural checks.
+    note_path.write_text(
+        '---\nschema_version: "1.0"\nbad: [unclosed\n---\nbody text\n',
+        encoding="utf-8",
+    )
+    calls_before = len(captions.fetch_calls)
+    result = transcriber.transcribe(options)
+    assert result.cache_hit is False
+    assert len(captions.fetch_calls) == calls_before + 1  # re-extracted, no crash
+
+
 @pytest.fixture()
 def workspace(tmp_path: Path) -> Path:
     """A temporary workspace directory (never the home folder or a root)."""

@@ -1,0 +1,15 @@
+# Identical bytes on every platform: LF line endings for text, binary for media.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.wav binary
+*.mp3 binary
+*.mp4 binary
+*.zip binary
+*.gz binary
+*.whl binary

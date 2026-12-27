@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Protocol
 
 from yt_md.errors import YtMdError
-from yt_md.models import Chapter, VideoMetadata
+from yt_md.models import Chapter, VideoMetadata, normalize_upload_date
 from yt_md.urls import canonical_url
 
 #: (binary name on PATH, yt-dlp js_runtimes key) pairs, in probe order.
@@ -35,9 +35,6 @@ JS_RUNTIME_BINARIES: tuple[tuple[str, str], ...] = (
 
 FFMPEG_TIMEOUT_SECONDS = 300
 DOWNLOAD_TIMEOUT_SECONDS = 600
-
-#: Placeholder upload date when metadata cannot determine one (schema-valid).
-UNKNOWN_UPLOAD_DATE = "1970-01-01"
 
 
 class MediaExtractor(Protocol):
@@ -69,15 +66,6 @@ def probe_js_runtimes() -> dict[str, str]:
 def _js_runtimes_param() -> dict[str, dict[str, str]]:
     """The yt-dlp ``js_runtimes`` parameter for the runtimes actually present."""
     return {key: {"path": path} for key, path in probe_js_runtimes().items()}
-
-
-def _normalize_upload_date(raw: object) -> str:
-    text = str(raw or "").strip()
-    if len(text) == 8 and text.isdigit():
-        return f"{text[0:4]}-{text[4:6]}-{text[6:8]}"
-    if len(text) == 10 and text[4] == "-" and text[7] == "-":
-        return text
-    return UNKNOWN_UPLOAD_DATE
 
 
 def _map_download_error(exc: Exception, js_runtimes_found: bool) -> YtMdError:
@@ -141,7 +129,7 @@ class YtDlpMediaExtractor:
             video_id=video_id,
             title=str(sanitized.get("title") or f"YouTube Video {video_id}"),
             channel=str(sanitized.get("channel") or sanitized.get("uploader") or "Unknown channel"),
-            upload_date=_normalize_upload_date(sanitized.get("upload_date")),
+            upload_date=normalize_upload_date(sanitized.get("upload_date")),
             duration_seconds=int(duration_raw) if isinstance(duration_raw, int | float) else 0,
             chapters=chapters,
             webpage_url=str(sanitized.get("webpage_url") or canonical_url(video_id)),

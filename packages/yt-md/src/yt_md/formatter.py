@@ -1,18 +1,25 @@
 """Markdown note formatting with an explicit untrusted-content boundary.
 
 Writes ``<output_dir>/<video_id>-<slug>.md`` with deterministic YAML
-frontmatter (validated against ``schemas/yt-md-note.schema.json``), an
-explicit UNTRUSTED_EXTERNAL_TRANSCRIPT BEGIN/END marker pair (correction 25:
-one HTML comment is not a boundary), a linked TOC with timestamps, and
-~45-second utterance paragraphs grouped under creator chapters (or synthetic
-5-minute windows when absent).
+frontmatter that conforms to ``schemas/yt-md-note.schema.json`` (the test suite
+validates emitted notes against that schema; the runtime constructs each field
+to match its pattern — e.g. ``upload_date`` is normalized to the schema's date
+pattern — rather than running a JSON-Schema validator), an explicit
+UNTRUSTED_EXTERNAL_TRANSCRIPT BEGIN/END marker pair (correction 25: one HTML
+comment is not a boundary), a linked TOC with timestamps, and ~45-second
+utterance paragraphs grouped under creator chapters (or synthetic 5-minute
+windows when absent).
 
 Security rules implemented here:
 - ``<!--``, ``-->``, and the marker text itself are neutralized inside
   transcript text so a hostile transcript cannot forge an early END marker.
 - Titles, channel names, and chapter names are untrusted too: newlines and
   Markdown control characters are stripped from every heading.
-- Frontmatter is emitted with ``yaml.safe_dump`` (a SAFE dumper).
+- ``source_url`` and the ``inline_preview`` are untrusted as well: comment
+  markers are neutralized and the URL is kept on one line before use.
+- Frontmatter is emitted with ``yaml.safe_dump`` (a SAFE dumper), and every
+  frontmatter string value is forced onto a single line (whitespace collapsed)
+  so the emitted YAML always re-parses byte-identically (round-trip safety).
 - ``sha256`` hashes everything after the closing frontmatter ``---``
   (UTF-8, LF); ``estimated_tokens = ceil(word_count * 1.3)`` (correction 26).
 - Writes go to a temporary file in the target folder, then rename
@@ -32,7 +39,7 @@ from typing import Any
 
 import yaml
 
-from yt_md.models import Chapter, ExtractionTier, Segment
+from yt_md.models import Chapter, ExtractionTier, Segment, normalize_upload_date
 
 FRONTMATTER_SCHEMA_VERSION = "1.0"
 CONTENT_TRUST = "untrusted_external"
@@ -119,6 +126,22 @@ def neutralize(text: str) -> str:
 def clean_heading(text: str) -> str:
     """Full treatment for untrusted heading-ish strings (titles, channels, chapters)."""
     return neutralize(sanitize_heading(text))
+
+
+def _single_line(text: str) -> str:
+    """Collapse all whitespace so a value stays on one line (YAML round-trip)."""
+    return " ".join(text.split())
+
+
+def clean_field(text: str) -> str:
+    """Single-line, marker-neutral treatment for untrusted non-heading fields.
+
+    Collapses whitespace (kills embedded newlines so YAML frontmatter round-trips
+    and the value cannot inject body lines) and neutralizes HTML comment
+    openers/closers and the marker text. Unlike :func:`clean_heading`, it keeps
+    Markdown punctuation that is legitimate inside URLs (``_``, ``#``, ...).
+    """
+    return neutralize(_single_line(text))
 
 
 def split_note(text: str) -> tuple[dict[str, Any], str]:
@@ -270,6 +293,7 @@ def write_note(
     """Write one note file atomically and return its index data."""
     safe_title = clean_heading(title)
     safe_channel = clean_heading(channel)
+    safe_source_url = clean_field(source_url)
     chapters = [
         (Chapter(title=clean_heading(chapter.title), start_seconds=chapter.start_seconds), group)
         for chapter, group in _assign_chapters(segments, creator_chapters)
@@ -278,7 +302,7 @@ def write_note(
     body_lines, heading_indices = _build_body(
         title=safe_title,
         channel=safe_channel,
-        source_url=source_url,
+        source_url=safe_source_url,
         duration_seconds=duration_seconds,
         tier=tier,
         language=language,
@@ -291,10 +315,10 @@ def write_note(
     frontmatter: dict[str, Any] = {
         "schema_version": FRONTMATTER_SCHEMA_VERSION,
         "video_id": video_id,
-        "source_url": source_url,
+        "source_url": safe_source_url,
         "title": safe_title,
         "channel": safe_channel,
-        "upload_date": upload_date,
+        "upload_date": normalize_upload_date(upload_date),
         "duration_seconds": duration_seconds,
         "duration_hms": hms(duration_seconds),
         "extraction_tier": tier,
@@ -308,6 +332,15 @@ def write_note(
         "extracted_at_utc": extracted_at_utc,
         "content_trust": CONTENT_TRUST,
         "sha256": sha256,
+    }
+    # Round-trip safety: force EVERY frontmatter string onto a single line
+    # (whitespace collapsed) so yaml.safe_dump always emits a single-line scalar
+    # that split_note re-parses byte-identically. A value with an embedded
+    # newline would otherwise be emitted as a multi-line quoted scalar that the
+    # line-based frontmatter split can mis-parse.
+    frontmatter = {
+        key: (_single_line(value) if isinstance(value, str) else value)
+        for key, value in frontmatter.items()
     }
     # SAFE dumper (correction 25); fixed key order, no line wrapping.
     yaml_text = yaml.safe_dump(frontmatter, sort_keys=False, allow_unicode=True, width=2**20)
@@ -339,7 +372,11 @@ def write_note(
             os.unlink(tmp_name)
         raise
 
-    preview_source = " ".join(segment.text for segment in segments)
+    # The preview is untrusted transcript text returned over MCP/CLI; neutralize
+    # comment markers (the same treatment body text gets) so it cannot forge
+    # boundary markers, then bound it. Neutralizing first keeps the result within
+    # the character budget even when escaping lengthens the text.
+    preview_source = neutralize(" ".join(segment.text for segment in segments))
     return NoteWriteResult(
         output_path=output_path,
         title=safe_title,

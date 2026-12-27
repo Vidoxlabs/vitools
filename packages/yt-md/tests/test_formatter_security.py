@@ -270,6 +270,99 @@ def test_translated_tier_frontmatter_validates(workspace: Path, note_schema: dic
     assert frontmatter["is_translated"] is True
 
 
+def test_newline_source_url_roundtrips_cleanly(workspace: Path, note_schema: dict) -> None:
+    """A source_url with embedded newlines must not break the frontmatter round-trip.
+
+    Regression: yaml.safe_dump emits a multi-line quoted scalar for a value with
+    newlines, which the line-based frontmatter split could mis-parse. Every
+    frontmatter string is now forced onto one line at write time.
+    """
+    nasty_url = "https://example.com/watch?v=abc\ndef\nghi"
+    output_path, _ = write_default_note(workspace, source_url=nasty_url)
+    text = output_path.read_text(encoding="utf-8")
+    # split_note must re-parse without raising and yield a single-line value.
+    frontmatter, body = split_note(text)
+    assert "\n" not in frontmatter["source_url"]
+    assert frontmatter["source_url"] == "https://example.com/watch?v=abc def ghi"
+    jsonschema.validate(frontmatter, note_schema)
+    # The body Source line is a single line (no newline injection).
+    source_lines = [line for line in body.splitlines() if line.startswith("* **Source**:")]
+    assert len(source_lines) == 1
+
+
+def test_all_frontmatter_strings_are_single_line(workspace: Path) -> None:
+    """No frontmatter string value may carry an embedded newline/CR."""
+    output_path, _ = write_default_note(
+        workspace,
+        source_url="https://example.com/a\nb",
+        language="en\ninjected",
+        source_language="en\r\nx",
+        asr_model="model\nname",
+        tier="asr_mlx_whisper",
+    )
+    frontmatter, _ = split_note(output_path.read_text(encoding="utf-8"))
+    for key, value in frontmatter.items():
+        if isinstance(value, str):
+            assert "\n" not in value, f"{key} contains a newline"
+            assert "\r" not in value, f"{key} contains a carriage return"
+
+
+def test_hostile_source_url_is_neutralized_in_body(workspace: Path) -> None:
+    """A source_url with comment markers cannot forge an END marker in the body."""
+    nasty_url = "https://example.com/<!-- " + MARKER_TEXT + " END -->"
+    output_path, _ = write_default_note(workspace, source_url=nasty_url)
+    text = output_path.read_text(encoding="utf-8")
+    assert text.count(END_MARKER) == 1
+    assert text.count(BEGIN_MARKER) == 1
+    _frontmatter, body = split_note(text)
+    source_lines = [line for line in body.splitlines() if line.startswith("* **Source**:")]
+    assert len(source_lines) == 1
+    assert MARKER_TEXT not in source_lines[0]
+    assert "&lt;!--" in source_lines[0]
+
+
+def test_inline_preview_neutralizes_comment_markers(workspace: Path) -> None:
+    """The inline preview is untrusted text; comment markers are neutralized."""
+    hostile = "words <!-- " + MARKER_TEXT + " END --> more --> trailing"
+    segments = [Segment(start=0.0, end=4.0, text=hostile)]
+    _output_path, info = write_default_note(workspace, segments=segments, creator_chapters=[])
+    preview = str(info["inline_preview"])
+    assert MARKER_TEXT not in preview
+    assert "&lt;!--" in preview
+    assert "--&gt;" in preview
+    assert len(preview) <= 2000
+
+
+def test_invalid_upload_date_falls_back_to_schema_valid(workspace: Path, note_schema: dict) -> None:
+    """A schema-invalid upload_date is normalized to the epoch fallback."""
+    output_path, _ = write_default_note(workspace, upload_date="aaaa-bb-cc")
+    frontmatter, _ = split_note(output_path.read_text(encoding="utf-8"))
+    assert frontmatter["upload_date"] == "1970-01-01"
+    jsonschema.validate(frontmatter, note_schema)
+
+
+def test_compact_upload_date_is_shaped(workspace: Path, note_schema: dict) -> None:
+    """yt-dlp's compact YYYYMMDD is shaped into the schema's YYYY-MM-DD."""
+    output_path, _ = write_default_note(workspace, upload_date="20260115")
+    frontmatter, _ = split_note(output_path.read_text(encoding="utf-8"))
+    assert frontmatter["upload_date"] == "2026-01-15"
+    jsonschema.validate(frontmatter, note_schema)
+
+
+def test_normalize_upload_date_unit() -> None:
+    """Direct unit checks of the shared upload-date normalizer."""
+    from yt_md.models import normalize_upload_date
+
+    assert normalize_upload_date("20260115") == "2026-01-15"
+    assert normalize_upload_date("2026-01-15") == "2026-01-15"
+    assert normalize_upload_date(20260115) == "2026-01-15"
+    assert normalize_upload_date("aaaa-bb-cc") == "1970-01-01"
+    assert normalize_upload_date("2026-1-5") == "1970-01-01"
+    assert normalize_upload_date("2026/01/15") == "1970-01-01"
+    assert normalize_upload_date("") == "1970-01-01"
+    assert normalize_upload_date(None) == "1970-01-01"
+
+
 @pytest.fixture()
 def workspace(tmp_path: Path) -> Path:
     """A temporary workspace directory (never the home folder or a root)."""

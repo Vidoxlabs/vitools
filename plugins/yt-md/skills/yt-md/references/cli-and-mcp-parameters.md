@@ -80,11 +80,17 @@ Browser cookies are never used for caption requests.
 
 - File name: `<output_dir>/<video_id>-<slug>.md`, written via a temporary
   file + rename (atomic).
-- Frontmatter validates against `schemas/yt-md-note.schema.json`
-  (`schema_version: "1.0"`, `content_trust: "untrusted_external"`).
+- Frontmatter conforms to `schemas/yt-md-note.schema.json`
+  (`schema_version: "1.0"`, `content_trust: "untrusted_external"`). The test
+  suite validates emitted notes against that schema; the runtime does not run a
+  JSON-Schema validator — it constructs each field to match its pattern (for
+  example `upload_date` is normalized to `^[0-9]{4}-[0-9]{2}-[0-9]{2}$`, falling
+  back to `1970-01-01`) and forces every frontmatter string onto a single line
+  so the emitted YAML always re-parses cleanly.
 - Body wrapped in `<!-- UNTRUSTED_EXTERNAL_TRANSCRIPT BEGIN -->` /
   `<!-- UNTRUSTED_EXTERNAL_TRANSCRIPT END -->`; `<!--`, `-->`, and the marker
-  text are neutralized inside transcript content.
+  text are neutralized inside transcript content, and the same neutralization
+  applies to `source_url` and the bounded `inline_preview` returned over MCP/CLI.
 - Utterance paragraphs group ~45 seconds of segments; chapters come from the
   creator or fall back to synthetic 5-minute windows (`Part 1`, `Part 2`, ...).
 - Cache: a note is reused when `schema_version` and `language` match, the

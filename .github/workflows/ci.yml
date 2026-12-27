@@ -4,6 +4,8 @@
 # The --check-drift gate (correction 22) landed in M2 and runs below.
 # Round-2 M3 added the separate `clients` job (real pinned harness clients;
 # needs network) and the weekly schedule below.
+# Round-2 M4 added the `release-dry-run` job: the single release script
+# (scripts/release.py) rehearsed in --dry-run mode on all three OSes.
 
 name: CI
 
@@ -59,8 +61,10 @@ jobs:
       - name: Format check
         run: uv run ruff format --check .
 
-      - name: Type-check vitools-core and yt-md (strict)
-        run: uv run mypy packages/vitools-core/src packages/yt-md/src
+      - name: Type-check vitools-core, yt-md, and the repo scripts (strict)
+        run: >-
+          uv run mypy packages/vitools-core/src packages/yt-md/src
+          scripts/release.py scripts/verify_release_tag.py scripts/ci_verify.py
 
       - name: Test vitools-core and yt-md (offline)
         run: uv run pytest packages/vitools-core packages/yt-md
@@ -104,3 +108,47 @@ jobs:
 
       - name: Run the pinned real clients (isolated temp HOME, no credentials)
         run: uv run vitools clients
+
+  # Round-2 M4: RELEASE REHEARSAL. Runs the single release script
+  # (scripts/release.py — the same script .github/workflows/release.yml calls
+  # in real mode on a tag push) in --dry-run mode on all three OSes: the tag
+  # is derived from the tool manifest (a synthetic tag NAME used as a string
+  # argument only — no git tag is created), then the wheel is built, the
+  # CycloneDX 1.5 SBOM exported, SHA-256 digests written, and the built wheel
+  # proven installable in a clean temp venv (base deps only: `--version`
+  # exit 0 + a real MCP stdio handshake). Outputs are uploaded as a build
+  # artifact. Needs network (uv build backend + base dependency downloads);
+  # creates NO release and NO tag — dry-run only.
+  release-dry-run:
+    name: release dry-run (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+
+      - name: Install Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Sync workspace
+        run: uv sync --all-packages
+
+      - name: Release script dry-run (synthetic tag from manifest + wheel install proof)
+        run: uv run python scripts/release.py --dry-run --verify-install --out-dir dist
+
+      - name: Upload release dry-run artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dry-run-${{ matrix.os }}
+          path: dist/

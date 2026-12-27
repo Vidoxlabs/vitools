@@ -1,12 +1,15 @@
-# ViTools per-tool release workflow.
+# ViTools per-tool release workflow — the ONLY workflow that may create
+# GitHub releases, and it creates DRAFTS only (never a published release).
+# Publishing a draft is an owner-only manual action (see docs/releasing.md).
 #
 # Triggers ONLY on tags matching <tool>-v<version> (for example yt-md-v0.1.0).
-# Verifies the tag against the tool's vitool.toml, builds the wheel, exports a
-# CycloneDX 1.5 SBOM, and writes SHA-256 digests. All actions are pinned to
-# full-length commit SHAs (verified via the GitHub API on 2026-12-26; see
-# docs/decisions.md). Read-only permissions, no secrets.
-#
-# NOTE: not exercised until the owner creates the first per-tool tag.
+# Every step is performed by the single release script scripts/release.py —
+# the same script the CI `release-dry-run` job rehearses in --dry-run mode on
+# every pull request: tag verification against the tool's vitool.toml (exit 1
+# on any mismatch, before anything is built), wheel build, CycloneDX 1.5 SBOM
+# export, SHA-256 digests, then `gh release create --draft` attaching the
+# wheel, SBOM, and digests. All actions are pinned to full-length commit SHAs
+# (verified via the GitHub API; see docs/decisions.md).
 
 name: Release
 
@@ -16,7 +19,9 @@ on:
       - "*-v*"
 
 permissions:
-  contents: read
+  # contents: write is required ONLY to create the draft release; this
+  # workflow performs no other writes (no published release, no tag edits).
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -40,30 +45,26 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Verify tag matches a tool manifest
-        id: tag
-        # The script prints tool=/package=/version= lines on stdout; appending
-        # them to GITHUB_OUTPUT exposes them as step outputs. It exits 1 on any
-        # mismatch, failing the job before anything is built.
-        run: uv run python scripts/verify_release_tag.py "${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+      - name: Sync workspace
+        run: uv sync --all-packages
 
-      - name: Build the wheel
-        run: uv build --package "${{ steps.tag.outputs.package }}" --out-dir dist
+      - name: Verify tag, build wheel + SBOM + digests, create DRAFT release
+        id: release
+        # scripts/release.py verifies the tag against the tool manifest FIRST
+        # (refuses with exit 1 on a malformed tag, unknown tool, bundle slug,
+        # or version mismatch — before anything is built), then builds the
+        # wheel, exports the SBOM, writes SHA256SUMS, and creates a DRAFT
+        # release (--draft --verify-tag) attaching all three files. It appends
+        # tool=/package=/version= lines to GITHUB_OUTPUT for the step below.
+        # The token is the automatic workflow token, passed unquoted; the
+        # script never prints it. REAL MODE IS NEVER RUN IN CI OR LOCALLY BY
+        # THE BUILD AGENT — only on a real tag push by the owner.
+        run: uv run python scripts/release.py "${{ github.ref_name }}" --out-dir dist
+        env:
+          GH_TOKEN: ${{ github.token }}
 
-      - name: Export CycloneDX 1.5 SBOM
-        run: >-
-          uv export --package "${{ steps.tag.outputs.package }}"
-          --format cyclonedx1.5 --frozen
-          --output "dist/${{ steps.tag.outputs.tool }}.sbom.cdx.json"
-
-      - name: Write SHA-256 digests
-        run: |
-          cd dist
-          sha256sum -- *.whl *.sbom.cdx.json > SHA256SUMS
-          cat SHA256SUMS
-
-      - name: Upload build artifacts
+      - name: Upload build artifacts (secondary copy; the draft release carries the same files)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ steps.tag.outputs.tool }}-${{ steps.tag.outputs.version }}
+          name: ${{ steps.release.outputs.tool }}-${{ steps.release.outputs.version }}
           path: dist/

@@ -88,7 +88,10 @@ Personal repositories under `Vioxniv/*` combine the live `https://vioxniv.com` i
 | README banner (`banner-{dark,light}.svg`) | `1280×320` (4:1) | `80px` side margin; Vioxniv mark (`62px`), title (`60px`), tagline (`22px`, no terminal period), five-bar stripe; `190px` monoline glyph on the right. |
 | Tool cover (`cover-{dark,light}.svg`) | `1280×720` (16:9) | Outer canvas + rounded plate (`rx="18"`, `1.5px` `--border-control` stroke); left editorial block (`56px` mark, `64px` title, `25px` two-line tagline, five-bar); right flat geometric motif with one surgical `#7F49EC`/`#6519CE` rule. |
 | Spot glyph (`spot-*-{dark,light}.svg`) | `512×512` (1:1) | `64×64` unit grid with `6u` inset, uniform stroke `1.6u` (`1/40` of square), round caps and joins, single ink (`#F2F3F8` dark / `#10121B` light), rendered at `256px` with label below. |
-| Pipeline diagram (`how-it-works-{dark,light}.svg`) | `1120×340` | Four equal-width horizontal stage cards (`228×166`, `36px` gap, `>= 3:1` borders and arrows), flat violet top accent rule on `Compile`, single-row 8-target harness chip strip below. |
+| Pipeline diagram (`how-it-works-{dark,light}.svg`) | `1120×340` | Four equal-width horizontal stage cards (`228×166`, `36px` gap, `>= 3:1` borders and arrows), flat violet top accent rule on the primary stage (`Compile` for ViTools, `Captions first` for `yt-md`), single-row chip strip below. |
+| Social card (`social-dark.png`) | `1200×630` | Composed dark Nocturne OpenGraph PNG rendered from standalone SVG with zero metadata chunks (`< 100 KB`): Vioxniv mark, real `Familjen Grotesk` title and tagline, VWXYZ five-bar stripe, and flat tool motif. |
+| Plugin / package icon (`logo.png`) | `512×512` (1:1 RGBA PNG) | Opaque Nocturne `#10121A` plate with subtle `#656876` rounded frame (`rx="44"`, inset `24px`) and crisp flat tool/brand motif (`brand_color = "#7F49EC"`), zero text, zero glow, `< 100 KB`, zero metadata chunks. |
+| Antigravity icon (`logo-antigravity.png`) | `512×512` (1:1 RGBA PNG) | Same flat Nocturne emblem inside a `412×412` rounded tile (`rx="72"`, `#7F49EC` rim) centered over a `50px` (~10%) fully transparent margin (`rgba(0,0,0,0)`). |
 
 ### Dual-theme HTML / README embedding
 

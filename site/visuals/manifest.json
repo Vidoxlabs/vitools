@@ -80,6 +80,19 @@
       "width": 1120
     },
     {
+      "alt": "ViTools social card showing the Vioxniv cat-ear V mark, tagline One authored core compiled for eight harnesses, VWXYZ five-bar stripe, and flat compiler press motif.",
+      "date": "2026-12-27",
+      "height": 630,
+      "how_made": "composed",
+      "path": "vitools/social-dark.png",
+      "sha256": "3cc6860d10180d4743685743ea8db7b501ab54c9ca132bf908c7ce58f2bf093d",
+      "size_bytes": 27425,
+      "theme": "dark",
+      "tool": "vitools",
+      "type": "social",
+      "width": 1200
+    },
+    {
       "alt": "ViTools dark monoline spot glyph of one spine fanning cleanly into eight identical-weight tabs labeled 8-harness fan-out.",
       "date": "2026-12-27",
       "height": 512,
@@ -130,6 +143,45 @@
       "tool": "yt-md",
       "type": "cover",
       "width": 1280
+    },
+    {
+      "alt": "yt-md dark pipeline diagram: Validate & cache, Captions first, Optional [asr] (yt-dlp 16 kHz WAV, mlx or faster-whisper, deleted on exit), and Untrusted note with YAML frontmatter and UNTRUSTED markers.",
+      "date": "2026-12-27",
+      "height": 340,
+      "how_made": "hand-written-svg",
+      "path": "yt-md/how-it-works-dark.svg",
+      "sha256": "953d379c3b38a71f6d5108774e29bcdd776bc7d00713f9928584a9651947a0a5",
+      "size_bytes": 6613,
+      "theme": "dark",
+      "tool": "yt-md",
+      "type": "diagram",
+      "width": 1120
+    },
+    {
+      "alt": "yt-md light pipeline diagram: Validate & cache, Captions first, Optional [asr] (yt-dlp 16 kHz WAV, mlx or faster-whisper, deleted on exit), and Untrusted note with YAML frontmatter and UNTRUSTED markers.",
+      "date": "2026-12-27",
+      "height": 340,
+      "how_made": "hand-written-svg",
+      "path": "yt-md/how-it-works-light.svg",
+      "sha256": "2a224c22deb95188e78b9018aad720d916ec5ea223c36acf280370ec7a0c7d82",
+      "size_bytes": 6618,
+      "theme": "light",
+      "tool": "yt-md",
+      "type": "diagram",
+      "width": 1120
+    },
+    {
+      "alt": "yt-md social card showing the Vioxniv cat-ear V mark, tagline Captions-first YouTube notes with explicit trust boundaries, VWXYZ five-bar stripe, and film-to-note motif.",
+      "date": "2026-12-27",
+      "height": 630,
+      "how_made": "composed",
+      "path": "yt-md/social-dark.png",
+      "sha256": "5166f776799bde3e1c5483a8703f9c450fdf430650c1c9d379a1d918787fe967",
+      "size_bytes": 27058,
+      "theme": "dark",
+      "tool": "yt-md",
+      "type": "social",
+      "width": 1200
     },
     {
       "alt": "yt-md dark monoline spot glyph of a folded-corner Markdown note enclosed inside a protective frame labeled Untrusted transcript boundary.",

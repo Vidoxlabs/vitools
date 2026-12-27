@@ -1,0 +1,83 @@
+"""Harness adapter registry for the ViTools generator.
+
+Each harness is one module in this package exposing a module-level ``id`` string
+and three pure functions -- ``plugin_files(unit, catalog)``,
+``catalog_files(units, catalog)``, and ``standalone_files(units, catalog)`` --
+returning ``dict[PurePosixPath, bytes]`` of repo-root-relative paths to
+deterministic file bytes. The modules structurally satisfy the
+:class:`HarnessAdapter` protocol (verified under ``mypy --strict``; modules do
+not bind ``self``, so the functions take the explicit arguments shown).
+
+Adapters are PURE: no disk, network, clock, or environment access. The
+generator (:mod:`vitools_core.generator`) is the only component that reads or
+writes the filesystem.
+
+Adding a harness means: one new adapter module here + one registry line in
+:data:`ADAPTERS` + one schema enum value + golden fixtures.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import PurePosixPath
+from typing import Protocol
+
+from vitools_core.adapters import (
+    agent_plugins,
+    antigravity,
+    claude_code,
+    codex,
+    cursor,
+    mistral_vibe,
+    opencode,
+    skills_sh,
+)
+from vitools_core.manifest import CatalogManifest, Unit
+
+
+class HarnessAdapter(Protocol):
+    """Structural interface implemented by each adapter MODULE."""
+
+    id: str
+
+    def plugin_files(self, unit: Unit, catalog: CatalogManifest) -> dict[PurePosixPath, bytes]: ...
+
+    def catalog_files(
+        self, units: Sequence[Unit], catalog: CatalogManifest
+    ) -> dict[PurePosixPath, bytes]: ...
+
+    def standalone_files(
+        self, units: Sequence[Unit], catalog: CatalogManifest
+    ) -> dict[PurePosixPath, bytes]: ...
+
+
+ADAPTERS: dict[str, HarnessAdapter] = {
+    module.id: module
+    for module in (
+        claude_code,
+        codex,
+        cursor,
+        mistral_vibe,
+        antigravity,
+        opencode,
+        agent_plugins,
+        skills_sh,
+    )
+}
+"""Registry mapping harness id -> adapter module."""
+
+
+def _declared_paths(attr: str) -> tuple[PurePosixPath, ...]:
+    """Union a per-adapter path constant (e.g. ``CATALOG_PATHS``) across adapters."""
+    paths: list[PurePosixPath] = []
+    for module in ADAPTERS.values():
+        declared = getattr(module, attr, ())
+        paths.extend(declared)
+    return tuple(paths)
+
+
+CATALOG_LEVEL_PATHS: tuple[PurePosixPath, ...] = _declared_paths("CATALOG_PATHS")
+"""Every catalog-level path any adapter can emit (for stale-file recognition)."""
+
+STANDALONE_LEVEL_PATHS: tuple[PurePosixPath, ...] = _declared_paths("STANDALONE_PATHS")
+"""Every standalone-config path any adapter can emit (for stale-file recognition)."""

@@ -189,3 +189,5 @@ on both packages (also `--platform win32`), 484 tests, `validate --strict
 --check-drift`, `vitools check` 7/7, `sync` idempotent, `vitools clients`
 exit 0. All findings, judgment calls, and the not-verified list are in
 docs/decisions.md (2026-12-27 R2-M3 entry).
+
+| R2-M3 Real client checks | done | 8eac894 | local gate green (484 tests); CI green incl. clients job: runs 52050296192 + 52050299877 |

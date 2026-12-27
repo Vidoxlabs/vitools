@@ -112,6 +112,7 @@ def test_transcribe_human_output(
         (YtMdError.ip_blocked("bad"), 5),
         (YtMdError.missing_ffmpeg("bad"), 6),
         (YtMdError.missing_js_runtime("bad"), 6),
+        (YtMdError.asr_not_installed("bad"), 6),
         (YtMdError.asr_failed("bad"), 7),
     ],
 )

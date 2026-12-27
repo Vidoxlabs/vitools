@@ -146,6 +146,12 @@ def test_yt_doctor_call_succeeds_offline(mcp_client: McpClient) -> None:
     assert structured is not None
     assert structured["tool"] == "yt-md"
     assert "ffmpeg" in structured
+    # Round-2 M2: the speech tri-state and its fix command are on the wire.
+    asr = structured["asr"]
+    assert asr["status"] in ("installed", "not_installed", "unsupported_platform")
+    assert "fix_command" in asr
+    if asr["status"] == "not_installed":
+        assert "[asr]" in asr["fix_command"]
 
 
 def test_tool_error_is_error_true_with_code_contained(mcp_client: McpClient) -> None:

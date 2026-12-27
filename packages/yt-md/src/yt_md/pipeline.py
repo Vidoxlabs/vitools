@@ -297,6 +297,17 @@ class Transcriber:
 
         # Stages 3-4: Tier 2 ephemeral audio + Tier 3 local ASR.
         if segments is None:
+            # Round-2 M2: when the [asr] speech extra is absent, fail fast with
+            # YT_ASR_NOT_INSTALLED BEFORE any audio download — downloading
+            # audio that cannot be transcribed would waste bandwidth and time.
+            # "unsupported_platform" (Intel macOS) keeps the existing flow: the
+            # backend raises YT_ASR_FAILED with the platform explanation.
+            if options.max_tier == "asr" and self._asr.speech_status() == "not_installed":
+                raise YtMdError.asr_not_installed(
+                    "captions are unavailable and the [asr] speech extra is not "
+                    "installed, so the local ASR fallback cannot run; no audio "
+                    "was downloaded"
+                )
             with self._media.audio_session(video_id) as wav_path:
                 # Language hint is deliberately None: auto-detection avoids
                 # transcribing audio in a wrong hinted language (recorded in

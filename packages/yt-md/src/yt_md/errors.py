@@ -18,8 +18,18 @@ ERROR_EXIT_CODES: dict[str, int] = {
     "YT_IP_BLOCKED": 5,
     "YT_MISSING_FFMPEG": 6,
     "YT_MISSING_JS_RUNTIME": 6,
+    "YT_ASR_NOT_INSTALLED": 6,
     "YT_ASR_FAILED": 7,
 }
+
+#: The exact uvx install command for the [asr] speech extra (round-2 M2).
+#: Keep the git ref in sync with packages/yt-md/vitool.toml [runtime] git_ref
+#: (a test in tests/test_errors.py enforces this).
+ASR_EXTRA_INSTALL_COMMAND = (
+    'uvx --from "vitools-yt-md[asr] @ '
+    "git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0"
+    '#subdirectory=packages/yt-md" yt-md-mcp'
+)
 
 #: Default remediation guidance per error code (RFC Section 4.4 table).
 DEFAULT_REMEDIATIONS: dict[str, str] = {
@@ -44,6 +54,9 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
         "Install ffmpeg (brew install ffmpeg, apt install ffmpeg, or winget install Gyan.FFmpeg)."
     ),
     "YT_MISSING_JS_RUNTIME": "Install deno (recommended) or node on PATH.",
+    "YT_ASR_NOT_INSTALLED": (
+        "Install the [asr] speech extra and re-run: " + ASR_EXTRA_INSTALL_COMMAND
+    ),
     "YT_ASR_FAILED": (
         "Run yt_doctor / yt-md doctor to check disk space, HF_TOKEN/network "
         "reachability, and the Whisper installation."
@@ -102,6 +115,10 @@ class YtMdError(Exception):
     @classmethod
     def missing_js_runtime(cls, message: str) -> YtMdError:
         return cls.of("YT_MISSING_JS_RUNTIME", message)
+
+    @classmethod
+    def asr_not_installed(cls, message: str) -> YtMdError:
+        return cls.of("YT_ASR_NOT_INSTALLED", message)
 
     @classmethod
     def asr_failed(cls, message: str) -> YtMdError:

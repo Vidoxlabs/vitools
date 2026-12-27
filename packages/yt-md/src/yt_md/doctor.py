@@ -20,9 +20,22 @@ import sys
 from pydantic import BaseModel, Field
 
 from yt_md import __version__
-from yt_md.asr import asr_backend_for_platform, default_model_for_backend
+from yt_md.asr import (
+    SpeechStatus,
+    asr_backend_for_platform,
+    default_model_for_backend,
+    probe_speech_status,
+)
+from yt_md.errors import ASR_EXTRA_INSTALL_COMMAND
 
 JS_RUNTIME_NAMES: tuple[str, ...] = ("deno", "node", "qjs", "bun")
+
+#: Platform note reported as the fix_command on Intel macOS (round-2 M2).
+UNSUPPORTED_PLATFORM_NOTE = (
+    "local ASR is unsupported on Intel macOS (onnxruntime ships no Intel macOS "
+    "wheel, so faster-whisper is excluded from all macOS); captions remain "
+    "available and no install command applies"
+)
 
 
 class BinaryStatus(BaseModel):
@@ -34,11 +47,22 @@ class BinaryStatus(BaseModel):
 
 
 class AsrStatus(BaseModel):
-    """Local ASR backend availability for this platform."""
+    """Local ASR backend availability for this platform (round-2 M2 tri-state)."""
 
     backend: str = Field(description="'mlx-whisper', 'faster-whisper', or 'unsupported'")
     supported: bool
-    available: bool = Field(description="Whether the backend library is importable")
+    status: SpeechStatus = Field(
+        description=(
+            "Speech extra state: 'installed', 'not_installed' (the [asr] extra is "
+            "missing), or 'unsupported_platform' (Intel macOS)"
+        )
+    )
+    fix_command: str = Field(
+        description=(
+            "How to fix it: the uvx [asr] install command when not_installed, a "
+            "platform note when unsupported_platform, empty when installed"
+        )
+    )
     default_model: str | None = None
     reason: str = ""
 
@@ -100,31 +124,32 @@ def run_doctor(env: dict[str, str] | None = None) -> EnvironmentReport:
     machine = platform.machine()
     backend = asr_backend_for_platform(sys.platform, machine)
     default_model = default_model_for_backend(backend)
-    if backend == "unsupported":
+    status = probe_speech_status(sys.platform, machine)
+    if status == "unsupported_platform":
         asr = AsrStatus(
             backend=backend,
             supported=False,
-            available=False,
+            status=status,
+            fix_command=UNSUPPORTED_PLATFORM_NOTE,
             default_model=None,
-            reason=(
-                "local ASR is unsupported on Intel macOS: onnxruntime ships no "
-                "Intel macOS wheel, so faster-whisper is excluded from all macOS; "
-                "captions remain available"
-            ),
+            reason=UNSUPPORTED_PLATFORM_NOTE,
         )
-        warnings.append(asr.reason)
+        warnings.append(UNSUPPORTED_PLATFORM_NOTE)
     else:
         module = "mlx_whisper" if backend == "mlx-whisper" else "faster_whisper"
-        available = _find_spec_name(module)
         asr = AsrStatus(
             backend=backend,
             supported=True,
-            available=available,
+            status=status,
+            fix_command="" if status == "installed" else ASR_EXTRA_INSTALL_COMMAND,
             default_model=default_model,
-            reason="" if available else f"the {module} package is not importable",
+            reason="" if status == "installed" else f"the {module} package is not importable",
         )
-        if not available:
-            warnings.append(f"the {backend} package is not importable; the ASR fallback will fail")
+        if status == "not_installed":
+            warnings.append(
+                f"the {backend} package is not importable; install the [asr] extra "
+                "for the local ASR fallback (captions still work)"
+            )
 
     captions_available = _find_spec_name("youtube_transcript_api")
     proxy_configured = bool(
@@ -167,8 +192,7 @@ def report_summary(report: EnvironmentReport) -> str:
         + ", ".join(
             f"{runtime.name}={'yes' if runtime.present else 'no'}" for runtime in report.js_runtimes
         ),
-        f"asr: {report.asr.backend} "
-        f"(supported={report.asr.supported}, available={report.asr.available})",
+        f"asr: {report.asr.backend} (supported={report.asr.supported}, status={report.asr.status})",
         f"captions: available={report.captions.available}, "
         f"proxy_configured={report.captions.proxy_configured}",
     ]

@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from yt_md.asr import SpeechStatus
 from yt_md.models import AsrResult, CaptionLanguages, CaptionResult, Segment, VideoMetadata
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -120,12 +121,27 @@ class FakeMediaExtractor:
 
 
 class FakeWhisperBackend:
-    """WhisperBackend fake with programmable output and call counting."""
+    """WhisperBackend fake with programmable output and call counting.
 
-    def __init__(self, result: AsrResult | None = None, error: Exception | None = None) -> None:
+    ``status`` programs the round-2 M2 ``speech_status()`` probe; it defaults
+    to ``"installed"`` so existing ASR-path tests keep their meaning, and
+    tests for the YT_ASR_NOT_INSTALLED pre-download check pass
+    ``"not_installed"``.
+    """
+
+    def __init__(
+        self,
+        result: AsrResult | None = None,
+        error: Exception | None = None,
+        status: SpeechStatus = "installed",
+    ) -> None:
         self.result = result
         self.error = error
+        self.status = status
         self.calls: list[tuple[Path, str | None, str | None]] = []
+
+    def speech_status(self) -> SpeechStatus:
+        return self.status
 
     def transcribe(self, wav_path: Path, model_id: str | None, language: str | None) -> AsrResult:
         self.calls.append((wav_path, model_id, language))

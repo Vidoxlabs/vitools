@@ -298,3 +298,97 @@ def test_segments_sorted_into_chapters(workspace: Path) -> None:
 def workspace(tmp_path: Path) -> Path:
     """A temporary workspace directory (never the home folder or a root)."""
     return make_workspace(tmp_path)
+
+
+# --- Round-2 M2: the [asr] speech extra pre-download check -------------------
+
+
+def test_asr_not_installed_fails_fast_before_any_download(workspace: Path) -> None:
+    """Captions missing + max_tier=asr + speech absent -> exit 6, NO download."""
+    captions = FakeCaptionProvider(error=YtMdError.captions_unavailable("none"))
+    media = FakeMediaExtractor(metadata=make_metadata())
+    asr = FakeWhisperBackend(result=make_asr_result(), status="not_installed")
+    with pytest.raises(YtMdError) as excinfo:
+        make_transcriber(workspace, captions, media, asr).transcribe(
+            TranscribeOptions(url_or_id=VIDEO_ID, output_dir="notes", max_tier="asr")
+        )
+    assert excinfo.value.code == "YT_ASR_NOT_INSTALLED"
+    assert excinfo.value.exit_code == 6
+    assert media.audio_dirs == [], "no audio session may start when speech is absent"
+    assert asr.calls == []
+    assert "[asr]" in excinfo.value.remediation
+
+
+def test_asr_not_installed_also_covers_ip_blocked_fallback(workspace: Path) -> None:
+    """IP-blocked captions with max_tier=asr take the same ASR fallback path."""
+    captions = FakeCaptionProvider(error=YtMdError.ip_blocked("blocked"))
+    media = FakeMediaExtractor(metadata=make_metadata())
+    asr = FakeWhisperBackend(result=make_asr_result(), status="not_installed")
+    with pytest.raises(YtMdError) as excinfo:
+        make_transcriber(workspace, captions, media, asr).transcribe(
+            TranscribeOptions(url_or_id=VIDEO_ID, output_dir="notes", max_tier="asr")
+        )
+    assert excinfo.value.code == "YT_ASR_NOT_INSTALLED"
+    assert excinfo.value.exit_code == 6
+    assert media.audio_dirs == []
+
+
+def test_captions_max_tier_unaffected_by_absent_speech(workspace: Path) -> None:
+    """max_tier=captions never consults the speech probe: exit 4 as before."""
+    captions = FakeCaptionProvider(error=YtMdError.captions_unavailable("none"))
+    media = FakeMediaExtractor(metadata=make_metadata())
+    asr = FakeWhisperBackend(result=make_asr_result(), status="not_installed")
+    with pytest.raises(YtMdError) as excinfo:
+        make_transcriber(workspace, captions, media, asr).transcribe(
+            TranscribeOptions(url_or_id=VIDEO_ID, output_dir="notes", max_tier="captions")
+        )
+    assert excinfo.value.code == "YT_CAPTIONS_UNAVAILABLE"
+    assert excinfo.value.exit_code == 4
+    assert asr.calls == []
+
+
+def test_captions_success_needs_no_speech_extra(workspace: Path) -> None:
+    """The base install transcribes fine when captions exist, speech absent."""
+    captions = FakeCaptionProvider(result=make_caption_result())
+    media = FakeMediaExtractor(metadata=make_metadata())
+    asr = FakeWhisperBackend(status="not_installed")
+    result = make_transcriber(workspace, captions, media, asr).transcribe(
+        TranscribeOptions(url_or_id=VIDEO_ID, output_dir="notes", max_tier="asr")
+    )
+    assert result.extraction_tier == "captions_manual"
+    assert asr.calls == []
+    assert media.audio_dirs == []
+
+
+def test_speech_present_proceeds_to_asr_path(workspace: Path) -> None:
+    """Speech installed -> the ASR fallback runs exactly as before."""
+    captions = FakeCaptionProvider(error=YtMdError.captions_unavailable("none"))
+    media = FakeMediaExtractor(metadata=make_metadata())
+    asr = FakeWhisperBackend(result=make_asr_result(), status="installed")
+    result = make_transcriber(workspace, captions, media, asr).transcribe(
+        TranscribeOptions(url_or_id=VIDEO_ID, output_dir="notes", max_tier="asr")
+    )
+    assert result.extraction_tier == "asr_faster_whisper"
+    assert len(asr.calls) == 1
+    assert len(media.audio_dirs) == 1
+
+
+def test_unsupported_platform_keeps_existing_flow(workspace: Path) -> None:
+    """Intel macOS (unsupported_platform) still reaches the backend's own error.
+
+    Recorded choice (docs/decisions.md): the pre-download check fires only on
+    "not_installed"; an unsupported platform keeps the pre-M2 behavior where
+    the backend raises YT_ASR_FAILED with the platform explanation.
+    """
+    captions = FakeCaptionProvider(error=YtMdError.captions_unavailable("none"))
+    media = FakeMediaExtractor(metadata=make_metadata())
+    asr = FakeWhisperBackend(
+        error=YtMdError.asr_failed("local ASR is not supported on Intel macOS"),
+        status="unsupported_platform",
+    )
+    with pytest.raises(YtMdError) as excinfo:
+        make_transcriber(workspace, captions, media, asr).transcribe(
+            TranscribeOptions(url_or_id=VIDEO_ID, output_dir="notes", max_tier="asr")
+        )
+    assert excinfo.value.code == "YT_ASR_FAILED"
+    assert excinfo.value.exit_code == 7

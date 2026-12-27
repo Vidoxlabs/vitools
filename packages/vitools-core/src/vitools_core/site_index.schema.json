@@ -515,7 +515,11 @@
         },
         "type": {
           "type": "string",
-          "enum": ["cover", "spot", "diagram", "screenshot", "social"]
+          "enum": ["banner", "cover", "spot", "diagram", "screenshot", "social"]
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["dark", "light", "adaptive"]
         },
         "alt": {
           "type": "string",

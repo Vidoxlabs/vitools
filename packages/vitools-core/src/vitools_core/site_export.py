@@ -841,11 +841,39 @@ def _load_pinned_clients(root: Path) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
+def _git_file_sets(root: Path) -> tuple[set[str], set[str]]:
+    """Return ``(tracked, ignored)`` repo-relative POSIX paths from git."""
+    tracked = {p.replace("\\", "/") for p in _run_git(root, "ls-files", "-z").split("\x00") if p}
+    ignored = {
+        p.replace("\\", "/")
+        for p in _run_git(
+            root, "ls-files", "--others", "--ignored", "--exclude-standard", "-z"
+        ).split("\x00")
+        if p
+    }
+    return tracked, ignored
+
+
 def _collect_allowlisted_files(
-    root: Path, config: ExportConfig, *, skip_dir: Path | None = None
+    root: Path,
+    config: ExportConfig,
+    *,
+    skip_dir: Path | None = None,
+    draft: bool = False,
+    tracked_files: set[str] | None = None,
+    ignored_files: set[str] | None = None,
 ) -> dict[str, bytes]:
     collected: dict[str, bytes] = {}
     skip_resolved = skip_dir.resolve() if skip_dir is not None else None
+    tracked = tracked_files
+    ignored = ignored_files if ignored_files is not None else set()
+    if tracked is None or ignored_files is None:
+        git_tracked, git_ignored = _git_file_sets(root)
+        if tracked is None:
+            tracked = git_tracked
+        if ignored_files is None:
+            ignored = git_ignored
+
     stack: list[Path] = [root]
     while stack:
         current = stack.pop()
@@ -872,6 +900,10 @@ def _collect_allowlisted_files(
             if not entry.is_file():
                 continue
             rel = _rel_posix(root, entry)
+            if rel in ignored:
+                continue
+            if not draft and rel not in tracked:
+                continue
             if _matches_any(rel, HARD_EXCLUDED_PATTERNS):
                 continue
             if _matches_any(rel, config.exclude):
@@ -984,7 +1016,15 @@ def export_site(
     # Public-mode allow-listed source files
     allowlisted_files: dict[str, bytes] = {}
     if effective_visibility == "public":
-        allowlisted_files = _collect_allowlisted_files(resolved, config, skip_dir=target)
+        tracked_files, ignored_files = _git_file_sets(resolved)
+        allowlisted_files = _collect_allowlisted_files(
+            resolved,
+            config,
+            skip_dir=target,
+            draft=draft,
+            tracked_files=tracked_files,
+            ignored_files=ignored_files,
+        )
         for rel_path, raw in allowlisted_files.items():
             staged[PurePosixPath("files", rel_path)] = raw
 

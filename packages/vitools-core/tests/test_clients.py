@@ -266,6 +266,105 @@ def test_isolated_env_strips_credential_like_variables(tmp_path: Path) -> None:
     assert env["npm_config_cache"] == str(tmp_path / "k" / "npm-cache")
 
 
+def test_isolated_env_redirects_windows_profile_vars_on_every_os(tmp_path: Path) -> None:
+    """Regression test for Bugbot finding d9f7943e (Medium, PR #1).
+
+    The finding: isolated_env redirected HOME and the XDG vars but NOT the
+    Windows profile vars — Node, npm/npx, and many CLIs resolve the user home
+    from USERPROFILE on Windows, so `vitools clients` could still read and
+    write the real profile despite the isolation contract (owner limit 8).
+
+    The test is platform-independent: it asserts on the CONSTRUCTED env dict
+    (not the host OS), with a Windows-style real profile in the base env, so
+    it fails before the fix on every OS and passes after it everywhere.
+    """
+    client_dir = tmp_path / "client"
+    cache_dir = tmp_path / "caches"
+    base = {
+        "PATH": "C:\\Windows\\system32",
+        "USERPROFILE": "C:\\Users\\real",
+        "APPDATA": "C:\\Users\\real\\AppData\\Roaming",
+        "LOCALAPPDATA": "C:\\Users\\real\\AppData\\Local",
+        "HOMEDRIVE": "C:",
+        "HOMEPATH": "\\Users\\real",
+        "OneDrive": "C:\\Users\\real\\OneDrive",
+        "OneDriveConsumer": "C:\\Users\\real\\OneDrive",
+        "TEMP": "C:\\Users\\real\\AppData\\Local\\Temp",
+        "TMP": "C:\\Users\\real\\AppData\\Local\\Temp",
+        "PROGRAMDATA": "C:\\ProgramData",
+    }
+    env = isolated_env(base, client_dir, cache_dir)
+    home = str(client_dir / "home")
+
+    # The user profile itself: USERPROFILE must point at the temp home.
+    assert env["USERPROFILE"] == home
+    # Per-user config/cache dirs must live inside the temp tree.
+    assert env["APPDATA"] == str(client_dir / "appdata-roaming")
+    assert env["LOCALAPPDATA"] == str(client_dir / "appdata-local")
+    # HOMEDRIVE+HOMEPATH must reconstruct the TEMP home (os.path.splitdrive
+    # semantics: ("", path) on POSIX, ("C:", "\\...") on Windows) — asserted
+    # as a concatenation so it holds on every host OS.
+    assert env["HOMEDRIVE"] + env["HOMEPATH"] == home
+    # The user-specific cloud-sync folder must not point at the real OneDrive.
+    for name in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        assert env[name] == str(client_dir / "onedrive"), name
+    # Windows defaults TEMP/TMP inside the real profile; temp writes stay in
+    # the per-run tree too.
+    for name in ("TEMP", "TMP", "TMPDIR"):
+        assert env[name] == str(client_dir / "tmp"), name
+    # Machine-wide dirs are deliberately NOT redirected (documented choice:
+    # not the user's private profile, read-only for standard users).
+    assert env["PROGRAMDATA"] == "C:\\ProgramData"
+    # No redirected value may leak the real profile path.
+    for name in (
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "HOMEPATH",
+        "OneDrive",
+        "OneDriveConsumer",
+        "OneDriveCommercial",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+    ):
+        assert "real" not in env[name], name
+    # Every redirected path lives inside the per-run temp tree (HOMEPATH is
+    # covered by the concatenation assertion above: on Windows it is
+    # drive-relative, on POSIX it is the full temp path).
+    for name in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "OneDrive", "TEMP", "TMP", "TMPDIR"):
+        assert env[name].startswith(str(client_dir)), name
+    # The redirected directories exist so clients can write immediately.
+    for folder in ("home", "appdata-roaming", "appdata-local", "onedrive", "tmp"):
+        assert (client_dir / folder).is_dir(), folder
+
+
+def test_isolated_env_redirects_windows_vars_with_posix_style_base(tmp_path: Path) -> None:
+    """Same invariants when the inherited env carries POSIX-style real paths."""
+    client_dir = tmp_path / "client"
+    env = isolated_env(
+        {
+            "PATH": "/usr/bin",
+            "USERPROFILE": "/Users/real",
+            "APPDATA": "/Users/real/Library/Application Support",
+            "LOCALAPPDATA": "/Users/real/Library/Caches",
+            "HOMEDRIVE": "",
+            "HOMEPATH": "/Users/real",
+            "TEMP": "/Users/real/tmp",
+        },
+        client_dir,
+        tmp_path / "caches",
+    )
+    home = str(client_dir / "home")
+    assert env["USERPROFILE"] == home
+    assert env["HOMEDRIVE"] + env["HOMEPATH"] == home
+    assert env["APPDATA"].startswith(str(client_dir))
+    assert env["LOCALAPPDATA"].startswith(str(client_dir))
+    assert env["TEMP"].startswith(str(client_dir))
+    for name in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEPATH", "TEMP"):
+        assert "real" not in env[name], name
+
+
 # ---------------------------------------------------------------------------
 # Small helpers
 # ---------------------------------------------------------------------------

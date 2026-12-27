@@ -1183,3 +1183,49 @@ changes). Each entry records the decision, the evidence, and a reverse path.
   boundary is owner-provided); the CI `clients` job itself (local macOS run
   green only; orchestrator observes CI); Windows/macos runners for the new
   job (ubuntu-only by design).
+
+## 2026-12-27 (Round 2 M3 follow-up, branch `r2/m3-clients`)
+
+Fix for the automated review finding on PR #1 (Cursor Bugbot, Medium,
+Bug ID d9f7943e-05ef-4915-a1f4-da5d0954be87) against `clients.py`
+`isolated_env`.
+
+- **Finding (confirmed real):** `isolated_env` redirected `HOME` and the XDG
+  vars but NOT the Windows profile vars. Node, npm/npx, and many CLIs resolve
+  the user home from `USERPROFILE` on Windows (and some tools use
+  `%HOMEDRIVE%%HOMEPATH%`), and `APPDATA`/`LOCALAPPDATA` hold per-user config
+  and caches — so on a Windows runner a client could still read and write the
+  real profile despite the isolation contract (owner limit 8). The CI
+  `clients` job is ubuntu-only today, but the command is platform-independent
+  and the contract must hold on every OS.
+- **Fix:** `isolated_env` now redirects, on EVERY OS (not just win32, so the
+  contract is host-independent and testable anywhere): `USERPROFILE` -> the
+  temp home (same dir as `HOME`); `APPDATA` -> `<client>/appdata-roaming`;
+  `LOCALAPPDATA` -> `<client>/appdata-local`; `HOMEDRIVE`/`HOMEPATH` ->
+  `os.path.splitdrive(temp home)` so their concatenation reconstructs the temp
+  home on any OS (`("", path)` on POSIX, `("C:", "\\...")` on Windows);
+  `OneDrive`/`OneDriveConsumer`/`OneDriveCommercial` -> `<client>/onedrive`
+  (user-specific cloud-sync folder — redirected so nothing writes to the real
+  synced folder); `TEMP`/`TMP`/`TMPDIR` -> `<client>/tmp` (Windows defaults
+  these inside the real profile). All redirected directories are created up
+  front. Existing behavior (HOME, XDG vars, client config dirs, npm/uv caches,
+  credential stripping) is unchanged.
+- **Deliberately NOT redirected (documented choice):** machine-wide/shared
+  dirs — `PROGRAMDATA`/`ALLUSERSPROFILE`, `PUBLIC`, `ProgramFiles`,
+  `ProgramFiles(x86)`, `CommonProgramFiles` — are left inherited: they are not
+  the user's private profile, are typically read-only for standard users, and
+  some tools need to read them. `USERNAME`/`LOGONSERVER` are not paths and are
+  left as-is.
+- **Regression tests written FIRST and shown failing before the fix**
+  (platform-independent — they assert on the constructed env dict with a
+  Windows-style real profile in the base env, so they fail on any host OS
+  before the fix): `test_isolated_env_redirects_windows_profile_vars_on_every_os`
+  and `test_isolated_env_redirects_windows_vars_with_posix_style_base`.
+  Before-fix output: both FAILED (`assert '/Users/real' == '.../client/home'`
+  — the real profile path leaked through). After the fix: 31 passed in
+  test_clients.py, 486 passed overall.
+- **Verification:** full local gate green (ruff check + format, mypy strict on
+  both packages incl. `--platform win32`, 486 tests, `validate --strict
+  --check-drift`, `vitools check` 7/7) and `uv run vitools clients` re-run
+  locally with the new env vars — table unchanged, exit 0. Reverse: drop the
+  added `env[...]` assignments (re-opens the Windows profile escape).

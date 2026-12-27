@@ -173,10 +173,40 @@ def isolated_env(base: Mapping[str, str], client_dir: Path, cache_dir: Path) -> 
     Every config/cache variable points inside the per-run temporary tree;
     credential-like variables are stripped so no sign-in, API key, or token
     can reach a client. ``PATH`` and other benign variables are inherited.
+
+    Windows profile vars are redirected on EVERY OS (Bugbot d9f7943e, round-2
+    M3 follow-up): Node, npm/npx, and many CLIs resolve the user home from
+    ``USERPROFILE`` (and ``%HOMEDRIVE%%HOMEPATH%``) on Windows, and
+    ``APPDATA``/``LOCALAPPDATA`` hold per-user config and caches — leaving
+    them inherited would let a client read or write the real profile despite
+    the HOME/XDG redirection. ``HOMEDRIVE``/``HOMEPATH`` use
+    :func:`os.path.splitdrive` semantics so their concatenation reconstructs
+    the temp home on any OS. Machine-wide dirs (``PROGRAMDATA``, ``PUBLIC``,
+    ``ProgramFiles``) are deliberately left inherited: they are not the
+    user's private profile and are read-only for standard users (documented
+    in docs/decisions.md).
     """
     env = {name: value for name, value in base.items() if not _credential_like(name)}
     home = client_dir / "home"
+    roaming = client_dir / "appdata-roaming"
+    local = client_dir / "appdata-local"
+    onedrive = client_dir / "onedrive"
+    tmp = client_dir / "tmp"
     env["HOME"] = str(home)
+    env["USERPROFILE"] = str(home)
+    env["APPDATA"] = str(roaming)
+    env["LOCALAPPDATA"] = str(local)
+    drive, tail = os.path.splitdrive(str(home))
+    env["HOMEDRIVE"] = drive
+    env["HOMEPATH"] = tail
+    # User-specific cloud-sync folder: redirected so nothing writes to the
+    # real synced folder.
+    for name in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        env[name] = str(onedrive)
+    # Windows defaults TEMP/TMP inside the real profile; keep temp writes in
+    # the per-run tree too.
+    for name in ("TEMP", "TMP", "TMPDIR"):
+        env[name] = str(tmp)
     env["CLAUDE_CONFIG_DIR"] = str(client_dir / "claude-config")
     env["CODEX_HOME"] = str(client_dir / "codex-home")
     env["XDG_CONFIG_HOME"] = str(client_dir / "xdg-config")
@@ -184,7 +214,15 @@ def isolated_env(base: Mapping[str, str], client_dir: Path, cache_dir: Path) -> 
     env["XDG_CACHE_HOME"] = str(client_dir / "xdg-cache")
     env["npm_config_cache"] = str(cache_dir / "npm-cache")
     env["UV_CACHE_DIR"] = str(cache_dir / "uv-cache")
-    for folder in (home, client_dir / "claude-config", client_dir / "codex-home"):
+    for folder in (
+        home,
+        roaming,
+        local,
+        onedrive,
+        tmp,
+        client_dir / "claude-config",
+        client_dir / "codex-home",
+    ):
         folder.mkdir(parents=True, exist_ok=True)
     return env
 

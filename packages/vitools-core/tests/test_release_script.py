@@ -535,7 +535,7 @@ def test_verify_install_runs_version_and_handshake(
     assert len(handshake_calls) == 1
     handshake = handshake_calls[0]
     assert str(venv_dir) in handshake["command"][0]
-    assert handshake["command"][0].endswith("demo-tool-mcp")
+    assert Path(handshake["command"][0]).stem == "demo-tool-mcp"  # ".exe" on Windows
     assert handshake["declared_tools"] == ["demo_run"]
     out = capsys.readouterr().out
     assert "demo-tool 0.1.0" in out

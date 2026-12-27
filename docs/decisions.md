@@ -1620,3 +1620,34 @@ M6). Each entry records the decision, the evidence, and a reverse path.
   fixes + 7 tests), `c9284b0` (reviewing guide + CONTRIBUTING link), plus
   the report and this STATUS/decisions update. No agent-attribution
   trailers in any commit (hard limit; repo convention since round 1).
+
+## 2026-12-27 (owner issue: YT_IP_BLOCKED during batch transcription, branch `fix/ip-blocked-guidance`)
+
+- **YT_IP_BLOCKED remediation rewritten to be actionable** (errors.py): stop
+  retrying immediately (per-IP block, usually temporary; retries add load and
+  can extend it), wait or configure a proxy (YT_MD_WEBSHARE_USER/PASS or
+  YT_MD_PROXY_URL) and verify with `yt-md doctor`, stop a batch/list on this
+  error, note that the ASR fallback also needs YouTube. Regression test
+  asserts the guidance phrases; shown failing before.
+- **An IP block is never masked by a fallback failure** (pipeline.py): when
+  captions failed with YT_IP_BLOCKED and max_tier="asr", any fallback failure
+  (missing [asr] extra, audio download, ASR) is re-raised as YT_IP_BLOCKED
+  (exit 5) with the fallback error chained in the message. Rationale: the
+  audio download also needs YouTube, so on a blocked IP the fallback usually
+  fails too, and a generic YT_ASR_FAILED/YT_ASR_NOT_INSTALLED hid the
+  actionable root cause. Behavior change vs R2-M2: IP-blocked + no extra now
+  yields YT_IP_BLOCKED (was YT_ASR_NOT_INSTALLED); the pre-existing test was
+  updated (not deleted) to assert the chained code, the chained detail, and
+  the no-download guarantee. Captions-unavailable (non-block) behavior is
+  unchanged. Reverse: remove the two chaining branches.
+- **No automatic retry/backoff was added** for IP blocks: retrying a blocked
+  IP can extend the block; the owner report showed manual retries not helping.
+  Proxy rotation retries exist only inside the Webshare proxy config
+  (retries_when_blocked=10), which is the proxy vendor's mechanism.
+- **skills/yt-md/SKILL.md error table** now says "Stop the batch — do not
+  retry immediately" for YT_IP_BLOCKED (the table an agent follows when
+  processing a link list); vendored copy refreshed via `vitools sync`.
+- **Verification is offline only**: YouTube was NOT probed from the build
+  machine to avoid deepening the owner's IP block; all tests use the
+  Protocol-seam fakes. Live re-verification is "not verified" until the owner
+  retries after the block clears or a proxy is configured.

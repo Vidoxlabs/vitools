@@ -47,8 +47,13 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
         'Retry with max_tier="asr" (--max-tier asr) or set allow_translation=True.'
     ),
     "YT_IP_BLOCKED": (
-        "Set rotating residential proxy env vars (YT_MD_WEBSHARE_USER/PASS or "
-        "YT_MD_PROXY_URL); avoid account cookies."
+        "Do not retry immediately: the block is per-IP and usually temporary, and "
+        "each retry adds load that can extend it. Wait and resume later, or set a "
+        "proxy (YT_MD_WEBSHARE_USER/PASS or YT_MD_PROXY_URL) and verify with "
+        "`yt-md doctor` (proxy_configured). If processing a batch or list of "
+        "links, stop on this error and resume after the block clears or a proxy "
+        "is configured. The ASR fallback also needs to reach YouTube, so it "
+        "usually fails too. Never use account cookies."
     ),
     "YT_MISSING_FFMPEG": (
         "Install ffmpeg (brew install ffmpeg, apt install ffmpeg, or winget install Gyan.FFmpeg)."

@@ -1,6 +1,6 @@
 # ViTools build status
 
-Last updated: 2026-12-27 (Round 2 M2)
+Last updated: 2026-12-27 (Round 2 M3)
 Current branch: `build/foundation` (round-1 head `9d17246` at round-2 start; round-2 milestone work lands on worktree branches such as `r2/m1-findings`, merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
@@ -23,7 +23,7 @@ Repository: https://github.com/Vioxniv/vitools (private)
 | :-- | :-- | :-- | :-- |
 | M1 Review findings | in progress (local gate green; CI pending) | `0eca344` (this STATUS update committed on top) | orchestrator merge + push; CI green on all 3 OSes per the round-2 done-rule |
 | M2 [asr] extra | in progress (local gate green; CI pending) | `7bd84dd` (this STATUS update committed on top) | orchestrator merge + push; CI green on all 3 OSes per the round-2 done-rule |
-| M3 | not started | — | scope per the orchestrator's round-2 plan |
+| M3 Real clients | in progress (local gate green; `vitools clients` run green; CI pending) | `cdd440c` (this STATUS update committed on top) | orchestrator merge + push; CI green incl. the new `clients` job per the round-2 done-rule |
 | M4 | not started | — | scope per the orchestrator's round-2 plan |
 | M5 | not started | — | scope per the orchestrator's round-2 plan |
 | M6 | not started | — | scope per the orchestrator's round-2 plan |
@@ -168,3 +168,24 @@ Verify zero drift with `uv run vitools validate --strict --check-drift`.
 | R2-M1 Review findings | done | 98eebee | local gate green (394 tests); CI green all 3 OSes: runs 52045688350 + 52045693829 |
 
 | R2-M2 [asr] extra | done | 2a748e6 | local gate green (436 tests, base 57 MiB); CI green: runs 52047719139 + 52047723536 |
+
+| R2-M3 Real clients | in progress | cdd440c | local gate green (484 tests); `vitools clients` exit 0: claude-code 2.1.358 pass, codex 0.180.0 pass, opencode 1.19.6 pass (V2 accepted + local connection), mistral-vibe 3.2.9 not verified (config schema-valid; plugin loading needs sign-in); CI pending (new `clients` job + weekly schedule) |
+
+M3 delivered on branch `r2/m3-clients` (separate worktree): the pinned
+real-client check command `vitools clients [--client <id>]` (versions in
+repo-root `clients.toml`, the single source of truth; every run in a fresh
+temporary home with credential env vars stripped — no sign-in, no API key,
+no token); encoded per-client checks verified live on 2026-12-27 against
+Claude Code 2.1.358, Codex 0.180.0, OpenCode 1.19.6, and Mistral Vibe 3.2.9;
+the generator now emits each plugin's `.claude-plugin/icon.png` (declared
+logo copied byte-identical when compliant, deterministic brand tile
+otherwise) and the README install line `/plugin install <slug>
+--marketplace <owner>/<repo>` — after regeneration the real Claude Code
+validator reports no icon warning and no README advice; `docs/manual-checks.md`
+(Vibe five-liner + Cursor + Antigravity procedures); a separate CI `clients`
+job (ubuntu-latest, network) plus a weekly schedule (fires only once the
+workflow is on `main`). Local gate green: ruff check + format, mypy strict
+on both packages (also `--platform win32`), 484 tests, `validate --strict
+--check-drift`, `vitools check` 7/7, `sync` idempotent, `vitools clients`
+exit 0. All findings, judgment calls, and the not-verified list are in
+docs/decisions.md (2026-12-27 R2-M3 entry).

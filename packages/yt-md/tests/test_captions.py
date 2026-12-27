@@ -7,6 +7,7 @@ so the except-order behavior under test is the real one.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -19,6 +20,7 @@ from youtube_transcript_api._errors import (
 )
 from yt_md.captions import YouTubeCaptionProvider
 from yt_md.errors import YtMdError
+from yt_md.proxy import MAX_BLOCKED_ATTEMPTS, ProxySessionResolver
 from ytmd_testkit import VIDEO_ID, load_fixture
 
 
@@ -287,3 +289,140 @@ def test_non_numeric_caption_fields_map_to_captions_unavailable() -> None:
     with pytest.raises(YtMdError) as excinfo:
         provider.fetch_captions(VIDEO_ID, ["en"], False)
     assert excinfo.value.code == "YT_CAPTIONS_UNAVAILABLE"
+
+
+# --- Round-3 M1: bounded blocked-retries with FRESH sticky sessions -----------
+
+
+def _seeded_sessions(*ids: str) -> Callable[[], str]:
+    iterator = iter(ids)
+
+    def _next() -> str:
+        return next(iterator)
+
+    return _next
+
+
+class RetryRecordingProvider(YouTubeCaptionProvider):
+    """Provider whose _build_api records the resolver session and scripts failures.
+
+    ``behaviors`` is consumed one entry per built api: an Exception class/instance
+    makes FakeApi.list raise it, anything else is returned as the transcript list.
+    """
+
+    def __init__(self, resolver: ProxySessionResolver, behaviors: list[Any]) -> None:
+        super().__init__(env={}, proxy_resolver=resolver)
+        self._behaviors = list(behaviors)
+        self.build_sessions: list[str | None] = []
+
+    def _build_api(self) -> Any:
+        self.build_sessions.append(self._proxy.session_id)
+        behavior = self._behaviors.pop(0) if self._behaviors else None
+        if isinstance(behavior, Exception):
+            return FakeApi(error=behavior)
+        return FakeApi(transcript_list=behavior)
+
+
+def _webshare_resolver(*session_ids: str) -> ProxySessionResolver:
+    return ProxySessionResolver(
+        {"YT_MD_WEBSHARE_USER": "test-user", "YT_MD_WEBSHARE_PASS": "test-pass"},
+        session_id_factory=_seeded_sessions(*session_ids),
+    )
+
+
+def test_blocked_retries_mint_fresh_sessions_until_success() -> None:
+    """A blocked session is never retried: each attempt uses a NEW session id."""
+    transcript_list, _ = _fixture_tracks()
+    resolver = _webshare_resolver("s1", "s2", "s3")
+    provider = RetryRecordingProvider(
+        resolver, [IpBlocked(VIDEO_ID), IpBlocked(VIDEO_ID), transcript_list]
+    )
+    result = provider.fetch_captions(VIDEO_ID, ["en"], allow_translation=False)
+    assert result.tier == "captions_manual"
+    # Three attempts, three DISTINCT seeded sessions (never the same one twice).
+    assert provider.build_sessions == ["s1", "s2", "s3"]
+
+
+def test_blocked_retries_are_bounded() -> None:
+    """Always-blocked: exactly MAX_BLOCKED_ATTEMPTS attempts, then YT_IP_BLOCKED."""
+    resolver = _webshare_resolver("s1", "s2", "s3", "s4", "s5")
+    provider = RetryRecordingProvider(resolver, [IpBlocked(VIDEO_ID)] * 10)
+    with pytest.raises(YtMdError) as excinfo:
+        provider.fetch_captions(VIDEO_ID, ["en"], allow_translation=False)
+    assert excinfo.value.code == "YT_IP_BLOCKED"
+    assert excinfo.value.exit_code == 5
+    assert len(provider.build_sessions) == MAX_BLOCKED_ATTEMPTS
+    assert len(set(provider.build_sessions)) == MAX_BLOCKED_ATTEMPTS  # all fresh
+
+
+def test_request_blocked_during_track_fetch_also_retries_with_fresh_session() -> None:
+    """A block raised by track.fetch() (the signed baseUrl request) retries too."""
+
+    class BlockingTrack(FakeTrack):
+        def fetch(self) -> FakeFetchedTranscript:
+            raise RequestBlocked(VIDEO_ID)
+
+    transcript_list, _ = _fixture_tracks()
+    blocking_list = FakeTranscriptList({"en": BlockingTrack("en", [])}, {})
+    resolver = _webshare_resolver("s1", "s2")
+    provider = RetryRecordingProvider(resolver, [blocking_list, transcript_list])
+    result = provider.fetch_captions(VIDEO_ID, ["en"], allow_translation=False)
+    assert result.tier == "captions_manual"
+    assert provider.build_sessions == ["s1", "s2"]
+
+
+def test_no_retry_without_a_proxy() -> None:
+    """Mode none: one attempt only — retrying a blocked direct IP adds load."""
+    resolver = ProxySessionResolver({}, session_id_factory=_seeded_sessions("s1"))
+    provider = RetryRecordingProvider(resolver, [IpBlocked(VIDEO_ID)] * 10)
+    with pytest.raises(YtMdError) as excinfo:
+        provider.fetch_captions(VIDEO_ID, ["en"], allow_translation=False)
+    assert excinfo.value.code == "YT_IP_BLOCKED"
+    assert len(provider.build_sessions) == 1
+
+
+def test_generic_proxy_mode_does_not_mint_fresh_sessions() -> None:
+    """The YT_MD_PROXY_URL path is unchanged: no session concept, no retry loop."""
+    resolver = ProxySessionResolver(
+        {"YT_MD_PROXY_URL": "http://proxy.example.com:8080"},
+        session_id_factory=_seeded_sessions("s1", "s2", "s3"),
+    )
+    provider = RetryRecordingProvider(resolver, [IpBlocked(VIDEO_ID)] * 10)
+    with pytest.raises(YtMdError) as excinfo:
+        provider.fetch_captions(VIDEO_ID, ["en"], allow_translation=False)
+    assert excinfo.value.code == "YT_IP_BLOCKED"
+    assert len(provider.build_sessions) == 1
+    assert resolver.session_id is None
+
+
+def test_po_token_required_is_not_retried() -> None:
+    """Only RequestBlocked/IpBlocked retry; PoTokenRequired maps straight to exit 5."""
+    from youtube_transcript_api._errors import PoTokenRequired
+
+    resolver = _webshare_resolver("s1", "s2", "s3")
+    provider = RetryRecordingProvider(resolver, [PoTokenRequired(VIDEO_ID)] * 10)
+    with pytest.raises(YtMdError) as excinfo:
+        provider.fetch_captions(VIDEO_ID, ["en"], allow_translation=False)
+    assert excinfo.value.code == "YT_IP_BLOCKED"
+    assert len(provider.build_sessions) == 1
+
+
+def test_list_languages_also_retries_with_fresh_sessions() -> None:
+    transcript_list, _ = _fixture_tracks()
+    resolver = _webshare_resolver("s1", "s2")
+    provider = RetryRecordingProvider(resolver, [IpBlocked(VIDEO_ID), transcript_list])
+    languages = provider.list_languages(VIDEO_ID)
+    assert languages.manual == ["en"]
+    assert provider.build_sessions == ["s1", "s2"]
+
+
+def test_retry_after_pipeline_minted_session_keeps_first_session() -> None:
+    """When the pipeline already minted this video's session, attempt 1 uses it."""
+    transcript_list, _ = _fixture_tracks()
+    resolver = _webshare_resolver("s1", "s2")
+    resolver.new_session()  # the pipeline mints one session per video up front
+    provider = RetryRecordingProvider(resolver, [IpBlocked(VIDEO_ID), transcript_list])
+    result = provider.fetch_captions(VIDEO_ID, ["en"], allow_translation=False)
+    assert result.tier == "captions_manual"
+    # Attempt 1 kept the pipeline-minted s1; only the retry minted a fresh s2.
+    assert provider.build_sessions == ["s1", "s2"]

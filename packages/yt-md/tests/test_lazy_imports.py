@@ -58,6 +58,7 @@ import yt_md.mcp_server
 import yt_md.media
 import yt_md.models
 import yt_md.pipeline
+import yt_md.proxy
 import yt_md.urls
 
 report = yt_md.doctor.run_doctor(env={})

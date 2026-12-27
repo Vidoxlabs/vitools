@@ -8,9 +8,9 @@ The ViTools monorepo is built from an empty folder to a tested, reviewable state
 
 - Repository: https://github.com/Vioxniv/vitools — visibility: **private** (created with `gh repo create --private`)
 - Branch: `build/foundation` (the only branch pushed; `main` holds only the bootstrap commit `c93e97d`)
-- Head commit at report time: `96ba73c` (this report is committed on top)
+- Head commit at report time: `eb68a69` (this report update is committed on top)
 - Draft PR: https://github.com/Vioxniv/vitools/pull/1 (draft, not merged)
-- CI: GitHub Actions **did start** (no billing block). Early runs failed on a platform-conditional mypy issue (see decisions); the fix is pushed and the post-fix runs were queued at report time — see "Not verified" for the final CI state.
+- CI: **observed green on all three OSes** — run https://github.com/Vioxniv/vitools/actions/runs/52041801547 (push, `eb68a69`) and run https://github.com/Vioxniv/vitools/actions/runs/52041806557 (PR): `verify (macos-15)`, `verify (ubuntu-latest)`, `verify (windows-latest)` all conclusion `success`. Three earlier runs failed on Windows/mypy issues; each fix is recorded in `docs/decisions.md` and the final code head is what passed.
 
 ## Milestones
 
@@ -92,7 +92,7 @@ All recorded with reverse paths in `docs/decisions.md`. The most consequential:
 
 ## Not verified
 
-- **CI final state**: Actions runs started and early runs failed on the mypy issue; the fix (`96ba73c`) was pushed and post-fix runs were queued at report time. The post-fix result is not yet observed — do not read this report as "CI passing".
+- **CI was observed green once** (runs `52041801547`/`52041806557` on head `eb68a69`, all three OSes). This report update is a docs-only commit on top; its own CI re-run was not yet observed at writing time. Windows behavior beyond what CI exercises (real symlink creation, process-tree kill) remains untested on a real Windows machine.
 - `release.yml` has never executed (no tags exist); its tag-script paths were tested locally against a temp fixture repo only.
 - No harness client ever loaded a generated plugin: `claude`, `agy`, `codex`, `cursor`, `vibe` CLIs are not installed; OpenCode 1.17.18 rejects the V2 config shape.
 - `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json` field shapes are inferences from the RFC — no published schemas were fetchable for them.
@@ -109,7 +109,7 @@ Ranked, most serious first:
 2. **yt-md install size is ~1.1 GB on Apple silicon** (mlx-whisper pulls torch 538 MB, mlx 256 MB, llvmlite 130 MB, scipy 70 MB) — far above the ~290 MB the prompt estimated. Captions-only users pay the full cost today; the `[asr]` extra is recommended but not implemented.
 3. **OpenCode compatibility gap** — generated config matches today's official V2 docs but the currently installed CLI (1.17.18) rejects it; users on older CLIs cannot load the standalone config until they upgrade.
 4. **Dot-folder plugin manifests are unvalidated inferences** (Claude/Codex/Cursor) — a strict client validator could reject fields we inferred; no live client was available to check.
-5. **CI has not yet been observed green** on all three OSes (post-fix runs pending at report time); Windows-specific behavior (symlink test skips, process-kill fallback) is unexercised.
+5. **Windows-specific runtime behavior is only CI-exercised** — the windows-latest leg passes (including the two symlink-test skips and the process-kill fallback path), but no real Windows workstation was available; CI green was observed once, on the final code head.
 6. **Live ASR is untested** — Tier 2/3 code paths are covered only by offline fakes; real ffmpeg/yt-dlp/Whisper behavior is unknown on this machine.
 7. **`inline_preview` is now neutralized** (M6 fix) — slight fidelity loss in previews is possible; covered by tests but not by live use.
 8. **`release.yml` untested end-to-end** — first real tag may surface issues (SBOM export, digest steps).

@@ -52,11 +52,11 @@ jobs:
       - name: Format check
         run: uv run ruff format --check .
 
-      - name: Type-check vitools-core (strict)
-        run: uv run mypy packages/vitools-core/src
+      - name: Type-check vitools-core and yt-md (strict)
+        run: uv run mypy packages/vitools-core/src packages/yt-md/src
 
-      - name: Test vitools-core
-        run: uv run pytest packages/vitools-core
+      - name: Test vitools-core and yt-md (offline)
+        run: uv run pytest packages/vitools-core packages/yt-md
 
       - name: Validate repository (incl. generated-file drift, correction 22)
         run: uv run vitools validate --strict --check-drift

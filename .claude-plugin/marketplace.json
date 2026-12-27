@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json.schemastore.org/claude-marketplace.json",
+  "name": "vitools",
+  "description": "Multi-harness agent plugins, MCP servers, and portable Agent Skills built from one authored core.",
+  "version": "0.1.0",
+  "owner": {
+    "name": "Vioxniv",
+    "url": "https://github.com/Vioxniv"
+  },
+  "plugins": []
+}

@@ -1,0 +1,3 @@
+# ViTools standalone MCP servers for Mistral Vibe (GENERATED - do not edit).
+# Drop-in fragment for ~/.vibe/config.d/vitools.toml; Vibe merges it below
+# ~/.vibe/config.toml without clobbering UI-saved settings.

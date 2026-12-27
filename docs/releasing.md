@@ -10,8 +10,10 @@ places, which the validator keeps in agreement (`version-agreement` rule):
 2. `project.version` in the same package's `pyproject.toml`
 3. The generated manifests under `plugins/<slug>/` (refreshed by `sync`)
 
-`runtime.git_ref` must always be `<slug>-v<version>` and is checked against
-the tool's name and version.
+For `launch_strategy = "uvx-git"`, `runtime.git_ref` must be
+`<slug>-v<version>` and `vitools validate` checks it against the tool's name
+and version (the `git-ref` rule; other launch strategies do not fetch from
+git, so the rule does not apply to them).
 
 ## Bumping a version
 

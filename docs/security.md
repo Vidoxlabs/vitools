@@ -52,9 +52,10 @@
   API continuously and yt-dlp exists to track it; an upper bound would freeze
   users on a broken extractor. The risk is accepted and reviewed at each
   release.
-- `runtime.git_ref` always points at an immutable per-tool tag
+- For `uvx-git` tools, `runtime.git_ref` points at an immutable per-tool tag
   (`<tool>-v<version>`), never a mutable branch; `vitools validate` enforces
-  the match against the tool's name and version.
+  the match against the tool's name and version (the `git-ref` rule applies
+  to `launch_strategy = "uvx-git"` only).
 - `uv.lock` hash changes are reviewed like code changes.
 
 ## SBOM policy

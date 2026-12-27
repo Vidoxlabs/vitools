@@ -51,7 +51,9 @@ every command from the repository root.
 
    - `tool.version` in `vitool.toml` **must equal** `project.version` in the
      same package's `pyproject.toml` (`version-agreement` rule).
-   - `runtime.git_ref` **must be** `<slug>-v<version>` (e.g. `my-tool-v0.1.0`).
+   - `runtime.git_ref` **must be** `<slug>-v<version>` (e.g. `my-tool-v0.1.0`)
+     for `launch_strategy = "uvx-git"` (the `git-ref` rule; other launch
+     strategies do not fetch from git, so the rule does not apply to them).
    - Reserved values (`node`, `rust`, `uvx-pypi`, `npx`, `streamable-http`)
      are schema-valid but **not implemented** — do not use them.
 
@@ -98,8 +100,8 @@ every command from the repository root.
   `uv run vitools sync`. CI fails on drift.
 - **Display name:** no `Antigravity`/`Gemini`/`Claude`/`Cursor` prefix, no
   `Plugin`/`MCP` suffix.
-- **`git_ref` follows `<slug>-v<version>`** and must match the version in both
-  `vitool.toml` and `pyproject.toml`.
+- **`git_ref` follows `<slug>-v<version>`** for `uvx-git` tools and must match
+  the version in both `vitool.toml` and `pyproject.toml`.
 - **Standalone packages declare zero workspace dependencies** — only
   PyPI-resolvable version ranges (with upper bounds; see
   [docs/security.md](security.md)).

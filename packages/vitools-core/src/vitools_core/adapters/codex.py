@@ -17,7 +17,7 @@ built from ONE shared function, :func:`codex_interface`, used by
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -121,13 +121,18 @@ def catalog_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[PureP
     return {CATALOG_PATH: json_bytes(payload)}
 
 
-def standalone_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[PurePosixPath, bytes]:
+def standalone_files(
+    units: Sequence[Unit],
+    catalog: CatalogManifest,
+    extras: Mapping[str, str] | None = None,
+) -> dict[PurePosixPath, bytes]:
     """Build ``adapters/configs/codex.config.toml`` (RFC 2.3).
 
     Emitted only when ``codex`` is enabled; one ``[mcp_servers.<id>]`` table per
     unit that targets ``codex`` and has an MCP entrypoint, with explicit
     ``startup_timeout_sec`` / ``tool_timeout_sec`` and forwarded optional env
-    var NAMES (never values).
+    var NAMES (never values). ``extras`` maps tool slug -> extra name
+    (round-2 M2); named units get the direct-reference install form.
     """
     if not catalog_enabled(catalog, id):
         return {}
@@ -137,7 +142,7 @@ def standalone_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[Pu
             continue
         if mcp_entrypoint(unit) is None:
             continue
-        blocks.append(_server_block(unit))
+        blocks.append(_server_block(unit, (extras or {}).get(unit.slug)))
     header = (
         "# ViTools standalone MCP servers for OpenAI Codex (GENERATED - do not edit).\n"
         "# Merge into ~/.codex/config.toml or a trusted project .codex/config.toml.\n"
@@ -145,13 +150,13 @@ def standalone_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[Pu
     return {STANDALONE_PATH: toml_bytes(header + "".join(blocks))}
 
 
-def _server_block(unit: Unit) -> str:
+def _server_block(unit: Unit, extra: str | None = None) -> str:
     startup, timeout = timeouts(unit)
     env_names = list(unit.permissions.env_optional) if unit.permissions else []
     lines = [
         f"[mcp_servers.{server_name(unit)}]",
         'command = "uvx"',
-        f"args = {toml_string_array(launch_args(unit))}",
+        f"args = {toml_string_array(launch_args(unit, extra))}",
         f"startup_timeout_sec = {startup}",
         f"tool_timeout_sec = {timeout}",
     ]

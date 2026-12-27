@@ -19,7 +19,7 @@ only when the corresponding harness is targeted.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -112,6 +112,10 @@ def catalog_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[PureP
     return {}
 
 
-def standalone_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[PurePosixPath, bytes]:
+def standalone_files(
+    units: Sequence[Unit],
+    catalog: CatalogManifest,
+    extras: Mapping[str, str] | None = None,
+) -> dict[PurePosixPath, bytes]:
     """Agent Plugins has no standalone config file."""
     return {}

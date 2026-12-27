@@ -17,7 +17,7 @@ never relied upon).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -66,12 +66,18 @@ def catalog_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[PureP
     return {}
 
 
-def standalone_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[PurePosixPath, bytes]:
+def standalone_files(
+    units: Sequence[Unit],
+    catalog: CatalogManifest,
+    extras: Mapping[str, str] | None = None,
+) -> dict[PurePosixPath, bytes]:
     """Build ``adapters/configs/mistral-vibe.config.toml`` (correction 4).
 
     Emitted only when ``mistral-vibe`` is in ``catalog.enabled_harnesses``.
     Lists one ``[[mcp_servers]]`` block per unit that targets ``mistral-vibe``
-    and has an MCP entrypoint, with explicit timeouts.
+    and has an MCP entrypoint, with explicit timeouts. ``extras`` maps tool
+    slug -> extra name (round-2 M2); named units get the direct-reference
+    install form.
     """
     if not catalog_enabled(catalog, id):
         return {}
@@ -81,7 +87,7 @@ def standalone_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[Pu
             continue
         if mcp_entrypoint(unit) is None:
             continue
-        blocks.append(_server_block(unit))
+        blocks.append(_server_block(unit, (extras or {}).get(unit.slug)))
     header = (
         "# ViTools standalone MCP servers for Mistral Vibe (GENERATED - do not edit).\n"
         "# Drop-in fragment for ~/.vibe/config.d/vitools.toml; Vibe merges it below\n"
@@ -90,14 +96,14 @@ def standalone_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[Pu
     return {STANDALONE_PATH: toml_bytes(header + "".join(blocks))}
 
 
-def _server_block(unit: Unit) -> str:
+def _server_block(unit: Unit, extra: str | None = None) -> str:
     startup, timeout = timeouts(unit)
     lines = [
         "[[mcp_servers]]",
         f"name = {toml_string(server_name(unit))}",
         'transport = "stdio"',
         'command = "uvx"',
-        f"args = {toml_string_array(launch_args(unit))}",
+        f"args = {toml_string_array(launch_args(unit, extra))}",
         f"startup_timeout_sec = {startup}",
         f"tool_timeout_sec = {timeout}",
         "",

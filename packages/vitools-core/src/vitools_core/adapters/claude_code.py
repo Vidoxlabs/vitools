@@ -16,7 +16,7 @@ it).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -49,11 +49,15 @@ CATALOG_PATHS: tuple[PurePosixPath, ...] = (CATALOG_PATH,)
 STANDALONE_PATHS: tuple[PurePosixPath, ...] = (STANDALONE_PATH,)
 
 
-def _claude_server_entry(unit: Unit) -> dict[str, Any]:
-    """One Claude-format server entry, WITH the correction-5 ms timeout."""
+def _claude_server_entry(unit: Unit, extra: str | None = None) -> dict[str, Any]:
+    """One Claude-format server entry, WITH the correction-5 ms timeout.
+
+    ``extra`` selects the direct-reference install form that includes the
+    named optional extra (round-2 M2); the default keeps the base form.
+    """
     return {
         "command": launch_command(unit),
-        "args": launch_args(unit),
+        "args": launch_args(unit, extra),
         "timeout": claude_timeout_ms(unit),
     }
 
@@ -121,8 +125,16 @@ def catalog_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[PureP
     return {CATALOG_PATH: json_bytes(payload)}
 
 
-def standalone_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[PurePosixPath, bytes]:
-    """Build ``adapters/configs/claude-code.mcp.json`` (correction 5 timeout)."""
+def standalone_files(
+    units: Sequence[Unit],
+    catalog: CatalogManifest,
+    extras: Mapping[str, str] | None = None,
+) -> dict[PurePosixPath, bytes]:
+    """Build ``adapters/configs/claude-code.mcp.json`` (correction 5 timeout).
+
+    ``extras`` maps tool slug -> extra name (round-2 M2); named units get the
+    direct-reference install form in their server entry.
+    """
     if not catalog_enabled(catalog, id):
         return {}
     servers: dict[str, Any] = {}
@@ -131,5 +143,6 @@ def standalone_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[Pu
             continue
         if mcp_entrypoint(unit) is None:
             continue
-        servers[server_name(unit)] = _claude_server_entry(unit)
+        extra = (extras or {}).get(unit.slug)
+        servers[server_name(unit)] = _claude_server_entry(unit, extra)
     return {STANDALONE_PATH: json_bytes({"mcpServers": servers})}

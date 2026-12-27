@@ -13,7 +13,7 @@ multi-harness folders (e.g. an ignored ``.mcp.json``); ``agy plugin validate
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -40,17 +40,27 @@ STANDALONE_PATH = PurePosixPath("adapters/configs/antigravity.mcp_config.json")
 STANDALONE_PATHS: tuple[PurePosixPath, ...] = (STANDALONE_PATH,)
 
 
-def _mcp_config_payload(units: Sequence[Unit], catalog: CatalogManifest) -> dict[str, Any]:
-    """Build an Antigravity ``mcp_config.json`` payload (correction 8 timeout)."""
+def _mcp_config_payload(
+    units: Sequence[Unit],
+    catalog: CatalogManifest,
+    extras: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Build an Antigravity ``mcp_config.json`` payload (correction 8 timeout).
+
+    ``extras`` maps tool slug -> extra name (round-2 M2); named units get the
+    direct-reference install form. ``plugin_files`` never passes extras, so
+    committed plugin configs keep the base-install form.
+    """
     servers: dict[str, Any] = {}
     for unit in units:
         if not is_targeted(unit, catalog, id):
             continue
         if mcp_entrypoint(unit) is None:
             continue
+        extra = (extras or {}).get(unit.slug)
         servers[server_name(unit)] = {
             "command": launch_command(unit),
-            "args": launch_args(unit),
+            "args": launch_args(unit, extra),
             "timeoutSeconds": antigravity_timeout_seconds(unit),
         }
     return {"mcpServers": servers}
@@ -90,8 +100,15 @@ def catalog_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[PureP
     return {}
 
 
-def standalone_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[PurePosixPath, bytes]:
-    """Build ``adapters/configs/antigravity.mcp_config.json`` (correction 8)."""
+def standalone_files(
+    units: Sequence[Unit],
+    catalog: CatalogManifest,
+    extras: Mapping[str, str] | None = None,
+) -> dict[PurePosixPath, bytes]:
+    """Build ``adapters/configs/antigravity.mcp_config.json`` (correction 8).
+
+    ``extras`` maps tool slug -> extra name (round-2 M2).
+    """
     if not catalog_enabled(catalog, id):
         return {}
-    return {STANDALONE_PATH: json_bytes(_mcp_config_payload(units, catalog))}
+    return {STANDALONE_PATH: json_bytes(_mcp_config_payload(units, catalog, extras))}

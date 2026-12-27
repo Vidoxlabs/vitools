@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -49,20 +49,23 @@ STANDALONE_PATHS: tuple[PurePosixPath, ...] = (
 DEEPLINK_SCHEME = "cursor://anysphere.cursor-deeplink/mcp/install"
 
 
-def deeplink_config_json(unit: Unit) -> str:
-    """Return the compact JSON transport payload that the deeplink encodes."""
-    payload = {"command": launch_command(unit), "args": launch_args(unit)}
+def deeplink_config_json(unit: Unit, extra: str | None = None) -> str:
+    """Return the compact JSON transport payload that the deeplink encodes.
+
+    ``extra`` selects the direct-reference install form (round-2 M2).
+    """
+    payload = {"command": launch_command(unit), "args": launch_args(unit, extra)}
     return json.dumps(payload, separators=(",", ":"))
 
 
-def deeplink_url(unit: Unit) -> str:
+def deeplink_url(unit: Unit, extra: str | None = None) -> str:
     """Return the Cursor one-click install deeplink for the unit's MCP server.
 
     ``cursor://anysphere.cursor-deeplink/mcp/install?name=<server>&config=<b64url>``
     where ``config`` is the base64url of the compact JSON from
     :func:`deeplink_config_json` (padding retained, matching the RFC example).
     """
-    compact = deeplink_config_json(unit)
+    compact = deeplink_config_json(unit, extra)
     encoded = base64.urlsafe_b64encode(compact.encode("utf-8")).decode("ascii")
     return f"{DEEPLINK_SCHEME}?name={server_name(unit)}&config={encoded}"
 
@@ -112,8 +115,16 @@ def catalog_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[PureP
     return {CATALOG_PATH: json_bytes(payload)}
 
 
-def standalone_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[PurePosixPath, bytes]:
-    """Build ``cursor.mcp.json`` (no timeout, correction 5) and ``cursor-deeplinks.md``."""
+def standalone_files(
+    units: Sequence[Unit],
+    catalog: CatalogManifest,
+    extras: Mapping[str, str] | None = None,
+) -> dict[PurePosixPath, bytes]:
+    """Build ``cursor.mcp.json`` (no timeout, correction 5) and ``cursor-deeplinks.md``.
+
+    ``extras`` maps tool slug -> extra name (round-2 M2); named units get the
+    direct-reference install form in their server entry and deeplink.
+    """
     if not catalog_enabled(catalog, id):
         return {}
     servers: dict[str, Any] = {}
@@ -123,12 +134,13 @@ def standalone_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[Pu
             continue
         if mcp_entrypoint(unit) is None:
             continue
+        extra = (extras or {}).get(unit.slug)
         # Correction 5: Cursor files do NOT get the Claude-format timeout field.
         servers[server_name(unit)] = {
             "command": launch_command(unit),
-            "args": launch_args(unit),
+            "args": launch_args(unit, extra),
         }
-        deeplink_lines.append(f"- [{unit.slug}]({deeplink_url(unit)})")
+        deeplink_lines.append(f"- [{unit.slug}]({deeplink_url(unit, extra)})")
     files: dict[PurePosixPath, bytes] = {STANDALONE_MCP_PATH: json_bytes({"mcpServers": servers})}
     header = (
         "# Cursor one-click MCP install deeplinks (GENERATED - do not edit).\n"

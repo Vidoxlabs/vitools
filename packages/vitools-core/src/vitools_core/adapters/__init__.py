@@ -18,7 +18,7 @@ Adding a harness means: one new adapter module here + one registry line in
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Protocol
 
@@ -47,8 +47,20 @@ class HarnessAdapter(Protocol):
     ) -> dict[PurePosixPath, bytes]: ...
 
     def standalone_files(
-        self, units: Sequence[Unit], catalog: CatalogManifest
-    ) -> dict[PurePosixPath, bytes]: ...
+        self,
+        units: Sequence[Unit],
+        catalog: CatalogManifest,
+        extras: Mapping[str, str] | None = None,
+    ) -> dict[PurePosixPath, bytes]:
+        """Standalone config files; ``extras`` maps tool slug -> extra name.
+
+        Round-2 M2: when ``extras`` names an extra for a unit, that unit's
+        server entries use the direct-reference install form
+        (``<package>[<extra>] @ git+...``) so the printed config installs the
+        base package plus the extra. ``None`` (the default, used by ``sync``)
+        keeps the base-install form, so committed configs stay light.
+        """
+        ...
 
 
 ADAPTERS: dict[str, HarnessAdapter] = {

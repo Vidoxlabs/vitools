@@ -82,6 +82,17 @@ def _build_parser() -> argparse.ArgumentParser:
         help="print overrides that run uncommitted local code instead of the configs",
     )
     configs_command.add_argument(
+        "--extra",
+        action="append",
+        default=[],
+        dest="extras",
+        metavar="TOOL:EXTRA",
+        help=(
+            "include the named optional extra in the printed standalone configs "
+            "(e.g. --extra yt-md:asr installs vitools-yt-md[asr]); repeatable"
+        ),
+    )
+    configs_command.add_argument(
         "--root", type=Path, default=None, help="repository root (default: cwd)"
     )
 
@@ -169,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "sync":
         return _cmd_sync(args.root, dry_run=args.dry_run)
     if args.command == "configs":
-        return _cmd_configs(args.root, local=args.local)
+        return _cmd_configs(args.root, local=args.local, extras=args.extras)
     if args.command == "new":
         return _cmd_new(
             args.root,
@@ -252,8 +263,43 @@ def _cmd_sync(root: Path | None, *, dry_run: bool) -> int:
     return 0
 
 
-def _cmd_configs(root: Path | None, *, local: bool) -> int:
+def _parse_extra_specs(specs: list[str]) -> dict[str, str]:
+    """Parse ``--extra TOOL:EXTRA`` specs into a slug -> extra map (round-2 M2).
+
+    Raises :class:`CommandError` (exit code 2) on a malformed spec or on the
+    same tool named with two different extras.
+    """
+    parsed: dict[str, str] = {}
+    for spec in specs:
+        slug, separator, extra = spec.partition(":")
+        if not separator or not slug.strip() or not extra.strip() or ":" in extra:
+            raise CommandError(
+                f"malformed --extra {spec!r}; expected the form TOOL:EXTRA "
+                "(for example --extra yt-md:asr)",
+                code=2,
+            )
+        slug, extra = slug.strip(), extra.strip()
+        previous = parsed.get(slug)
+        if previous is not None and previous != extra:
+            raise CommandError(
+                f"tool {slug!r} named with two different extras "
+                f"({previous!r} and {extra!r}); pass one --extra per tool",
+                code=2,
+            )
+        parsed[slug] = extra
+    return parsed
+
+
+def _cmd_configs(root: Path | None, *, local: bool, extras: list[str]) -> int:
+    if local and extras:
+        print(
+            "error: --extra cannot be combined with --local (local overrides run "
+            "uncommitted code and take no install extra)",
+            file=sys.stderr,
+        )
+        return 2
     try:
+        extra_map = _parse_extra_specs(extras)
         if local:
             commands = local_override_commands(root)
             print("# Local development overrides (run uncommitted code; RFC 1.3).")
@@ -261,7 +307,10 @@ def _cmd_configs(root: Path | None, *, local: bool) -> int:
             for command in commands:
                 print(command)
             return 0
-        configs = standalone_configs(root)
+        configs = standalone_configs(root, extra_map or None)
+    except CommandError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return exc.code
     except GenerationError as exc:
         print(f"ERROR [configs] {exc}", file=sys.stderr)
         return 1

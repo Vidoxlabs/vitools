@@ -14,7 +14,7 @@ with ``json.loads``.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -48,8 +48,16 @@ def catalog_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[PureP
     return {}
 
 
-def standalone_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[PurePosixPath, bytes]:
-    """Build ``adapters/configs/opencode.jsonc`` (correction 3 timeout object)."""
+def standalone_files(
+    units: Sequence[Unit],
+    catalog: CatalogManifest,
+    extras: Mapping[str, str] | None = None,
+) -> dict[PurePosixPath, bytes]:
+    """Build ``adapters/configs/opencode.jsonc`` (correction 3 timeout object).
+
+    ``extras`` maps tool slug -> extra name (round-2 M2); named units get the
+    direct-reference install form in their server entry.
+    """
     if not catalog_enabled(catalog, id):
         return {}
     servers: dict[str, Any] = {}
@@ -58,9 +66,10 @@ def standalone_files(units: Sequence[Unit], catalog: CatalogManifest) -> dict[Pu
             continue
         if mcp_entrypoint(unit) is None:
             continue
+        extra = (extras or {}).get(unit.slug)
         servers[server_name(unit)] = {
             "type": "local",
-            "command": [LAUNCH_COMMAND, *launch_args(unit)],
+            "command": [LAUNCH_COMMAND, *launch_args(unit, extra)],
             "codemode": False,
             "timeout": opencode_timeout(unit),
         }

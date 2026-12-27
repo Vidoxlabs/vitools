@@ -88,14 +88,25 @@ def author_object(unit: Unit) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-def launch_source(unit: Unit) -> str:
-    """Return the ``git+<repo>@<ref>#subdirectory=<dir>`` source string."""
+def launch_source(unit: Unit, extra: str | None = None) -> str:
+    """Return the ``uvx --from`` source string for the unit.
+
+    Without ``extra`` (the default): ``git+<repo>@<ref>#subdirectory=<dir>``
+    (unchanged shape; the committed generated configs keep this form). With
+    ``extra``: the PEP 508 direct-reference form
+    ``<package>[<extra>] @ git+<repo>@<ref>#subdirectory=<dir>``, which installs
+    the base package PLUS the named optional extra (round-2 M2,
+    ``vitools configs --extra <tool>:<extra>``).
+    """
     runtime = unit.runtime
     if runtime is None:
         raise ValueError(f"unit {unit.slug!r} has no runtime (bundles have no MCP server)")
     repo = runtime.git_repo or ""
     ref = runtime.git_ref or ""
-    return f"git+{repo}@{ref}#subdirectory={runtime.package_dir}"
+    source = f"git+{repo}@{ref}#subdirectory={runtime.package_dir}"
+    if extra is None:
+        return source
+    return f"{runtime.package_name}[{extra}] @ {source}"
 
 
 def launch_command(unit: Unit) -> str:
@@ -105,16 +116,18 @@ def launch_command(unit: Unit) -> str:
     return LAUNCH_COMMAND
 
 
-def launch_args(unit: Unit) -> list[str]:
+def launch_args(unit: Unit, extra: str | None = None) -> list[str]:
     """Return the bare-``uvx`` args: ``["--from", <source>, <mcp-binary>]`` (RFC 1.3).
 
     Never uses ``${PLUGIN_ROOT}``-style variables (Cursor does not expand them;
-    Vibe has a Windows path bug with them).
+    Vibe has a Windows path bug with them). ``extra`` selects the
+    direct-reference install form that includes the named optional extra
+    (round-2 M2); the default ``None`` keeps the base-install form.
     """
     mcp = mcp_entrypoint(unit)
     if mcp is None:
         raise ValueError(f"unit {unit.slug!r} has no MCP entrypoint")
-    return ["--from", launch_source(unit), mcp.binary]
+    return ["--from", launch_source(unit, extra), mcp.binary]
 
 
 def server_name(unit: Unit) -> str:

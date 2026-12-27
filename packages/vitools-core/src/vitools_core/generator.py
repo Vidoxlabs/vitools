@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -28,6 +28,7 @@ from vitools_core.adapters import (
     CATALOG_LEVEL_PATHS,
     STANDALONE_LEVEL_PATHS,
 )
+from vitools_core.errors import CommandError
 from vitools_core.manifest import (
     SCHEMA_NAMES,
     CatalogManifest,
@@ -509,8 +510,21 @@ def _remove_empty_dirs(root: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def standalone_configs(root: Path | None = None) -> dict[PurePosixPath, bytes]:
-    """Return every adapter's standalone config files (for ``vitools configs``)."""
+def standalone_configs(
+    root: Path | None = None, extras: Mapping[str, str] | None = None
+) -> dict[PurePosixPath, bytes]:
+    """Return every adapter's standalone config files (for ``vitools configs``).
+
+    ``extras`` maps tool slug -> extra name (round-2 M2,
+    ``vitools configs --extra <tool>:<extra>``): the named units' server
+    entries use the direct-reference install form
+    ``<package>[<extra>] @ git+<repo>@<ref>#subdirectory=<dir>`` so the printed
+    config installs the base package PLUS the extra. Every pair is validated
+    against the loaded manifests; an unknown tool or an undeclared extra raises
+    :class:`CommandError` with exit code 2. ``None`` (the default, also used by
+    ``sync``) keeps the base-install form, byte-identical to the committed
+    configs.
+    """
     resolved = resolve_root(root)
     catalog = load_catalog(resolved)
     units, errors = load_units(resolved)
@@ -519,14 +533,43 @@ def standalone_configs(root: Path | None = None) -> dict[PurePosixPath, bytes]:
         raise GenerationError(f"unit manifest(s) do not validate: {messages}")
     # Task 3: skill-less bundles produce no standalone config entries.
     units = shippable_units(units)
+    if extras:
+        _validate_extras(units, extras)
     files: dict[PurePosixPath, bytes] = {}
     for harness_id, adapter in ADAPTERS.items():
         _merge(
             files,
-            adapter.standalone_files(units, catalog),
+            adapter.standalone_files(units, catalog, extras),
             f"{harness_id}.standalone_files",
         )
     return files
+
+
+def _validate_extras(units: Sequence[Unit], extras: Mapping[str, str]) -> None:
+    """Validate a slug -> extra map against the loaded manifests (round-2 M2).
+
+    Raises :class:`CommandError` (exit code 2) naming the fix for an unknown
+    tool slug, a unit with no runtime, or an extra the tool does not declare
+    in its ``[runtime.extras.<name>]`` table.
+    """
+    by_slug = {unit.slug: unit for unit in units}
+    for slug, extra in sorted(extras.items()):
+        unit = by_slug.get(slug)
+        if unit is None:
+            known = ", ".join(sorted(by_slug)) or "(none)"
+            raise CommandError(
+                f"unknown tool {slug!r} in --extra {slug}:{extra}; known units: {known}",
+                code=2,
+            )
+        declared = set(unit.runtime.extras) if unit.runtime is not None else set()
+        if extra not in declared:
+            available = ", ".join(sorted(declared)) or "(none)"
+            raise CommandError(
+                f"tool {slug!r} does not declare an extra named {extra!r}; "
+                f"declared extras: {available} (declare it in the tool's "
+                "vitool.toml [runtime.extras.<name>] table)",
+                code=2,
+            )
 
 
 def local_override_commands(root: Path | None = None) -> list[str]:

@@ -1,6 +1,6 @@
 # ViTools build status
 
-Last updated: 2026-12-27 (Round 2 M4)
+Last updated: 2026-12-27 (Round 2 M5)
 Current branch: `build/foundation` (round-1 head `9d17246` at round-2 start; round-2 milestone work lands on worktree branches such as `r2/m1-findings`, merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
@@ -25,7 +25,7 @@ Repository: https://github.com/Vioxniv/vitools (private)
 | M2 [asr] extra | in progress (local gate green; CI pending) | `7bd84dd` (this STATUS update committed on top) | orchestrator merge + push; CI green on all 3 OSes per the round-2 done-rule |
 | M3 Real clients | in progress (local gate green; `vitools clients` run green; CI pending) | `cdd440c` (this STATUS update committed on top) | orchestrator merge + push; CI green incl. the new `clients` job per the round-2 done-rule |
 | M4 Release rehearsal | in progress (local gate green; CI pending) | `169dec5` (docs committed on top) | orchestrator merge + push; CI green on all 3 OSes incl. the new `release-dry-run` job per the round-2 done-rule |
-| M5 | not started | — | scope per the orchestrator's round-2 plan |
+| M5 Extension proof + live-test decision | in progress (local gate green; CI pending) | `6664f37` (this STATUS update committed on top) | orchestrator merge + push; CI green per the round-2 done-rule |
 | M6 | not started | — | scope per the orchestrator's round-2 plan |
 
 M1 delivered on branch `r2/m1-findings` (separate worktree): fixes for the
@@ -194,6 +194,8 @@ docs/decisions.md (2026-12-27 R2-M3 entry).
 
 | R2-M4 Release rehearsal | done | 99ca5b8 | local gate green (513 tests, dry-run + refusal + clean-venv handshake evidence); CI green all jobs incl. release-dry-run matrix: runs 52053579264 + 52053583689 |
 
+| R2-M5 Extension proof + live-test decision | in progress | 6664f37 (this STATUS/decisions update committed on top) | local gate green (519 tests); temp-copy newcomer gates all green (tool+skill+dummy-harness); **live speech transcription NOT RUN — ffmpeg absent** (`command -v ffmpeg` exit 1, no output; system installs prohibited; owner permits a model download only if ffmpeg is already installed) |
+
 M4 delivered on branch `r2/m4-release` (separate worktree): the single
 tested release script `scripts/release.py` that BOTH the release workflow
 and CI call — tag verification against the tool's `vitool.toml`
@@ -226,3 +228,39 @@ exit 0 (`yt-md 0.1.0`, handshake ok). Not verified: the real-mode
 `gh release create` path end-to-end (no tag exists; hard limits forbid
 creating one) and the CI job on real runners. All judgment calls in
 docs/decisions.md (2026-12-27 R2-M4 entry).
+
+M5 delivered on branch `r2/m5-extend` (separate worktree): the round-2
+extension proof — all three contributor guides (`docs/adding-a-tool.md`,
+`docs/adding-a-skill.md`, `docs/adding-a-harness.md`) followed LITERALLY in
+a temporary copy of the worktree (rsync, `.git` excluded because the
+worktree's `.git` is a gitdir pointer into the main checkout; no doc step
+needs git metadata) — adding a real tool (`probe-notes`, one MCP echo tool +
+one CLI echo command), a skill into the existing `vitools-meta` bundle
+(`probe-checklist`), and a dummy ninth harness (`dummy-harness`, one marker
+standalone file). Measured hand-edited files: tool 5, skill 1, harness 10
+(the harness doc's "one module, one registry line, one enum value, golden
+fixtures" phrasing does not match reality: the enum value must be added to
+THREE schema files, the registry is two line edits, and the golden-fixture
+repo in `tests/conftest.py` plus hardcoded-harness tests must be updated —
+see docs/decisions.md 2026-12-27 R2-M5 entry). Temp-copy gates all green:
+`uv lock`/`uv sync --all-packages`, `vitools sync`,
+`validate --strict --check-drift`, `smoke probe-notes` (real MCP handshake,
+2 tools match manifest), `vitools check` 7/7 (517 tests in the copy),
+`regenerate_golden.py`, `pytest -k generator`, full `pytest`
+(287 vitools-core after the 3 measured hardcoded-test fixes), `vitools
+configs`. Real-repo fixes committed from the findings: owner-aware
+scaffolded skill bodies + honest created/updated CLI report (5 regression
+tests), an adapter-signature regression test guarding the verified mypy
+gap (mypy --strict does not catch module/protocol signature drift; the
+doc's stale protocol block produced an adapter that passed mypy/sync/
+validate but crashed `vitools configs` with a TypeError), and doc
+corrections to all three guides plus the `adapters/__init__.py` docstring.
+**Live speech transcription NOT RUN:** `command -v ffmpeg` printed nothing
+and exited 1 on this machine (ffmpeg absent); system installs are
+prohibited and the owner permits a tiny model download only if ffmpeg is
+already installed, so no workaround was attempted (no ffmpeg install, no
+model download). Local gate green: ruff check + format, mypy strict on
+both packages (also `--platform win32`), 519 tests,
+`validate --strict --check-drift`, `vitools check` 7/7. All counts,
+evidence, and judgment calls in docs/decisions.md (2026-12-27 R2-M5
+entry).

@@ -1385,3 +1385,133 @@ decision, the reason, and a one-line reverse path.
   platform-correct, not weakened (the venv-dir containment and exit-code
   assertions are unchanged). The script itself needed no change; the CI
   `release dry-run` job passed on windows-latest throughout.
+
+## 2026-12-27 (Round 2 M5, branch `r2/m5-extend`)
+
+Extension proof (task VITOOLS-02 milestone M5): all three contributor
+guides followed LITERALLY in a temporary copy, plus the live speech test
+decision. Each entry records the decision, the evidence, and a reverse
+path.
+
+- **Newcomer test setup.** The worktree was copied to a temp directory
+  under the system temp folder with `rsync -a`, EXCLUDING `.git` (the
+  worktree's `.git` is a gitdir pointer file into the main checkout —
+  copying it could let commands in the copy mutate the real repository)
+  and excluding `.venv`/caches. No doc step needs git metadata (the
+  `git-ref` validator rule is a string comparison), so no git repo was
+  initialized in the copy. The copy was deleted after the test; nothing
+  from it was committed (the tool/skill/harness are throwaway proof).
+- **Hand-edited file counts (measured, not estimated).** TOOL flow
+  (`adding-a-tool.md`, tool `probe-notes` with one MCP echo tool + one
+  CLI echo command): **5 files** — `src/probe_notes/notes.py` (new
+  domain module), `cli.py`, `mcp_server.py`, `vitool.toml` (tools list),
+  `skills/probe-notes/SKILL.md` (the latter four scaffolded first, then
+  hand-edited); 6 further files scaffolded untouched. SKILL flow
+  (`adding-a-skill.md`, skill `probe-checklist` into the existing
+  `vitools-meta` bundle): **1 file** — `skills/probe-checklist/SKILL.md`
+  (scaffolded, then hand-rewritten); the scaffolder appended the
+  `[[skills]]` claim to `bundles/vitools-meta/bundle.toml` itself.
+  HARNESS flow (`adding-a-harness.md`, dummy ninth harness
+  `dummy-harness` emitting one marker standalone file): **10 files** —
+  the new adapter module, `adapters/__init__.py` (registry = import line
+  + tuple entry, two edits in one file), `schemas/vitool.schema.json`,
+  `schemas/bundle.schema.json`, `schemas/catalog.schema.json` (one enum
+  value in EACH — three files), `tests/conftest.py` (golden-fixture
+  catalog + golden tool targets), `tests/test_manifest.py` (hardcoded
+  harness count + mutation pattern), `tests/test_configs_extras.py`
+  (server-entry assumption; only because the dummy emits a non-server
+  file), `catalog.toml`, and the targeting unit's `vitool.toml`.
+  Generated files (not hand-edited): 17 new (16 by `sync`, 1 by
+  `regenerate_golden.py`) + 19 modified by regeneration = 36 touched.
+- **Harness-doc truth outcome: STATED, not reduced (option b).** The
+  owner's "one module, one registry line, one enum value, and golden
+  fixtures" phrasing **does not match the current three-schema
+  reality**: the adapter-targets enum must be added to THREE schema
+  files (vitool, bundle, catalog — each validates its own manifest
+  independently), the registry is two line edits in one file, and the
+  measured true count is **10 hand-edited files** for a minimal harness
+  (7 of them named in the old doc; `tests/conftest.py`,
+  `tests/test_manifest.py`, `tests/test_configs_extras.py` were
+  missing). Reduction (option a) was rejected: collapsing the three
+  enums into one canonical place would redesign the schema system (the
+  three schemas are separate authored files validated independently;
+  the bundled copies are generated from them), which the milestone
+  explicitly cautions against. `docs/adding-a-harness.md` now states
+  the true count precisely, with a measured count table, and says so
+  explicitly in its introduction. Reverse: if the owner later wants a
+  single canonical enum, derive the three schema enums from one source
+  at sync time and re-measure.
+- **Doc fixes committed** (commit `6664f37`): `adding-a-harness.md`
+  rewritten (current protocol signatures, the mypy gap warning, the
+  missing `conftest.py` golden-fixture step, the missing hardcoded-test
+  update step with the measured breakage list, true counts, fixed step
+  order); `adding-a-tool.md` step 4 now requires tests for the domain
+  logic (the guide never mentioned them although the aggregate gate
+  runs pytest over every package); `adding-a-skill.md` documents the
+  owner-aware scaffolded body and the created/updated CLI report; the
+  `adapters/__init__.py` docstring carried the same "one schema enum
+  value" error and is corrected. No other doc carried the error
+  (grep-verified; `docs/architecture.md` only links to the guide).
+- **Code fix 1 — scaffolded skill bodies reference the owner**
+  (commit `4a10cf2`). Following `adding-a-skill.md` literally produced a
+  SKILL.md whose procedure cited `bundles/<skill-slug>/bundle.toml`
+  (nonexistent — the owner is `vitools-meta`) and told the newcomer to
+  run `vitools smoke <skill-slug>` / `vitools bump <skill-slug>`, both
+  of which fail with "unknown slug" (verified live: exit with the
+  known-slug error). `_skill_text` now takes the owner's slug, manifest
+  path, and kind; `new_tool` passes itself as owner (companion-skill
+  output changes only by dropping the never-valid `bundles/<slug>`
+  alternative); `new_skill` returns `(created, updated)` and the CLI
+  reports the appended owner manifest as `updated` instead of `created`
+  (the old message named an existing file as "created", reading as a
+  possible overwrite). Five regression tests; the trigger prose
+  ("run the <slug> tool") was deliberately left as-is (generic prose,
+  not a failing command) — recorded limitation. Reverse: drop the owner
+  parameters and restore the slug-based template.
+- **Code fix 2 — adapter-signature regression test** (commit
+  `6935701`). The old `adding-a-harness.md` quoted a STALE protocol
+  block (`standalone_files` without the `extras` parameter added in
+  R2-M2) and claimed the protocol "is verified under mypy --strict".
+  Verified empirically in the temp copy: an adapter built from that
+  block passes `mypy --strict`, `sync`, and `validate --strict
+  --check-drift`, but `vitools configs` crashes with `TypeError:
+  standalone_files() takes 2 positional arguments but 3 were given`
+  (exit 1, raw traceback) because the generator calls it with three
+  arguments; even a direct three-argument call through the
+  protocol-typed registry type-checks clean. mypy does not catch
+  module/protocol signature drift. The new
+  `test_every_adapter_module_matches_protocol_signatures` pins the exact
+  parameter names of every registered adapter; negative control proven
+  (the test fails with the doc-following two-parameter signature).
+  Reverse: delete the test (re-opens the silent-crash class).
+- **Temp-copy gate results (evidence for the extension proof).** Tool
+  flow: `uv lock`, `uv sync --all-packages`, `vitools sync`,
+  `validate --strict --check-drift` (0 errors), `smoke probe-notes`
+  (real MCP stdio handshake, 2 tools match the manifest), `vitools
+  check` 7/7 (517 tests in the copy) — all exit 0. Skill flow:
+  `new-skill`, `sync`, `validate` — all exit 0. Harness flow: `sync`
+  (bundled schemas refreshed), `regenerate_golden.py` (wrote "dummy-
+  harness: 0 file(s)" before the conftest edit — the vacuous-step
+  evidence — and 1 file after), `pytest -k generator` (37 passed),
+  full `pytest packages/vitools-core` (3 failed before the measured
+  hardcoded-test fixes, 287 passed after), `vitools configs` (exit 1
+  with the TypeError before the signature fix, exit 0 after), final
+  `vitools check` 7/7 — all exit 0 after the fixes the doc now
+  documents.
+- **Live speech transcription NOT RUN (Task 3 decision).** `command -v
+  ffmpeg` printed nothing and exited 1 on the build machine (ffmpeg
+  absent, re-verified 2026-12-27). System installs are prohibited and
+  the owner permits a tiny model download ONLY if ffmpeg is already
+  installed, so the live speech test is not run and no workaround was
+  attempted (no ffmpeg install, no model download, no writes to real
+  user config folders). Recorded here and in `docs/STATUS.md` per the
+  milestone instruction. Reverse: install ffmpeg (owner action), then
+  run the live transcription with the owner-permitted model download.
+- **Real-repo gate after the fixes:** ruff check + format clean, mypy
+  strict on both packages (also `--platform win32`) clean, 519 tests
+  passed (513 baseline + 6 new), `validate --strict --check-drift` 0
+  errors, `vitools check` 7/7 — all exit 0. The three hardcoded-harness
+  tests in the REAL repo were deliberately NOT changed (they only break
+  when a ninth harness is actually added; the doc now tells the
+  newcomer exactly which to update) — changing them now would alter
+  test semantics with no present bug.

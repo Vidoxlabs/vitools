@@ -59,6 +59,7 @@ uv lock --check && uv sync --all-packages && uv run ruff check . \
 
 ## Where to start
 
+- Review PR #1: [docs/reviewing-pr-1.md](docs/reviewing-pr-1.md) — the ten files that matter most, in reading order
 - Add a tool: [docs/adding-a-tool.md](docs/adding-a-tool.md)
 - Add a skill: [docs/adding-a-skill.md](docs/adding-a-skill.md)
 - Add a harness: [docs/adding-a-harness.md](docs/adding-a-harness.md)

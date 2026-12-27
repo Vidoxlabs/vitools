@@ -2,6 +2,8 @@
 # All actions are pinned to full-length commit SHAs (verified via the GitHub
 # API on 2026-12-26; see docs/decisions.md). Read-only permissions, no secrets.
 # The --check-drift gate (correction 22) landed in M2 and runs below.
+# Round-2 M3 added the separate `clients` job (real pinned harness clients;
+# needs network) and the weekly schedule below.
 
 name: CI
 
@@ -10,6 +12,11 @@ on:
     branches: ["**"]
   pull_request:
   workflow_dispatch:
+  schedule:
+    # Weekly, Mondays 06:00 UTC. GITHUB BEHAVIOR: scheduled runs only start
+    # once this workflow file exists on the repository's DEFAULT branch
+    # (main) — until this branch is merged, the schedule never fires.
+    - cron: "0 6 * * 1"
 
 permissions:
   contents: read
@@ -63,3 +70,37 @@ jobs:
 
       - name: "Aggregate gate (M3: lint, types, tests, validate, drift, smoke)"
         run: uv run vitools check
+
+  # Round-2 M3: REAL client checks against the generated files. Separate from
+  # `verify` on purpose: this job downloads the pinned client packages from
+  # npm/PyPI (network access), while `verify` and `vitools check` stay fully
+  # offline. Client ids + exact versions are pinned in clients.toml (the single
+  # source of truth — the command reads them from there). Every client run is
+  # isolated by the command itself in a fresh temporary HOME with credential
+  # env vars stripped: no sign-in, no API key, no token, and the runner's real
+  # config folders are never touched. ubuntu-latest only.
+  clients:
+    name: clients (ubuntu-latest, real pinned clients — needs network)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+
+      - name: Install Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Node.js (for npx)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Run the pinned real clients (isolated temp HOME, no credentials)
+        run: uv run vitools clients

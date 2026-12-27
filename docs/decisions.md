@@ -807,3 +807,34 @@ decision and a one-line reverse path.
   cross-platform test asserting the kwargs. Reverse: drop the
   `except subprocess.TimeoutExpired` mapping and the `stdin=` kwarg
   (re-opens the exit-1 surface and the stdin inheritance).
+- **Task 2 repo-wide pattern search (2026-12-27): what was searched, found,
+  and done.** (a) *Constants defined but never referenced*: an AST scan of
+  every module-level UPPER_SNAKE constant in `packages/*/src` + `scripts/`,
+  counting references repo-wide and then src-only — zero remain
+  (`DOWNLOAD_TIMEOUT_SECONDS` was the only one; fixed in A2). (b) *Subprocess
+  calls inheriting stdin or lacking timeout handling*: full inventory via
+  grep — `check.py` (DEVNULL + timeout, OK), `smoke.py` and
+  `test_mcp_contract.py` (`stdin=PIPE` INTENTIONAL: the JSON-RPC/MCP stdio
+  protocol requires writing to the child's stdin; DEVNULL would break the
+  handshake; every read/wait has a timeout — documented, not changed),
+  `media.py` (fixed in A3), `scripts/ci_verify.py` (no stdin, TimeoutExpired
+  uncaught → FIXED: DEVNULL + clean stderr message + exit 1, with tests),
+  `test_cli.py`/`test_lazy_imports.py` (timeout but no stdin → hygiene FIX:
+  DEVNULL added). (c) *Validation/parsing escaping as an internal error*:
+  every parse path read — FIXED: `captions.py` segment parsing (KeyError/
+  ValueError escaped → now YT_CAPTIONS_UNAVAILABLE), `asr.py`
+  `_transcribe_mlx` post-call parsing (AttributeError/ValueError escaped →
+  moved inside the guard → YT_ASR_FAILED; the faster-whisper path was
+  already guarded), `manifest.py` `_load_toml` (TOMLDecodeError/OSError
+  escaped → now ManifestError; proven live: `vitools validate --root` on a
+  malformed manifest printed a raw traceback before, a clean finding after).
+  Already guarded, no change: `scaffold.py` TOML re-parse, `doctor.py`
+  import probe, `urls.py` (typed errors), `formatter.write_note`
+  (writer-side, typed inputs), yt-md `cli.py` (keeps its top-level
+  `except Exception` → exit 1 boundary for truly unexpected errors — the
+  designed internal-error path of correction 27). Also fixed in the same
+  pass: `fetch_metadata` now carries `socket_timeout` + bounded retries
+  (same hang class as A2) but NO overall deadline — progress hooks do not
+  fire during metadata-only extraction (accepted limitation). All 10 new
+  Task-2 regression tests were shown failing before their fixes. Reverse
+  per fix: drop the respective guard/kwarg (re-opens the documented escape).

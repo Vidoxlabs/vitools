@@ -1,6 +1,7 @@
 """The ``yt-md`` command-line interface.
 
-Subcommands: ``transcribe``, ``metadata``, ``doctor``; plus ``--version``.
+Subcommands: ``transcribe``, ``metadata``, ``doctor``, ``batch``; plus
+``--version``.
 Exit codes per errors.py (0 success, 1 internal error, 2-7 taxonomy).
 All logging/diagnostics go to stderr; stdout carries only command output
 (``--json`` payloads or the human-readable summary).
@@ -15,17 +16,29 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from typing import TYPE_CHECKING
 
 from yt_md import __version__
 from yt_md.errors import EXIT_CODE_INTERNAL, YtMdError
-from yt_md.models import DEFAULT_LANGUAGES, DEFAULT_OUTPUT_DIR
+from yt_md.models import DEFAULT_BATCH_DELAY_SECONDS, DEFAULT_LANGUAGES, DEFAULT_OUTPUT_DIR
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from pydantic import BaseModel
 
     from yt_md.pipeline import MetadataResult, TranscribeResult
+
+
+def _nonnegative_float(text: str) -> float:
+    """argparse type for ``--delay-seconds``: a finite float >= 0."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid float value: {text!r}") from None
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(f"must be a finite number >= 0, got {text!r}")
+    return value
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -63,6 +76,40 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "actively test proxy connectivity against a neutral non-YouTube endpoint "
             "(performs network I/O; CLI only — never exposed over MCP)"
+        ),
+    )
+
+    batch = subparsers.add_parser(
+        "batch",
+        help=(
+            "transcribe a manifest of videos (text/JSON/CSV), resumable across "
+            "IP blocks; stops on the first IP block and prints the resume command"
+        ),
+    )
+    batch.add_argument(
+        "source",
+        help=(
+            "manifest file: plain text (one URL or video ID per line, '#' comments "
+            "ignored), JSON (.json), or CSV (.csv) with optional ref_id/title/"
+            "url/video_id/date_added columns"
+        ),
+    )
+    batch.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR)
+    batch.add_argument("--languages", nargs="+", default=list(DEFAULT_LANGUAGES), metavar="LANG")
+    batch.add_argument("--max-tier", choices=["captions", "asr"], default="asr")
+    batch.add_argument("--allow-translation", action="store_true")
+    batch.add_argument("--whisper-model", default=None)
+    batch.add_argument("--force-refresh", action="store_true")
+    batch.add_argument("--allow-external-output", action="store_true")
+    batch.add_argument(
+        "--delay-seconds",
+        type=_nonnegative_float,
+        default=DEFAULT_BATCH_DELAY_SECONDS,
+        metavar="N",
+        help=(
+            "pause between processed videos (float >= 0, default "
+            f"{DEFAULT_BATCH_DELAY_SECONDS}); slept before each processed video "
+            "except the first"
         ),
     )
     return parser
@@ -147,6 +194,22 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(report_summary(report))
             return 0
+        if args.command == "batch":
+            from yt_md.batch import BatchOptions, run_batch
+
+            batch_options = BatchOptions(
+                output_dir=args.output_dir,
+                languages=list(args.languages),
+                max_tier=args.max_tier,
+                allow_translation=args.allow_translation,
+                whisper_model=args.whisper_model,
+                force_refresh=args.force_refresh,
+                allow_external_output=args.allow_external_output,
+                delay_seconds=args.delay_seconds,
+            )
+            effective_argv = list(argv) if argv is not None else sys.argv[1:]
+            summary = run_batch(args.source, batch_options, argv=effective_argv)
+            return summary.exit_code
         parser.print_help(sys.stderr)
         return 2
     except YtMdError as exc:

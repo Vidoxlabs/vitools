@@ -49,6 +49,7 @@ LAZY_IMPORTS_SCRIPT = (
     BLOCKER_PREAMBLE
     + """
 import yt_md.asr
+import yt_md.batch
 import yt_md.captions
 import yt_md.cli
 import yt_md.doctor

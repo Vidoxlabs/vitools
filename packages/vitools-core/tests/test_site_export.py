@@ -564,7 +564,10 @@ def test_real_yt_md_ast_extraction() -> None:
     assert codes["YT_INVALID_URL"] == 2
     assert codes["YT_ASR_NOT_INSTALLED"] == 6
     assert codes["YT_ASR_FAILED"] == 7
-    assert len(errors) == 9
+    # 9 RFC/round-2 codes + round-3 M2's YT_BATCH_MANIFEST_INVALID (exit 2,
+    # batch manifest/state usage errors) = 10.
+    assert codes["YT_BATCH_MANIFEST_INVALID"] == 2
+    assert len(errors) == 10
 
 
 def test_built_wheel_and_plugins_exclude_site_files(tmp_path: Path) -> None:

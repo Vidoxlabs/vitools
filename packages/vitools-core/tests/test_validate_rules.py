@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import vitools_core.validator as validator_module
 from conftest import (
     DEMO_SKILL_CLAIM,
     make_base,
@@ -166,19 +167,37 @@ def test_secret_scan_clean_repo(tmp_path: Path) -> None:
 
 
 def _fake_tokens() -> dict[str, str]:
-    """Build fake credential strings by concatenation (never stored whole)."""
+    """Build fake credential strings by concatenation (never stored whole).
+
+    Every token is split across string literals so no test source contains a
+    contiguous match — otherwise the repo's own secret scan would flag this file.
+    """
     return {
         "github-token": "ghp" + "_" + "A1b2C3d4E5f6G7h8I9j0",
+        "github-fine-grained-pat": "github_pat" + "_" + "A1b2C3d4E5f6G7h8I9j0" + "_XX",
         "api-key": "sk-" + "Ab3" * 8,
+        "openai-project-key": "sk-proj" + "-" + "Ab3Cd5Ef7Gh9Ij1Kl2Mn3Op4",
+        "anthropic-api-key": "sk-ant-api03" + "-" + "Ab3Cd5Ef7Gh9Ij1Kl2Mn3Op4",
         "aws-access-key": "AKIA" + "ABCDEFGHIJKLMNOP",
         "private-key-block": "-----BEGIN" + " RSA PRIVATE KEY-----",
         "password-assignment": 'password = "' + "hunter2" + '"',
+        "token-assignment": "token" + ' = "' + "abc123def" + '"',
     }
 
 
 @pytest.mark.parametrize(
     "pattern_name",
-    ["github-token", "api-key", "aws-access-key", "private-key-block", "password-assignment"],
+    [
+        "github-token",
+        "github-fine-grained-pat",
+        "api-key",
+        "openai-project-key",
+        "anthropic-api-key",
+        "aws-access-key",
+        "private-key-block",
+        "password-assignment",
+        "token-assignment",
+    ],
 )
 def test_secret_patterns_are_detected(tmp_path: Path, pattern_name: str) -> None:
     make_valid_repo(tmp_path)
@@ -191,10 +210,68 @@ def test_secret_patterns_are_detected(tmp_path: Path, pattern_name: str) -> None
     assert pattern_name in secret_findings[0].message
 
 
+@pytest.mark.parametrize(
+    "token",
+    [
+        "ghs" + "_" + "A1b2C3d4E5f6G7h8I9j0",  # ghs_ (server-to-server) newly covered
+        "ghr" + "_" + "A1b2C3d4E5f6G7h8I9j0",  # ghr_ (refresh token) newly covered
+        "ASIA" + "ABCDEFGHIJKLMNOP",  # AWS temporary (STS) key newly covered
+        'password: "' + "hunter2" + '"',  # YAML colon form newly covered
+        "api_token" + ' = "' + "abc123def" + '"',  # prefixed token name newly covered
+        "access_token" + ' = "' + "abc123def" + '"',  # prefixed token name newly covered
+    ],
+)
+def test_secret_newly_covered_formats_detected(tmp_path: Path, token: str) -> None:
+    """Each format the review found missed is now detected (exactly one finding)."""
+    make_valid_repo(tmp_path)
+    write_file(tmp_path / "leak.txt", f"credential: {token}\n")
+    report = run_validation(tmp_path)
+    secret_findings = [f for f in report.findings if f.rule == "secret"]
+    assert len(secret_findings) == 1
+    assert secret_findings[0].path == "leak.txt"
+
+
+def test_secret_scan_real_repo_is_clean() -> None:
+    """The scanner produces zero secret findings on the real repository.
+
+    Guards against false positives from the pattern set on the repo's own source
+    and docs (patterns must not match prose or the scanner itself).
+    """
+    repo_root = Path(__file__).resolve().parents[3]
+    report = run_validation(repo_root)
+    secret_findings = [f for f in report.findings if f.rule == "secret"]
+    assert secret_findings == [], [f.format() for f in secret_findings]
+
+
 def test_secret_allowlist_is_narrow() -> None:
-    assert _is_allowlisted("packages/vitools-core/src/vitools_core/validator.py", "github-token")
+    """The allow-list is empty; the scanner's own source needs no exemption.
+
+    Regression: validator.py held a blanket "*" exemption from ALL patterns, but
+    it self-matches zero patterns — the exemption only served to hide a real token
+    pasted into the scanner. The allow-list is now empty.
+    """
+    assert validator_module.SECRET_ALLOWLIST == ()
+    validator_rel = "packages/vitools-core/src/vitools_core/validator.py"
+    assert not _is_allowlisted(validator_rel, "github-token")
     assert not _is_allowlisted("README.md", "github-token")
     assert not _is_allowlisted("packages/vitools-core/src/vitools_core/cli.py", "github-token")
+
+    # validator.py's own source self-matches zero patterns, so no exemption is needed.
+    source = Path(validator_module.__file__).read_text(encoding="utf-8")
+    for name, pattern in validator_module.SECRET_PATTERNS:
+        assert pattern.search(source) is None, f"validator.py self-matches {name}"
+
+
+def test_secret_token_planted_in_validator_path_is_caught(tmp_path: Path) -> None:
+    """With no blanket exemption, a token at validator.py's path is flagged."""
+    make_valid_repo(tmp_path)
+    planted = tmp_path / "packages/vitools-core/src/vitools_core/validator.py"
+    write_file(planted, "token" + ' = "' + "abc123def" + '"' + "\n")
+    report = run_validation(tmp_path)
+    secret_findings = [f for f in report.findings if f.rule == "secret"]
+    assert any(
+        f.path == "packages/vitools-core/src/vitools_core/validator.py" for f in secret_findings
+    )
 
 
 # --- rule: git-ref ----------------------------------------------------------

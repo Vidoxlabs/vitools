@@ -19,12 +19,18 @@
 - External text is wrapped in explicit begin/end untrusted-text markers before
   it reaches a model, and Markdown/HTML control sequences inside it (`<!--`,
   `-->`, the marker text itself) are neutralized; headings are stripped of
-  newlines and Markdown control characters.
-- YAML is emitted with a safe dumper only.
+  newlines and Markdown control characters. The same neutralization applies to
+  the `source_url` and to the bounded `inline_preview` returned over MCP/CLI,
+  so no untrusted field can forge a boundary marker.
+- YAML is emitted with a safe dumper only, and every frontmatter string value
+  is forced onto a single line so the emitted YAML always re-parses cleanly.
 - Filesystem writes fail closed: `..` traversal is rejected, symlinks are
   resolved before containment checks, and writes into VCS/config folders
   (`.git/`, `.claude/`, `.codex/`, `.cursor/`, `.agents/`, `.vibe/`,
-  `.opencode/`, `~/.ssh/`) are refused.
+  `.opencode/`, `~/.ssh/`) are refused. Blocked-folder matching folds each path
+  part with NFKC + casefold, so case variants and Unicode confusables (a long-s
+  or fullwidth spelling that a case-insensitive filesystem aliases to a blocked
+  name) are refused too.
 - Output notes carry `content_trust: "untrusted_external"` and a `sha256` over
   the body (everything after the closing frontmatter `---`, UTF-8/LF) so
   tampering is detectable; a hash mismatch is a cache miss.
@@ -36,10 +42,14 @@
 - Manifests declare only environment variable NAMES (`secrets_required`,
   `secrets_optional`, and non-secret `env_optional` such as `YT_MD_WORKSPACE`).
 - `vitools validate` regex-scans repository text files for credential patterns
-  (GitHub token prefixes, `sk-` API keys, `AKIA` AWS keys, private-key blocks,
-  and `password = "..."` assignments) and fails naming the file, the rule, and
-  the fix. The scanner's own source is exempt via a narrow, commented
-  allow-list entry in `validator.py`.
+  and fails naming the file, the rule, and the fix. Current patterns cover:
+  GitHub tokens (`ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_` and fine-grained
+  `github_pat_`), generic `sk-` API keys, OpenAI project keys (`sk-proj-`),
+  Anthropic keys (`sk-ant-api03-`), AWS access keys (`AKIA` and temporary
+  `ASIA`), private-key blocks, and quoted `password`/`token` assignments (both
+  `=` and `:` forms). Each pattern requires a substantial token body so prose
+  mentions do not match. The scanner's allow-list is empty: its own source
+  self-matches zero patterns, so no file is exempt from scanning.
 
 ## Dependency and supply-chain policy
 

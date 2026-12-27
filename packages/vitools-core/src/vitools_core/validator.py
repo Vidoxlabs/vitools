@@ -88,23 +88,27 @@ BINARY_EXTENSIONS: frozenset[str] = frozenset(
 # Credential patterns. Each requires a substantial token body so that prose
 # mentions of a prefix (for example in docs) do not match.
 SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("github-token", re.compile(r"\bgh[pou]_[A-Za-z0-9]{20,}")),
+    ("github-token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}")),
+    ("github-fine-grained-pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}")),
     ("api-key", re.compile(r"\bsk-[A-Za-z0-9]{20,}")),
-    ("aws-access-key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("openai-project-key", re.compile(r"\bsk-proj-[A-Za-z0-9_-]{16,}")),
+    ("anthropic-api-key", re.compile(r"\bsk-ant-api03-[A-Za-z0-9_-]{16,}")),
+    ("aws-access-key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("private-key-block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
-    ("password-assignment", re.compile(r"password\s*=\s*[\"'][^\"'\n]{6,}[\"']", re.IGNORECASE)),
+    ("password-assignment", re.compile(r"password\s*[:=]\s*[\"'][^\"'\n]{6,}[\"']", re.IGNORECASE)),
+    (
+        "token-assignment",
+        re.compile(r"\b[A-Za-z_]*token\s*[:=]\s*[\"'][^\"'\n]{6,}[\"']", re.IGNORECASE),
+    ),
 )
 
 # Narrow allow-list for the secret scanner: (repo-relative path, pattern name)
 # pairs that are exempt. "*" exempts every pattern for that one file. Each
 # entry exists only because the file defines the patterns themselves; keep
-# this list as small as possible (see docs/decisions.md).
-SECRET_ALLOWLIST: tuple[tuple[str, str], ...] = (
-    (
-        "packages/vitools-core/src/vitools_core/validator.py",
-        "*",
-    ),
-)
+# this list as small as possible (see docs/decisions.md). The scanner's own
+# source (validator.py) self-matches ZERO patterns, so it needs no exemption —
+# a real token pasted into it would be caught like anywhere else.
+SECRET_ALLOWLIST: tuple[tuple[str, str], ...] = ()
 
 RESERVED_LANGUAGES: frozenset[str] = frozenset({"node", "rust"})
 RESERVED_LAUNCH_STRATEGIES: frozenset[str] = frozenset({"uvx-pypi", "npx"})

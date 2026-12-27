@@ -264,3 +264,5 @@ both packages (also `--platform win32`), 519 tests,
 `validate --strict --check-drift`, `vitools check` 7/7. All counts,
 evidence, and judgment calls in docs/decisions.md (2026-12-27 R2-M5
 entry).
+
+| R2-M5 Extension proof | done | 74f5905 | local gate green (519 tests); CI green: runs 52055377099 + 52055380752; live speech test NOT RUN (ffmpeg absent) |

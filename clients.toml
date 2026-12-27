@@ -1,0 +1,38 @@
+# Pinned real-client versions for `vitools clients` (round-2 M3, task VITOOLS-02).
+#
+# SINGLE SOURCE OF TRUTH: the `vitools clients` command reads this file, the
+# CI `clients` job runs that command (so it inherits these pins), and
+# docs/install.md documents these versions. Change a version HERE only.
+#
+# Every version below was verified to exist in its official registry on
+# 2026-12-27 from the build machine (macOS arm64): `npm view <pkg>@<version>`
+# for the npm entries and the PyPI JSON API for the PyPI entry. Owner-provided
+# reference versions (owner-verified on Linux 2026-12-26).
+#
+# registry "npm"  -> invoked as `npx -y <package>@<version> <args...>`
+# registry "pypi" -> invoked as `uvx --from <package>==<version> <binary> <args...>`
+schema_version = "1.0"
+
+[clients.claude-code]
+package = "@anthropic-ai/claude-code"
+version = "2.1.358"
+registry = "npm"
+binary = "claude"
+
+[clients.codex]
+package = "@openai/codex"
+version = "0.180.0"
+registry = "npm"
+binary = "codex"
+
+[clients.opencode]
+package = "opencode-ai"
+version = "1.19.6"
+registry = "npm"
+binary = "opencode"
+
+[clients.mistral-vibe]
+package = "mistral-vibe"
+version = "3.2.9"
+registry = "pypi"
+binary = "vibe"

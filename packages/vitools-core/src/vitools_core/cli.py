@@ -4,8 +4,10 @@ Subcommands: ``validate`` (M1 rules + optional ``--check-drift``), ``list``,
 ``sync`` (M2 generator), ``configs`` (M2 standalone configs / local
 overrides), and the M3 set: ``new``, ``new-skill``, ``new-bundle``, ``bump``
 (scaffolders), ``smoke`` (CLI + live MCP wire checks), and ``check`` (the
-aggregate gate). Exit codes: 0 success, 1 failed checks, 2 bad usage
-(argparse). Findings name the file, the rule, and the fix.
+aggregate gate). Round-2 M3 adds ``clients`` (real pinned harness clients
+against the generated files; needs network, isolated temp home). Exit codes:
+0 success, 1 failed checks, 2 bad usage (argparse). Findings name the file,
+the rule, and the fix.
 """
 
 from __future__ import annotations
@@ -17,6 +19,11 @@ from pathlib import Path
 
 from vitools_core import __version__
 from vitools_core.check import format_check_table, run_check
+from vitools_core.clients import (
+    format_clients_table,
+    log_client_diagnostics,
+    run_client_checks,
+)
 from vitools_core.errors import CommandError
 from vitools_core.generator import (
     GenerationError,
@@ -167,6 +174,34 @@ def _build_parser() -> argparse.ArgumentParser:
     check_command.add_argument(
         "--root", type=Path, default=None, help="repository root (default: cwd)"
     )
+
+    clients_command = subparsers.add_parser(
+        "clients",
+        help=(
+            "run the pinned real harness clients against the generated files "
+            "(NEEDS network; separate from the offline `vitools check`)"
+        ),
+        description=(
+            "Run each pinned client (versions pinned in clients.toml) against the "
+            "REAL generated files in an isolated temporary home — no sign-in, no "
+            "API key, no token; the user's real config folders are never touched. "
+            "Unlike `vitools check` (fully offline: lint, types, tests, validate, "
+            "drift, smoke), this command downloads the pinned client packages from "
+            "their official registries, so CI runs it in a separate `clients` job. "
+            "Exit 0 when no available client failed, 1 when any available client "
+            "failed, 2 on bad usage. Clients that cannot run here report "
+            "'not available' (not a failure)."
+        ),
+    )
+    clients_command.add_argument(
+        "--client",
+        default=None,
+        metavar="ID",
+        help="run only this client id (default: every client pinned in clients.toml)",
+    )
+    clients_command.add_argument(
+        "--root", type=Path, default=None, help="repository root (default: cwd)"
+    )
     return parser
 
 
@@ -200,6 +235,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_smoke(args.root, args.tool, all_units=args.all_units)
     if args.command == "check":
         return _cmd_check(args.root)
+    if args.command == "clients":
+        return _cmd_clients(args.root, client=args.client)
     return 2  # unreachable: argparse requires a known subcommand
 
 
@@ -501,4 +538,15 @@ def _cmd_smoke(root: Path | None, tool: str | None, *, all_units: bool) -> int:
 def _cmd_check(root: Path | None) -> int:
     report = run_check(root)
     print(format_check_table(report))
+    return 0 if report.ok else 1
+
+
+def _cmd_clients(root: Path | None, *, client: str | None) -> int:
+    try:
+        report = run_client_checks(root, only=client)
+    except CommandError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return exc.code
+    print(format_clients_table(report))
+    log_client_diagnostics(report)
     return 0 if report.ok else 1

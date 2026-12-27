@@ -1,7 +1,7 @@
 {
   "name": "vitools-meta",
   "version": "0.1.0",
-  "description": "Skills-only bundle packaging the three ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool) for every harness.",
+  "description": "Skills-only bundle packaging the four ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool, tool-visuals) for every harness.",
   "author": {
     "name": "Vioxniv",
     "url": "https://github.com/Vioxniv"
@@ -11,6 +11,8 @@
     "displayName": "ViTools Meta",
     "shortDescription": "Meta-authoring skills for the ViTools repository",
     "category": "Meta",
-    "capabilities": []
+    "capabilities": [],
+    "brandColor": "#7F49EC",
+    "logo": "./assets/logo.png"
   }
 }

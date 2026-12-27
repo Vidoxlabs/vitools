@@ -13,7 +13,7 @@ homepage = "https://github.com/Vioxniv/vitools/tree/main/packages/yt-md"
 repository = "https://github.com/Vioxniv/vitools"
 logo = "assets/logo.png"
 antigravity_logo = "assets/logo-antigravity.png"
-brand_color = "#FF0033"
+brand_color = "#7F49EC"
 suggested_prompts = [
   "Transcribe https://www.youtube.com/watch?v=dQw4w9WgXcQ into ./notes/transcripts",
   "Mine this Roblox dev tutorial video into strict 2026 Luau implementation notes",

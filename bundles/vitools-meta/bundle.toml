@@ -5,12 +5,14 @@ name = "vitools-meta"
 display_name = "ViTools Meta"
 version = "0.1.0"
 short_description = "Meta-authoring skills for the ViTools repository"
-description = "Skills-only bundle packaging the three ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool) for every harness."
+description = "Skills-only bundle packaging the four ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool, tool-visuals) for every harness."
 license = "MIT"
 category = "Meta"
 keywords = ["vitools", "meta-authoring", "skills"]
 homepage = "https://github.com/Vioxniv/vitools/tree/main/bundles/vitools-meta"
 repository = "https://github.com/Vioxniv/vitools"
+logo = "assets/logo.png"
+brand_color = "#7F49EC"
 
 [author]
 name = "Vioxniv"
@@ -36,3 +38,8 @@ targets = [
   "claude-code", "codex", "cursor", "mistral-vibe",
   "antigravity", "opencode", "agent-plugins", "skills-sh",
 ]
+
+[[skills]]
+name = "tool-visuals"
+path = "skills/tool-visuals"
+role = "meta-authoring"

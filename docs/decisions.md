@@ -182,13 +182,16 @@ build prompt, checked by the owner on 2026-12-26 unless noted):
   over 1 MB, and scans all remaining files rather than git-tracked files only
   (fixture trees and exported trees may have no git metadata). Reverse:
   narrow the skip list or use `git ls-files` when available.
-- **Secret scanner self-exemption.** Patterns require substantial token
-  bodies (e.g. 20+ chars after a prefix) so prose mentions do not match; a
-  narrow, commented allow-list entry exempts exactly
-  `packages/vitools-core/src/vitools_core/validator.py` (the file that defines
-  the patterns) via `SECRET_ALLOWLIST`. Test fixtures build fake tokens by
-  concatenation so no test source contains a contiguous match. Reverse: remove
-  the allow-list entry and rely on pattern shape alone.
+- **Secret scanner allow-list is empty (updated in the M6 review).** Patterns
+  require substantial token bodies (e.g. 20+ chars after a prefix) so prose
+  mentions do not match. The scanner's own source
+  (`packages/vitools-core/src/vitools_core/validator.py`) self-matches ZERO
+  patterns, so `SECRET_ALLOWLIST` is empty — no file is exempt. (An earlier
+  blanket `"*"` exemption for `validator.py` was removed in the M6 review after
+  the review proved it unnecessary and that it would silently hide a real token
+  pasted into the scanner.) Test fixtures build fake tokens by concatenation so
+  no test source contains a contiguous match. Reverse: add a narrow
+  (path, pattern-name) entry only if a future pattern ever self-matches.
 - **Package-isolation rule scope.** Only `[tool.uv.sources]` entries with
   `workspace = true` in `packages/*/pyproject.toml` (except `vitools-core`)
   are flagged, per the build prompt; implicit workspace-member resolution via
@@ -640,3 +643,73 @@ build prompt, checked by the owner on 2026-12-26 unless noted):
   (official docs + published schema + correction 3 all agree); record that
   loading was NOT verified against a V2-capable OpenCode CLI. Reverse: emit
   the V1 shape if the owner targets older OpenCode versions.
+
+## 2026-12-26 (M6 review fixes, branch `m6/review`)
+
+Fixes for the strict-review findings on the M6 build (task VITOOLS-01). Each
+entry records the decision and a one-line reverse path.
+
+- **git-ref rule is scoped to `uvx-git` tools.** The validator only enforces
+  `runtime.git_ref == <slug>-v<version>` when `launch_strategy = "uvx-git"`;
+  the docs previously claimed it unconditionally. The review session already
+  corrected `adding-a-tool.md`, `releasing.md`, `security.md`, and `AGENTS.md`;
+  this session corrected the remaining overclaim in `skills/create-vitool/SKILL.md`
+  (and re-ran `vitools sync` to refresh the vendored copy). Reverse: if the
+  owner wants the invariant enforced for every launch strategy, drop the
+  `launch_strategy != "uvx-git"` early-continue in `_check_git_refs` and restore
+  the unconditional doc wording.
+- **Blocked-folder matching folds with NFKC + casefold (HIGH).** macOS APFS is
+  case-insensitive and normalization-insensitive, so it aliases a long-s
+  spelling (U+017F) with the `s`-spelled blocked name — a `lower()`-only check
+  let a write to such a folder land inside the blocked one (proven before/after
+  with a probe). `resolve_output_dir` now compares
+  `unicodedata.normalize("NFKC", part).casefold()` against the blocked set folded
+  the same way, catching long-s and fullwidth confusables on every filesystem.
+  NFKC (not NFC) was chosen so fullwidth compatibility forms are blocked too.
+  Reverse: revert to `part.lower() in BLOCKED_FOLDER_NAMES` (re-opens the bypass).
+- **Malformed-YAML cache notes are a cache miss, never a crash.** The cache
+  reader now catches `yaml.YAMLError` (alongside `ValueError`/`OSError`) so a
+  hand-dropped note with invalid frontmatter is skipped instead of crashing the
+  CLI/MCP run. Reverse: narrow the `except` back to `(ValueError, OSError)`.
+- **Frontmatter strings are forced onto one line at write time.** Every
+  frontmatter string value is whitespace-collapsed before `yaml.safe_dump`, so a
+  value with an embedded newline can no longer be emitted as a multi-line quoted
+  scalar that `split_note` mis-parses (round-trip bug). Reverse: drop the
+  single-line pass over the frontmatter dict in `write_note`.
+- **Secret scanner patterns extended.** Added coverage for fine-grained
+  `github_pat_`, `ghs_`/`ghr_` GitHub tokens, OpenAI `sk-proj-`, Anthropic
+  `sk-ant-api03-`, AWS temporary `ASIA` keys, the YAML colon form of `password`,
+  and quoted `token` assignments (bare and prefixed names like `api_token`).
+  Quoted-value + minimum-length requirements keep false-positive risk low; the
+  repo itself scans clean (asserted by a test). The `token` pattern matches
+  prefixed names, so a non-credential design-token assignment (a quoted `token`
+  value) could be flagged — an accepted trade-off, not present in this repo.
+  Reverse: remove the added `SECRET_PATTERNS` entries.
+- **Secret-scanner blanket exemption removed.** `SECRET_ALLOWLIST` is now empty:
+  `validator.py` self-matches zero patterns, so the old `"*"` exemption only hid
+  real tokens. A test proves a token planted at `validator.py`'s path is caught.
+  Reverse: re-add a narrow (path, pattern) entry only if a pattern self-matches.
+- **`upload_date` is validated against the schema pattern at both boundaries.**
+  A shared `normalize_upload_date` (in `models.py`) accepts `YYYYMMDD` or
+  `YYYY-MM-DD` and falls back to `1970-01-01` for anything not matching
+  `^[0-9]{4}-[0-9]{2}-[0-9]{2}$` (previously `aaaa-bb-cc` passed through). Used by
+  both `media.py` (metadata boundary) and `formatter.py` (note writer). The
+  overclaiming docstrings (`formatter.py` module docstring,
+  `skills/yt-md/references/cli-and-mcp-parameters.md`) now state that the TEST
+  suite validates notes against the schema while the runtime constructs fields
+  to conform. Reverse: restore the loose 10-char check in `_normalize_upload_date`.
+- **`source_url` and `inline_preview` are neutralized.** `source_url` is routed
+  through `clean_field` (single-line + comment-marker neutralize) for both the
+  body and frontmatter; `inline_preview` is neutralized like body text so it
+  cannot forge a boundary marker over MCP/CLI. The `TranscribeResult` Field
+  description and `docs/security.md` now say so. Reverse: pass raw `source_url` /
+  un-neutralized preview.
+- **Dead code removed; check.py kill parity.** Removed unused `EXIT_CODE_OK`
+  (`errors.py`) and the duplicated `MAX_INLINE_PREVIEW_CHARS` (now imported from
+  `formatter.py` into `pipeline.py`). `check.py`'s `SubprocessGateRunner` now
+  spawns the child in its own process group (POSIX) and kills the group on
+  timeout via smoke.py's `_kill_process`, instead of a plain `proc.kill()` that
+  orphans grandchildren. Reverse: re-add the constant / restore `proc.kill()`.
+- **`inline_preview`/`source_url` docs aligned.** `docs/security.md` now states
+  the preview and `source_url` are neutralized and that frontmatter strings are
+  single-lined, matching actual behavior (no overclaim).

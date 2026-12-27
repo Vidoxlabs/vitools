@@ -90,8 +90,10 @@ business logic.
    uv run vitools bump <tool-name> <new-version>
    ```
 
-   Release tags follow the per-tool form `<tool>-v<version>` (correction 20),
-   and `runtime.git_ref` must equal that tag.
+   Release tags follow the per-tool form `<tool>-v<version>` (correction 20).
+   For tools with `launch_strategy = "uvx-git"`, `runtime.git_ref` must equal
+   that tag — the validator enforces the match for `uvx-git` tools only (other
+   launch strategies are not checked).
 8. Update the workspace lockfile via `uv lock` and
    `uv sync --all-packages` at the repository root.
 9. Run the sync-adapters and validate-vitool procedures to compile harness

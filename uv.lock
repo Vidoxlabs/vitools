@@ -2008,25 +2008,30 @@ name = "vitools-yt-md"
 version = "0.1.0"
 source = { editable = "packages/yt-md" }
 dependencies = [
-    { name = "faster-whisper", marker = "sys_platform != 'darwin'" },
     { name = "mcp" },
-    { name = "mlx-whisper", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "youtube-transcript-api" },
     { name = "yt-dlp", extra = ["default"] },
 ]
 
+[package.optional-dependencies]
+asr = [
+    { name = "faster-whisper", marker = "sys_platform != 'darwin'" },
+    { name = "mlx-whisper", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+]
+
 [package.metadata]
 requires-dist = [
-    { name = "faster-whisper", marker = "sys_platform != 'darwin'", specifier = ">=1.2.1" },
+    { name = "faster-whisper", marker = "sys_platform != 'darwin' and extra == 'asr'", specifier = ">=1.2.1" },
     { name = "mcp", specifier = ">=2.2.0,<3.0.0" },
-    { name = "mlx-whisper", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = ">=0.4.3" },
+    { name = "mlx-whisper", marker = "platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'asr'", specifier = ">=0.4.3" },
     { name = "pydantic", specifier = ">=2.9.0,<3.0.0" },
     { name = "pyyaml", specifier = ">=6.0.2,<7.0.0" },
     { name = "youtube-transcript-api", specifier = ">=1.2.6,<2.0.0" },
     { name = "yt-dlp", extras = ["default"], specifier = ">=2025.11.12" },
 ]
+provides-extras = ["asr"]
 
 [[package]]
 name = "websockets"

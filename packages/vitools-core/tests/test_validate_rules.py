@@ -1,0 +1,297 @@
+"""Repository-level validator rule tests.
+
+Covers rules: schema, version-agreement, package-isolation, symlink, secret,
+git-ref, reserved, and schema-drift. Each rule has a valid example (the valid
+repo produces no finding for it) and at least one failing example here.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from conftest import (
+    DEMO_SKILL_CLAIM,
+    make_base,
+    make_tool,
+    make_valid_repo,
+    tool_toml,
+    write_file,
+)
+from vitools_core.validator import ValidationReport, _is_allowlisted, run_validation
+
+
+def _rules(report: ValidationReport) -> list[str]:
+    return [finding.rule for finding in report.findings]
+
+
+# --- rule: schema -----------------------------------------------------------
+
+
+def test_schema_rule_flags_invalid_tool_manifest(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    make_tool(
+        tmp_path,
+        "broken-tool",
+        manifest=tool_toml("broken-tool", "0.1.0").replace(
+            'license = "MIT"', 'license = "Apache-2.0"'
+        ),
+    )
+    report = run_validation(tmp_path)
+    assert _rules(report) == ["schema"]
+    finding = report.findings[0]
+    assert finding.path == "packages/broken-tool/vitool.toml"
+    assert finding.severity == "error"
+
+
+def test_schema_rule_flags_invalid_catalog(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    catalog = tmp_path / "catalog.toml"
+    catalog.write_text(
+        catalog.read_text(encoding="utf-8").replace('name = "vitools"', 'name = "Vitools"'),
+        encoding="utf-8",
+    )
+    report = run_validation(tmp_path)
+    assert _rules(report) == ["schema"]
+    assert report.findings[0].path == "catalog.toml"
+
+
+def test_schema_rule_flags_missing_catalog(tmp_path: Path) -> None:
+    make_base(tmp_path)
+    (tmp_path / "catalog.toml").unlink()
+    report = run_validation(tmp_path)
+    assert _rules(report) == ["schema"]
+    assert "missing" in report.findings[0].message
+
+
+# --- rule: version-agreement ------------------------------------------------
+
+
+def test_version_agreement_valid(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    report = run_validation(tmp_path)
+    assert "version-agreement" not in _rules(report)
+
+
+def test_version_mismatch(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    make_tool(tmp_path, "demo-tool", pyproject_version="0.2.0", skills=list(DEMO_SKILL_CLAIM))
+    report = run_validation(tmp_path)
+    assert _rules(report) == ["version-agreement"]
+    assert "0.2.0" in report.findings[0].message
+
+
+def test_missing_pyproject(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    (tmp_path / "packages" / "demo-tool" / "pyproject.toml").unlink()
+    report = run_validation(tmp_path)
+    assert _rules(report) == ["version-agreement"]
+    assert "no pyproject.toml" in report.findings[0].message
+
+
+# --- rule: package-isolation ------------------------------------------------
+
+
+def test_package_isolation_valid(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    report = run_validation(tmp_path)
+    assert "package-isolation" not in _rules(report)
+
+
+def test_workspace_dependency_is_rejected(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    make_tool(
+        tmp_path,
+        "demo-tool",
+        pyproject_extra="\n[tool.uv.sources]\nvitools-core = { workspace = true }\n",
+        skills=list(DEMO_SKILL_CLAIM),
+    )
+    report = run_validation(tmp_path)
+    assert _rules(report) == ["package-isolation"]
+    assert "workspace = true" in report.findings[0].message
+
+
+def test_vitools_core_is_exempt_from_isolation(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    write_file(
+        tmp_path / "packages" / "vitools-core" / "pyproject.toml",
+        '[project]\nname = "vitools-core"\nversion = "0.1.0"\n'
+        "\n[tool.uv.sources]\nvitools-core = { workspace = true }\n",
+    )
+    report = run_validation(tmp_path)
+    assert "package-isolation" not in _rules(report)
+
+
+# --- rule: symlink ----------------------------------------------------------
+
+
+def test_no_symlinks_in_valid_repo(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    report = run_validation(tmp_path)
+    assert "symlink" not in _rules(report)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="creating symlinks on Windows requires elevated privileges",
+)
+def test_symlink_is_detected(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    os.symlink(tmp_path / "catalog.toml", tmp_path / "linked-catalog.toml")
+    report = run_validation(tmp_path)
+    assert _rules(report) == ["symlink"]
+    assert report.findings[0].path == "linked-catalog.toml"
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="creating symlinks on Windows requires elevated privileges",
+)
+def test_directory_symlink_is_detected(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    os.symlink(tmp_path / "skills", tmp_path / "linked-skills")
+    report = run_validation(tmp_path)
+    assert "symlink" in _rules(report)
+
+
+# --- rule: secret -----------------------------------------------------------
+
+
+def test_secret_scan_clean_repo(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    report = run_validation(tmp_path)
+    assert "secret" not in _rules(report)
+
+
+def _fake_tokens() -> dict[str, str]:
+    """Build fake credential strings by concatenation (never stored whole)."""
+    return {
+        "github-token": "ghp" + "_" + "A1b2C3d4E5f6G7h8I9j0",
+        "api-key": "sk-" + "Ab3" * 8,
+        "aws-access-key": "AKIA" + "ABCDEFGHIJKLMNOP",
+        "private-key-block": "-----BEGIN" + " RSA PRIVATE KEY-----",
+        "password-assignment": 'password = "' + "hunter2" + '"',
+    }
+
+
+@pytest.mark.parametrize(
+    "pattern_name",
+    ["github-token", "api-key", "aws-access-key", "private-key-block", "password-assignment"],
+)
+def test_secret_patterns_are_detected(tmp_path: Path, pattern_name: str) -> None:
+    make_valid_repo(tmp_path)
+    token = _fake_tokens()[pattern_name]
+    write_file(tmp_path / "leak.txt", f"credential: {token}\n")
+    report = run_validation(tmp_path)
+    secret_findings = [f for f in report.findings if f.rule == "secret"]
+    assert len(secret_findings) == 1
+    assert secret_findings[0].path == "leak.txt"
+    assert pattern_name in secret_findings[0].message
+
+
+def test_secret_allowlist_is_narrow() -> None:
+    assert _is_allowlisted("packages/vitools-core/src/vitools_core/validator.py", "github-token")
+    assert not _is_allowlisted("README.md", "github-token")
+    assert not _is_allowlisted("packages/vitools-core/src/vitools_core/cli.py", "github-token")
+
+
+# --- rule: git-ref ----------------------------------------------------------
+
+
+def test_git_ref_valid(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    report = run_validation(tmp_path)
+    assert "git-ref" not in _rules(report)
+
+
+def test_git_ref_mismatch(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    make_tool(tmp_path, "demo-tool", git_ref="v0.1.0", skills=list(DEMO_SKILL_CLAIM))
+    report = run_validation(tmp_path)
+    assert _rules(report) == ["git-ref"]
+    assert "demo-tool-v0.1.0" in report.findings[0].message
+
+
+def test_git_ref_rule_skips_non_uvx_git_strategies(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    make_tool(
+        tmp_path,
+        "demo-tool",
+        launch_strategy="local-uv",
+        git_ref="main",
+        skills=list(DEMO_SKILL_CLAIM),
+    )
+    report = run_validation(tmp_path)
+    assert "git-ref" not in _rules(report)
+
+
+# --- rule: reserved ---------------------------------------------------------
+
+
+def test_reserved_language_node(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    make_tool(tmp_path, "demo-tool", language="node", skills=list(DEMO_SKILL_CLAIM))
+    strict_report = run_validation(tmp_path, strict=True)
+    reserved = [f for f in strict_report.findings if f.rule == "reserved"]
+    assert len(reserved) == 1
+    assert reserved[0].severity == "error"
+    assert "reserved, not implemented yet" in reserved[0].message
+
+    lenient_report = run_validation(tmp_path, strict=False)
+    lenient_reserved = [f for f in lenient_report.findings if f.rule == "reserved"]
+    assert len(lenient_reserved) == 1
+    assert lenient_reserved[0].severity == "warning"
+    assert lenient_report.ok  # warnings do not fail a lenient run
+
+
+def test_reserved_launch_strategy_npx(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    make_tool(tmp_path, "demo-tool", launch_strategy="npx", skills=list(DEMO_SKILL_CLAIM))
+    report = run_validation(tmp_path, strict=True)
+    reserved = [f for f in report.findings if f.rule == "reserved"]
+    assert len(reserved) == 1
+    assert "reserved, not implemented yet" in reserved[0].message
+    assert "npx" in reserved[0].message
+
+
+def test_reserved_transport_streamable_http(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    make_tool(tmp_path, "demo-tool", transport="streamable-http", skills=list(DEMO_SKILL_CLAIM))
+    report = run_validation(tmp_path, strict=True)
+    reserved = [f for f in report.findings if f.rule == "reserved"]
+    assert len(reserved) == 1
+    assert "reserved, not implemented yet" in reserved[0].message
+
+
+def test_no_reserved_values_in_valid_repo(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    report = run_validation(tmp_path, strict=True)
+    assert "reserved" not in _rules(report)
+
+
+# --- rule: schema-drift -----------------------------------------------------
+
+
+def test_schema_drift_valid(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    report = run_validation(tmp_path)
+    assert "schema-drift" not in _rules(report)
+
+
+def test_schema_drift_modified_copy(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    schema = tmp_path / "schemas" / "vitool.schema.json"
+    schema.write_bytes(schema.read_bytes() + b"\n")
+    report = run_validation(tmp_path)
+    assert _rules(report) == ["schema-drift"]
+    assert report.findings[0].path == "schemas/vitool.schema.json"
+
+
+def test_schema_drift_missing_copy(tmp_path: Path) -> None:
+    make_valid_repo(tmp_path)
+    (tmp_path / "schemas" / "catalog.schema.json").unlink()
+    report = run_validation(tmp_path)
+    assert _rules(report) == ["schema-drift"]
+    assert "missing" in report.findings[0].message

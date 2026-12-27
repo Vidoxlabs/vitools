@@ -1,6 +1,6 @@
 # ViTools build status
 
-Last updated: 2026-12-27 (Round 2 M5)
+Last updated: 2026-12-27 (Round 2 M6)
 Current branch: `build/foundation` (round-1 head `9d17246` at round-2 start; round-2 milestone work lands on worktree branches such as `r2/m1-findings`, merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
@@ -26,7 +26,7 @@ Repository: https://github.com/Vioxniv/vitools (private)
 | M3 Real clients | in progress (local gate green; `vitools clients` run green; CI pending) | `cdd440c` (this STATUS update committed on top) | orchestrator merge + push; CI green incl. the new `clients` job per the round-2 done-rule |
 | M4 Release rehearsal | in progress (local gate green; CI pending) | `169dec5` (docs committed on top) | orchestrator merge + push; CI green on all 3 OSes incl. the new `release-dry-run` job per the round-2 done-rule |
 | M5 Extension proof + live-test decision | in progress (local gate green; CI pending) | `6664f37` (this STATUS update committed on top) | orchestrator merge + push; CI green per the round-2 done-rule |
-| M6 | not started | — | scope per the orchestrator's round-2 plan |
+| M6 Final review + guide + report | in progress (local gate green, 526 tests; CI pending orchestrator merge + push) | `35e294e` + `c9284b0` (report/docs commits on top) | orchestrator merge + push; CI green on all jobs for the M6 head per the round-2 done-rule |
 
 M1 delivered on branch `r2/m1-findings` (separate worktree): fixes for the
 three automated review findings on draft PR #1 — A1 (invalid cached notes
@@ -266,3 +266,32 @@ evidence, and judgment calls in docs/decisions.md (2026-12-27 R2-M5
 entry).
 
 | R2-M5 Extension proof | done | 74f5905 | local gate green (519 tests); CI green: runs 52055377099 + 52055380752; live speech test NOT RUN (ffmpeg absent) |
+
+| R2-M6 Final review + guide + report | in progress | `35e294e` + `c9284b0` (report/docs commits on top) | local gate green (526 tests = 519 + 7 new); CI pending orchestrator merge + push (last pushed head `11cb7a5` green: runs 52055892514 + 52055897246) |
+
+M6 delivered on branch `r2/m6-review` (this worktree): the strict review of
+the whole PR #1 diff found TWO new issues, both demonstrated live and fixed
+with regression tests shown failing before the fix (commit `35e294e`):
+(1) `vitools validate` crashed with raw tracebacks on a malformed
+pyproject.toml (`TOMLDecodeError` out of the validator's direct
+`tomllib.load` calls) or an unreadable SKILL.md / skill dir
+(`PermissionError` out of `discover_skills`) — `run_validation` now guards
+every check against OSError (findings, not crashes) with precise point
+guards (`_load_pyproject`, the `discover_skills` per-entry guard, the
+ownership existence check); (2) manifest-declared read paths (`[[skills]]`
+path, logo) were not containment-checked — a resolvable `../outside` claim
+passed validate green while sync vendored outside-repo files — new
+`manifest.path_stays_inside` now refuses escaping paths in the validator,
+the generator's skill vendoring, and the icon logo read (sync fails closed).
+All previously fixed findings (round-1 nine + the automated review bot's
+five threads: A1/A2/A3, Windows isolation, `.exe` assertions) were confirmed
+present in code and tests. Also delivered: `docs/reviewing-pr-1.md` (the ten
+files that matter most, in reading order; linked from CONTRIBUTING.md) and
+the `docs/reports/VITOOLS-02.md` draft (all numbers verified against the
+repo + GitHub API; the plan's six bot findings corrected to the verified
+five threads). Local gate green: ruff check + format (125 files), mypy
+strict both packages (34 files), 526 tests, `validate --strict
+--check-drift` clean, `vitools check` 7/7 — all exit 0. Full evidence in
+docs/decisions.md (2026-12-27 R2-M6 entry). Commits are local on
+`r2/m6-review`; the orchestrator merges, pushes, and observes CI per the
+round-2 done-rule.

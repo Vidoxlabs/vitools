@@ -1515,3 +1515,108 @@ path.
   when a ninth harness is actually added; the doc now tells the
   newcomer exactly which to update) — changing them now would alter
   test semantics with no present bug.
+
+## 2026-12-27 (Round 2 M6, branch `r2/m6-review`)
+
+Final review of the whole PR #1 diff (`git diff main...HEAD`), the reviewer
+reading guide, and the VITOOLS-02 report draft (task VITOOLS-02 milestone
+M6). Each entry records the decision, the evidence, and a reverse path.
+
+- **Review scope and method.** Every authored source file in the diff was
+  read (yt-md: pipeline/formatter/media/urls/errors/models/captions/asr/
+  cli/mcp_server/doctor; vitools-core: clients/validator/generator/manifest/
+  cli/check/smoke/scaffold/errors/png + adapters/common and the logo call
+  sites; scripts: release/verify_release_tag/ci_verify; both workflows), with
+  focus on path handling, untrusted-text markers, secret scanning, subprocess
+  hygiene, the clients.py isolation env, dead code, untested branches, and
+  docs-vs-behavior. All previously fixed findings were confirmed present in
+  code AND tests (A1 cache validation + CRLF regression test; A2 deadline
+  hook + socket timeout + retries; A3 TimeoutExpired mapping + DEVNULL;
+  Windows profile-var redirection + its two regression tests; `Path.stem`
+  assertions at test_release_script.py:532/538; round-1 NFKC+casefold fold,
+  empty SECRET_ALLOWLIST, removed EXIT_CODE_OK, process-group kills). Two
+  NEW findings were found, both demonstrated live before fixing (below).
+- **Finding N1 (fixed in `35e294e`): `vitools validate` crashed with raw
+  tracebacks on bad files.** Demonstrated live: a malformed
+  `packages/yt-md/pyproject.toml` raised `tomllib.TOMLDecodeError` out of
+  `_check_versions` (validator.py:272) — the same class round-2 Task 2
+  (pattern c) fixed for manifest loading, but the two direct `tomllib.load`
+  calls in the validator were missed; `chmod 000` on a SKILL.md raised
+  `PermissionError` out of `discover_skills`/`_parse_skill_doc`, and on the
+  skill dir out of the `is_file()` stat. Fix: `run_validation` now runs
+  every check under an `OSError` guard that converts I/O failures into error
+  findings naming the rule (safety net; also covers `vitools check`, which
+  promises to never raise); point guards give the precise per-file finding —
+  `_load_pyproject` (TOMLDecodeError/OSError → version-agreement or
+  package-isolation finding), a per-entry guard in `discover_skills`
+  (unreadable entry → error-carrying SkillDoc → skill-frontmatter finding),
+  and an `OSError` guard on the ownership existence check. The
+  skill-frontmatter fix hint now distinguishes unreadable files
+  (permissions fix) from structural errors (frontmatter-shape hint). Four
+  regression tests, all shown failing before the fix
+  (`test_malformed_pyproject_is_a_finding_not_a_crash`,
+  `test_malformed_pyproject_in_scanned_package_is_a_finding_not_a_crash`,
+  `test_unreadable_skill_file_is_a_finding_not_a_crash`,
+  `test_unreadable_skill_dir_is_a_finding_not_a_crash`; the unreadable-file
+  tests monkeypatch `Path.read_bytes`/`Path.is_file` so they run on every
+  OS — chmod-based triggers would not fail on Windows). Reverse: remove the
+  guards (re-opens the traceback surface).
+- **Finding N2 (fixed in `35e294e`): manifest-declared read paths were not
+  containment-checked.** Demonstrated live in a temp copy: a `[[skills]]`
+  claim with path `../m6-outside/skills` (resolvable, with a real SKILL.md
+  outside the repo) passed `vitools validate` GREEN (exit 0) while
+  `vitools sync --dry-run` vendored the outside file into
+  `plugins/yt-md/skills/yt-md/SKILL.md`. The schema types `path` and `logo`
+  as plain strings; the security model places authored manifests on the
+  trusted side (owner-reviewed diffs), but the automated gate said nothing.
+  Fix: new `manifest.path_stays_inside(base, rel_path)` (relative, no `..`
+  part, resolved inside the base — mirroring the yt-md correction-24 rule),
+  enforced in three places: the validator's ownership rule (escape →
+  ownership finding), the generator's `vendored_files` (escape →
+  GenerationError, fail closed even when validate was not run first), and
+  `_unit_icon_bytes` (logo escaping the package dir → GenerationError).
+  `runtime.package_dir` needed no check: `Unit.package_dir` is the
+  manifest's parent directory, not the declared string. Adapters emit
+  `logo`/`antigravity_logo` as strings only (no disk read). Three regression
+  tests, all shown failing before the fix
+  (`test_claimed_path_escaping_the_repo_is_rejected`,
+  `test_sync_refuses_skill_path_outside_the_repo`,
+  `test_icon_logo_outside_the_package_dir_is_refused`). Reverse: remove the
+  checks (re-opens the outside-repo read). Accepted limitation: `validate`
+  alone does not flag a logo escape (the generator and the drift gate do);
+  the aggregate `vitools check` fails closed via the drift gate.
+- **Observations recorded but NOT fixed (with reasons).** (a) `vitools bump`
+  reads pyproject.toml/`__init__.py` without an OSError guard — an
+  unreadable file there tracebacks; owner-run command on authored files and
+  `load_units` itself is fully guarded, so left for a hardening round.
+  (b) `clients._probed_version` maps a reported-version mismatch to "not
+  available" rather than "fail" — the version is in the invocation argv, so
+  a mismatch is unlikely; candidate tightening next round. (c) The secret
+  scanner skips text files over `MAX_SCAN_BYTES` (1 MB) — deliberate
+  performance bound; no repo file approaches it. (d) Non-I/O unexpected
+  exceptions inside a check still propagate out of `run_validation` (only
+  `OSError` is guarded) — masking programming bugs was rejected.
+- **Reviewing guide link choice.** `docs/reviewing-pr-1.md` (the ten files
+  that matter most, in reading order) is linked from `CONTRIBUTING.md`'s
+  "Where to start" list rather than STATUS.md: CONTRIBUTING.md is the entry
+  point for human reviewers, STATUS.md is the build tracker. Reverse: move
+  the one-line link.
+- **Findings-count correction for the report.** The round-2 plan enumerated
+  six automated-review findings; the GitHub API
+  (`gh api repos/Vioxniv/vitools/pulls/1/comments --paginate`) shows FIVE bot
+  finding threads — plan items (5) and (6) are the same thread (bot comment
+  id 5064339851 + owner reply id 5064436847). The VITOOLS-02 report table
+  uses the verified five bot rows plus the round-1 summary row plus the two
+  R2-M6 rows. All run ids, comment ids, and reply ids in the report were
+  verified against `gh run list` / the API on 2026-12-27; the two runs on
+  the last pushed head `11cb7a5` (52055892514 + 52055897246) completed
+  success before the report was written.
+- **R2-M6 gate (after the fixes, all exit 0).** ruff check; ruff format
+  --check (125 files); mypy strict on both packages (34 files);
+  pytest **526 passed** (519 + 7 new); `validate --strict --check-drift`
+  clean; `vitools check` 7/7 (ruff check, ruff format, mypy, pytest 526,
+  validate --strict, drift, smoke --all 2 passed 1 skipped). Commits on
+  `r2/m6-review` (not pushed; the orchestrator merges): `35e294e` (the two
+  fixes + 7 tests), `c9284b0` (reviewing guide + CONTRIBUTING link), plus
+  the report and this STATUS/decisions update. No agent-attribution
+  trailers in any commit (hard limit; repo convention since round 1).

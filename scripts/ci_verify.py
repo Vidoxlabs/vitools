@@ -25,12 +25,23 @@ def main() -> int:
     """Run each gate command in order; exit with the first non-zero code."""
     root = Path(__file__).resolve().parent.parent
     for command in COMMANDS:
-        completed = subprocess.run(
-            command,
-            cwd=root,
-            timeout=TIMEOUT_SECONDS,
-            check=False,
-        )
+        try:
+            completed = subprocess.run(
+                command,
+                cwd=root,
+                timeout=TIMEOUT_SECONDS,
+                check=False,
+                # Detach stdin: the gate child must never inherit the caller's
+                # stdin (round-2 Task 2, pattern b).
+                stdin=subprocess.DEVNULL,
+            )
+        except subprocess.TimeoutExpired:
+            # A clean message + exit 1, never a raw traceback.
+            print(
+                f"ci_verify: command timed out after {TIMEOUT_SECONDS}s: {' '.join(command)}",
+                file=sys.stderr,
+            )
+            return 1
         if completed.returncode != 0:
             return completed.returncode
     return 0

@@ -96,6 +96,7 @@ def run_script(script: str) -> subprocess.CompletedProcess[str]:
         timeout=120,
         check=False,
         text=True,
+        stdin=subprocess.DEVNULL,
     )
 
 

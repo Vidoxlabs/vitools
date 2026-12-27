@@ -1,0 +1,4 @@
+interface:
+  display_name: "YouTube to Markdown"
+  short_description: "Transcribe YouTube videos into Markdown notes with the yt-md MCP tools or CLI, captions first"
+  default_prompt: "Transcribe this YouTube video into a Markdown note with yt-md, captions first, and cite timestamps for each claim."

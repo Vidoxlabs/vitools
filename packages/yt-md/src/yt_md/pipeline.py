@@ -41,6 +41,7 @@ from yt_md.models import (
     ExtractionTier,
     VideoMetadata,
 )
+from yt_md.proxy import ProxySessionResolver
 from yt_md.urls import canonical_url, parse_video_id
 
 #: Folder names that are never valid output targets (matched case-insensitively).
@@ -239,11 +240,22 @@ class Transcriber:
         whisper_backend: WhisperBackend | None = None,
         env: dict[str, str] | None = None,
         cwd: Path | None = None,
+        proxy_resolver: ProxySessionResolver | None = None,
     ) -> None:
         self._env: dict[str, str] = dict(env) if env is not None else dict(os.environ)
         self._cwd = cwd if cwd is not None else Path.cwd()
-        self._captions: CaptionProvider = caption_provider or YouTubeCaptionProvider(self._env)
-        self._media: MediaExtractor = media_extractor or YtDlpMediaExtractor()
+        # Round-3 M1: ONE resolver shared by the caption provider and the media
+        # extractor, so all three stages of a video use the same sticky proxy
+        # session id (fresh session minted per video in transcribe/metadata).
+        self._proxy: ProxySessionResolver = (
+            proxy_resolver if proxy_resolver is not None else ProxySessionResolver(self._env)
+        )
+        self._captions: CaptionProvider = caption_provider or YouTubeCaptionProvider(
+            self._env, proxy_resolver=self._proxy
+        )
+        self._media: MediaExtractor = media_extractor or YtDlpMediaExtractor(
+            env=self._env, proxy_resolver=self._proxy
+        )
         self._asr: WhisperBackend = whisper_backend or LocalWhisperBackend()
 
     def transcribe(self, options: TranscribeOptions) -> TranscribeResult:
@@ -257,6 +269,11 @@ class Transcriber:
         cached, cache_warnings = self._check_cache(output_dir, video_id, options)
         if cached is not None:
             return cached
+
+        # Round-3 M1: mint ONE fresh sticky proxy session for this video; all
+        # three stages (metadata, captions, audio) share it. A no-op when no
+        # Webshare proxy is configured.
+        self._proxy.new_session()
 
         warnings: list[str] = [*cache_warnings]
 
@@ -390,6 +407,9 @@ class Transcriber:
     def metadata(self, url_or_id: str) -> MetadataResult:
         """Stage 1 metadata plus caption language listing (fatal on failure)."""
         video_id = parse_video_id(url_or_id)
+        # Round-3 M1: one fresh sticky session for this metadata run (shared by
+        # the Stage 1 fetch and the caption language listing).
+        self._proxy.new_session()
         metadata = self._media.fetch_metadata(video_id)
         languages = self._captions.list_languages(video_id)
         return MetadataResult(

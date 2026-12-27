@@ -7,23 +7,29 @@
 - Ephemeral 16 kHz mono WAV extraction inside a
   ``tempfile.TemporaryDirectory(prefix="yt_md_")`` that is guaranteed to be
   unlinked on context exit, even when ASR crashes.
+- Proxy routing (round-3 M1): both stages pass yt-dlp's ``proxy`` option from
+  the shared per-video sticky session resolver, so Stage 1 (which runs before
+  captions on every cache miss) and Stage 3 never leak the direct exit IP and
+  share the exact session Stage 2 captions use.
 
 yt-dlp is imported lazily inside the methods that need it (correction 16).
 """
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any, Protocol
 
 from yt_md.errors import YtMdError
 from yt_md.models import Chapter, VideoMetadata, normalize_upload_date
+from yt_md.proxy import ProxySessionResolver
 from yt_md.urls import canonical_url
 
 #: (binary name on PATH, yt-dlp js_runtimes key) pairs, in probe order.
@@ -81,9 +87,28 @@ def _js_runtimes_param() -> dict[str, dict[str, str]]:
     return {key: {"path": path} for key, path in probe_js_runtimes().items()}
 
 
+#: yt-dlp error-text markers that mean YouTube blocked the exit IP (bot wall /
+#: rate limit). Checked BEFORE the unavailability words: a blocked request is
+#: an IP block (YT_IP_BLOCKED, exit 5), not a missing video. Round-3 M1.
+IP_BLOCK_MARKERS: tuple[str, ...] = (
+    "429",
+    "too many requests",
+    "sign in to confirm",
+    "not a bot",
+)
+
+
 def _map_download_error(exc: Exception, js_runtimes_found: bool) -> YtMdError:
     """Map a yt-dlp failure to the taxonomy (message text stays generic)."""
     text = str(exc).lower()
+    if any(marker in text for marker in IP_BLOCK_MARKERS):
+        # Blockers first (same priority rule as the caption error mapping): the
+        # root cause is the per-IP block, and the remediation is completely
+        # different from "the video is unavailable". Raw yt-dlp text is never
+        # embedded (it can contain request URLs); only the class name is kept.
+        return YtMdError.ip_blocked(
+            f"yt-dlp reports YouTube blocked the request ({type(exc).__name__})"
+        )
     if any(
         word in text for word in ("private", "deleted", "unavailable", "members-only", "geo", "age")
     ):
@@ -103,6 +128,23 @@ def _map_download_error(exc: Exception, js_runtimes_found: bool) -> YtMdError:
 class YtDlpMediaExtractor:
     """MediaExtractor backed by yt-dlp (lazy import, correction 16)."""
 
+    def __init__(
+        self,
+        env: Mapping[str, str] | None = None,
+        proxy_resolver: ProxySessionResolver | None = None,
+    ) -> None:
+        self._env: Mapping[str, str] = env if env is not None else os.environ
+        # Shared with the caption provider so all stages of one video use the
+        # same sticky session id (round-3 M1).
+        self._proxy: ProxySessionResolver = (
+            proxy_resolver if proxy_resolver is not None else ProxySessionResolver(self._env)
+        )
+
+    def _proxy_options(self) -> dict[str, object]:
+        """The yt-dlp ``proxy`` option for the current sticky session (empty if none)."""
+        url = self._proxy.proxy_url()
+        return {"proxy": url} if url is not None else {}
+
     def fetch_metadata(self, video_id: str) -> VideoMetadata:
         """Query metadata without downloading; raise YtMdError on failure."""
         from yt_dlp import YoutubeDL  # type: ignore[import-untyped]
@@ -121,6 +163,10 @@ class YtDlpMediaExtractor:
             "socket_timeout": DOWNLOAD_SOCKET_TIMEOUT_SECONDS,
             "retries": DOWNLOAD_MAX_RETRIES,
         }
+        # Round-3 M1: Stage 1 runs before captions on every cache miss, so it
+        # must route through the same sticky proxy session as the other stages
+        # instead of leaking the direct exit IP.
+        options.update(self._proxy_options())
         try:
             with YoutubeDL(options) as ydl:
                 info = ydl.extract_info(canonical_url(video_id), download=False)
@@ -201,6 +247,9 @@ class YtDlpMediaExtractor:
             "retries": DOWNLOAD_MAX_RETRIES,
             "progress_hooks": [_enforce_deadline],
         }
+        # Round-3 M1: Stage 3 shares the exact sticky session Stage 1 and
+        # Stage 2 used for this video (one session per video across stages).
+        options.update(self._proxy_options())
         try:
             with YoutubeDL(options) as ydl:
                 ydl.download([canonical_url(video_id)])

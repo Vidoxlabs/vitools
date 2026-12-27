@@ -192,7 +192,7 @@ docs/decisions.md (2026-12-27 R2-M3 entry).
 
 | R2-M3 Real client checks | done | 216427d (incl. Windows isolation fix) | local gate green (484 tests); CI green incl. clients job: runs 52050296192 + 52050299877 |
 
-| R2-M4 Release rehearsal | in progress | 169dec5 (docs committed on top) | local gate green (513 tests); dry-run + refusals + clean-venv wheel/handshake proof all verified locally; CI pending (new `release-dry-run` job on 3 OSes) |
+| R2-M4 Release rehearsal | done | 99ca5b8 | local gate green (513 tests, dry-run + refusal + clean-venv handshake evidence); CI green all jobs incl. release-dry-run matrix: runs 52053579264 + 52053583689 |
 
 M4 delivered on branch `r2/m4-release` (separate worktree): the single
 tested release script `scripts/release.py` that BOTH the release workflow

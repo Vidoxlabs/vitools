@@ -1,0 +1,123 @@
+{
+  "schema_version": "1.0",
+  "visuals": [
+    {
+      "alt": "A rectangular matte charcoal graphite block entering a dark anodized press with a narrow violet seam, emerging as six distinct graphite and smoked-glass geometric shapes on a pale paper runner over a slate plinth.",
+      "attempts": 1,
+      "date": "2026-12-27",
+      "height": 900,
+      "how_made": "generated",
+      "model": "not shown",
+      "path": "vitools/cover.webp",
+      "prompt": "Minimal studio still-life photograph styled as a night museum exhibit in a dark, quiet room.\nBackground: solid near-black #0A0A0E fading softly and evenly to #12121A behind the object, completely empty with no scenery, grid, dots, stars, circuit boards, reflections of a room, or floating particles.\nSubject: one clean rectangular block of matte charcoal graphite entering a precise minimal dark anodized press block on the left, and a tidy aligned row of six differently shaped small geometric graphite and smoked-glass pieces emerging smoothly from the right side on a dark slate plinth — expressing one authored source compiled into many exact target shapes.\nMaterials: matte charcoal graphite, dark smoked glass, and crisp pale warm-white paper.\nLighting: one soft diffused key light from the upper left casting gentle grounded shadows, plus a single restrained violet (#8B5CF6) accent glow covering no more than 10% of the frame that marks the narrow vertical precision die seam at the center of the press where the single block divides into the emerging shapes.\nCamera: three-quarter view from slightly above, fixed 50mm studio product focal length, sharp focus across the object, the object centered and filling about 60% of the frame with generous calm dark space around all edges.\nStrictly forbidden: any words, letters, numbers, typography, labels, symbols, fake interfaces, terminals, logos, brand marks, people, hands, robots, glowing brains, neon cities, lens flare, or rainbow gradients.",
+      "references": [],
+      "scores": {
+        "absence_of_text": 5,
+        "background": 5,
+        "camera": 5,
+        "light": 5,
+        "material": 5,
+        "subject_clarity": 5,
+        "violet_share": 5
+      },
+      "sha256": "eed6a0d3ea0dde51a9850a03a79d191e0d8674d3fc8ec18de73b831a0e5fad24",
+      "size_bytes": 43750,
+      "tool": "vitools",
+      "type": "cover",
+      "width": 1600
+    },
+    {
+      "alt": "Four-step ViTools compiler pipeline diagram showing 01 Author once (catalog.toml, packages/, skills/ and bundles/), 02 Validate (vitools validate), 03 Compile (vitools sync, pure adapters, LF bytes, SHA-256 drift manifest), and 04 Install natively (8 harness targets).",
+      "date": "2026-12-27",
+      "height": 260,
+      "how_made": "hand-written-svg",
+      "path": "vitools/how-it-works.svg",
+      "sha256": "56b26c2af98c0fa5fc877d8724941c038ec0e55ddcdb4ada0a1336129a81e9b3",
+      "size_bytes": 6287,
+      "tool": "vitools",
+      "type": "diagram",
+      "width": 920
+    },
+    {
+      "alt": "A sculpted matte charcoal graphite prism block on a pale paper base fanning symmetrically into eight thin smoked-glass tabs joined along a subtle violet central spine.",
+      "attempts": 1,
+      "date": "2026-12-27",
+      "height": 1600,
+      "how_made": "generated",
+      "model": "not shown",
+      "path": "vitools/spot-sync.webp",
+      "prompt": "Minimal studio still-life photograph styled as a night museum exhibit in a dark, quiet room.\nBackground: solid near-black #0A0A0E fading softly and evenly to #12121A behind the object, completely empty with no scenery, grid, dots, stars, circuit boards, reflections of a room, or floating particles.\nSubject: a single sculpted matte graphite prism block resting on a dark surface, cleanly fanning into a compact, symmetrical arc of eight thin smoked-glass tabs arranged like precision fins.\nMaterials: matte charcoal graphite, dark smoked glass, and crisp pale warm-white paper.\nLighting: one soft diffused key light from the upper left casting gentle grounded shadows, plus a single restrained violet (#8B5CF6) accent glow covering no more than 10% of the frame that marks the thin central spine along the graphite prism where the eight smoked-glass tabs meet.\nCamera: three-quarter view from slightly above, fixed 50mm studio product focal length, sharp focus across the object, the object centered and filling about 60% of the frame with generous calm dark space around all edges.\nStrictly forbidden: any words, letters, numbers, typography, labels, symbols, fake interfaces, terminals, logos, brand marks, people, hands, robots, glowing brains, neon cities, lens flare, or rainbow gradients.",
+      "references": [
+        "vitools/cover.webp",
+        "yt-md/cover.webp"
+      ],
+      "scores": {
+        "absence_of_text": 5,
+        "background": 5,
+        "camera": 5,
+        "light": 5,
+        "material": 5,
+        "subject_clarity": 5,
+        "violet_share": 5
+      },
+      "sha256": "c4a90bef24dbf5d33387c4c97620b09c0bf984fe73af0d0c334f8508a30d0cac",
+      "size_bytes": 87214,
+      "tool": "vitools",
+      "type": "spot",
+      "width": 1600
+    },
+    {
+      "alt": "A smooth ribbon of dark smoked-glass film curving from the left and folding at a fine violet crease into a neat stack of pale warm-white paper sheets on a matte charcoal plinth.",
+      "attempts": 1,
+      "date": "2026-12-27",
+      "height": 900,
+      "how_made": "generated",
+      "model": "not shown",
+      "path": "yt-md/cover.webp",
+      "prompt": "Minimal studio still-life photograph styled as a night museum exhibit in a dark, quiet room.\nBackground: solid near-black #0A0A0E fading softly and evenly to #12121A behind the object, completely empty with no scenery, grid, dots, stars, circuit boards, reflections of a room, or floating particles.\nSubject: a single smooth continuous ribbon of dark smoked-glass film curving from the left and folding cleanly into a neat, crisp stack of pale paper sheets on the right, resting on a dark matte plinth.\nMaterials: matte charcoal graphite, dark smoked glass, and crisp pale warm-white paper.\nLighting: one soft diffused key light from the upper left casting gentle grounded shadows, plus a single restrained violet (#8B5CF6) accent glow covering no more than 10% of the frame that marks the single sharp fold line where the smoked-glass film ribbon transforms into the top sheet of pale paper.\nCamera: three-quarter view from slightly above, fixed 50mm studio product focal length, sharp focus across the object, the object centered and filling about 60% of the frame with generous calm dark space around all edges.\nStrictly forbidden: any words, letters, numbers, typography, labels, symbols, fake interfaces, terminals, logos, brand marks, people, hands, robots, glowing brains, neon cities, lens flare, or rainbow gradients.",
+      "references": [],
+      "scores": {
+        "absence_of_text": 5,
+        "background": 5,
+        "camera": 4,
+        "light": 5,
+        "material": 5,
+        "subject_clarity": 5,
+        "violet_share": 5
+      },
+      "sha256": "8146fdfd7057e56aedac9333daed583c1f9a832ef78427b4a886f5190e80286e",
+      "size_bytes": 35556,
+      "tool": "yt-md",
+      "type": "cover",
+      "width": 1600
+    },
+    {
+      "alt": "A neat stack of pale warm-white paper sheets enclosed inside a dark smoked-glass museum vitrine box on a matte graphite base, marked by a single fine violet hairline glow along the front top beveled seam.",
+      "attempts": 1,
+      "date": "2026-12-27",
+      "height": 1600,
+      "how_made": "generated",
+      "model": "not shown",
+      "path": "yt-md/spot-boundary.webp",
+      "prompt": "Minimal studio still-life photograph styled as a night museum exhibit in a dark, quiet room.\nBackground: solid near-black #0A0A0E fading softly and evenly to #12121A behind the object, completely empty with no scenery, grid, dots, stars, circuit boards, reflections of a room, or floating particles.\nSubject: a neat small stack of pale off-white paper sheets enclosed calmly inside a minimalist dark smoked-glass museum vitrine box with a thin matte graphite base.\nMaterials: matte charcoal graphite, dark smoked glass, and crisp pale warm-white paper.\nLighting: one soft diffused key light from the upper left casting gentle grounded shadows, plus a single restrained violet (#8B5CF6) accent glow covering no more than 10% of the frame that marks a single fine violet hairline glow along the front top beveled seam of the smoked-glass enclosure.\nCamera: three-quarter view from slightly above, fixed 50mm studio product focal length, sharp focus across the object, the object centered and filling about 60% of the frame with generous calm dark space around all edges.\nStrictly forbidden: any words, letters, numbers, typography, labels, symbols, fake interfaces, terminals, logos, brand marks, people, hands, robots, glowing brains, neon cities, lens flare, or rainbow gradients.",
+      "references": [
+        "vitools/cover.webp",
+        "yt-md/cover.webp"
+      ],
+      "scores": {
+        "absence_of_text": 5,
+        "background": 5,
+        "camera": 5,
+        "light": 5,
+        "material": 5,
+        "subject_clarity": 5,
+        "violet_share": 5
+      },
+      "sha256": "20539385f612d10d0ac87f66c383f706f93ed0f343da82bf86de8fe4d4368425",
+      "size_bytes": 81026,
+      "tool": "yt-md",
+      "type": "spot",
+      "width": 1600
+    }
+  ]
+}

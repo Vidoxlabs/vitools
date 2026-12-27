@@ -1,0 +1,32 @@
+# Allow-list for `vitools site export --out <folder>`.
+# Never add reports, STATUS.md, lock files, tests, fixtures, or CI workflows.
+schema_version = "1.0"
+
+[files]
+include = [
+  "README.md",
+  "catalog.toml",
+  "docs/**/*.md",
+  "skills/**/*",
+  "packages/*/README.md",
+  "packages/*/vitool.toml",
+  "packages/*/src/**/*",
+  "bundles/*/bundle.toml",
+]
+exclude = [
+  "docs/reports/**",
+  "docs/STATUS.md",
+  "site/REPORT-*.md",
+  "**/__pycache__/**",
+  "**/*.pyc",
+  "**/tests/**",
+  "**/fixtures/**",
+  ".github/**",
+  "uv.lock",
+]
+max_file_bytes = 200000
+
+# Optional per-tool site opt-out:
+# [tools.<slug>]
+# site = false
+# reason = "Why this tool is excluded from the website export."

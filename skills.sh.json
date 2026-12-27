@@ -18,6 +18,20 @@
           "path": "skills/validate-vitool"
         }
       ]
+    },
+    {
+      "title": "YouTube to Markdown",
+      "description": "Tiered YouTube-to-Markdown transcription and Roblox research mining tool (captions-first via youtube-transcript-api with local yt-dlp and MLX/Faster-Whisper fallback).",
+      "skills": [
+        {
+          "name": "yt-md",
+          "path": "skills/yt-md"
+        },
+        {
+          "name": "roblox-video-miner",
+          "path": "skills/roblox-video-miner"
+        }
+      ]
     }
   ]
 }

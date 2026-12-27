@@ -11,3 +11,11 @@ Multi-harness agent plugins, MCP servers, and portable Agent Skills built from o
 - Adapters: claude-code, codex, cursor, mistral-vibe, antigravity, opencode, agent-plugins, skills-sh
 
 Skills-only bundle packaging the three ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool) for every harness.
+
+## YouTube to Markdown (`yt-md`)
+
+- Version: 0.1.0
+- Kind: tool
+- Adapters: claude-code, codex, cursor, mistral-vibe, antigravity, opencode, agent-plugins, skills-sh
+
+Tiered YouTube-to-Markdown transcription and Roblox research mining tool (captions-first via youtube-transcript-api with local yt-dlp and MLX/Faster-Whisper fallback).

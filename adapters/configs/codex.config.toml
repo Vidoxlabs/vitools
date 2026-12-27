@@ -1,2 +1,8 @@
 # ViTools standalone MCP servers for OpenAI Codex (GENERATED - do not edit).
 # Merge into ~/.codex/config.toml or a trusted project .codex/config.toml.
+[mcp_servers.yt-md]
+command = "uvx"
+args = ["--from", "git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md", "yt-md-mcp"]
+startup_timeout_sec = 60
+tool_timeout_sec = 600
+env_vars = ["YT_MD_WORKSPACE"]

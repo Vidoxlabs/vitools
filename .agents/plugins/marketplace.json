@@ -15,6 +15,18 @@
         "authentication": "ON_INSTALL"
       },
       "category": "Meta"
+    },
+    {
+      "name": "yt-md",
+      "source": {
+        "source": "local",
+        "path": "./plugins/yt-md"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
     }
   ]
 }

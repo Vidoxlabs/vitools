@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "yt-md": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md",
+        "yt-md-mcp"
+      ],
+      "timeoutSeconds": 600
+    }
+  }
+}

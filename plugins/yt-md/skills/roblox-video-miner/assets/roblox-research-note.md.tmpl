@@ -1,0 +1,55 @@
+# Roblox Research Note: <video title>
+
+- **Source**: <youtube watch URL>
+- **Video ID**: <11-char id>
+- **Channel**: <channel name>
+- **Transcript note**: <absolute path to the yt-md note> (tier: <extraction_tier>, language: <language>)
+- **Extracted at**: <UTC timestamp from the note frontmatter>
+- **Docs checked on**: <date each API was checked against create.roblox.com>
+
+## Summary
+
+<2-5 sentences: what the video teaches and who it is for. Cite timestamps.>
+
+## Techniques taught
+
+| # | Technique | Timestamp | Source chapter (heading_line) |
+| :-- | :-- | :-- | :-- |
+| 1 | <technique> | [HH:MM:SS] | <chapter title> (line N) |
+
+## Modernized code (typed Luau, `--!strict`)
+
+```luau
+--!strict
+-- <what this script does; original video timestamp [HH:MM:SS]>
+<rewritten code applying references/luau-2026-modernization.md>
+```
+
+## API status table
+
+| API / pattern from the video | Status (current / deprecated / unknown / not verified) | Official doc link | Date checked |
+| :-- | :-- | :-- | :-- |
+| <e.g. UserInputService keycode branches> | deprecated | https://create.roblox.com/docs/input/input-action-system | 2026-12-26 |
+
+## Security checks
+
+- [ ] Every `RemoteEvent` / `RemoteFunction` argument validated on the server (type, range, context)
+- [ ] No client-trusted values used for damage, currency, or ownership decisions
+- [ ] Rate limits / cooldowns considered for each remote
+- [ ] Client/server boundary reviewed against https://create.roblox.com/docs/scripting/security/client-server-boundary
+
+## Studio verification
+
+- [ ] Code run in Roblox Studio (via a Roblox Studio MCP server, with permission before any place change)
+- [ ] OR labeled: **not run in Studio**
+
+## What was not verified
+
+<list every claim that could not be checked against an official source,
+including any specific Luau version numbers; write "not verified" rather
+than guessing>
+
+## Next steps
+
+<ordered follow-up actions: e.g., implement technique 2, add server
+validation tests, re-check docs before merging>

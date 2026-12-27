@@ -1,6 +1,22 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "servers": {}
+    "servers": {
+      "yt-md": {
+        "type": "local",
+        "command": [
+          "uvx",
+          "--from",
+          "git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md",
+          "yt-md-mcp"
+        ],
+        "codemode": false,
+        "timeout": {
+          "startup": 60000,
+          "catalog": 60000,
+          "execution": 600000
+        }
+      }
+    }
   }
 }

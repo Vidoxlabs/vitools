@@ -1,0 +1,48 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "yt-md",
+  "version": "0.1.0",
+  "description": "Tiered YouTube-to-Markdown transcription and Roblox research mining tool (captions-first via youtube-transcript-api with local yt-dlp and MLX/Faster-Whisper fallback).",
+  "author": {
+    "name": "Vioxniv",
+    "url": "https://github.com/Vioxniv"
+  },
+  "homepage": "https://github.com/Vioxniv/vitools/tree/main/packages/yt-md",
+  "repository": "https://github.com/Vioxniv/vitools",
+  "license": "MIT",
+  "keywords": [
+    "youtube",
+    "transcription",
+    "markdown",
+    "whisper",
+    "mlx",
+    "roblox",
+    "luau"
+  ],
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "displayName": "YouTube to Markdown",
+      "toolNamespace": "yt_md"
+    },
+    "com.openai": {
+      "interface": {
+        "displayName": "YouTube to Markdown",
+        "shortDescription": "Tiered YouTube-to-Markdown transcription with local Whisper fallback",
+        "category": "Developer Tools",
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
+        "brandColor": "#FF0033",
+        "logo": "./assets/logo.png",
+        "defaultPrompt": [
+          "Transcribe https://www.youtube.com/watch?v=dQw4w9WgXcQ into ./notes/transcripts",
+          "Mine this Roblox dev tutorial video into strict 2026 Luau implementation notes",
+          "Run yt_doctor to verify local Whisper, ffmpeg, and JS runtime readiness"
+        ]
+      }
+    },
+    "com.google.antigravity": {}
+  }
+}

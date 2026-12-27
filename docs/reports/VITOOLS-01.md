@@ -146,3 +146,28 @@ Measured on the build machine (macOS arm64, Apple silicon, Python 3.12.16, uv 0.
 3. Re-check OpenCode with a V2-capable CLI (or emit a V1-compatible config behind a flag) and record the minimum supported version in `docs/install.md`.
 4. Exercise `release.yml` end-to-end (first real `yt-md-v0.1.0` tag on a sandbox or the merged main) and attach the SBOM.
 5. Run one live ASR transcription on a machine with ffmpeg + deno installed to validate Tiers 2–3 against reality, and add a manual QA checklist entry for it.
+
+---
+
+## Correction to the CI history (added 2026-12-27, round 2 / VITOOLS-02 M1)
+
+The "Links" section above says "Three earlier runs failed". Verified against
+`gh run list --branch build/foundation --limit 30` on 2026-12-27, that
+understates the record. The actual history on `build/foundation`:
+
+- **FAILED runs on seven commits:** `1cc8b0a` (M1 docs), `00c394e` (M2 docs),
+  `f01539a` (M3 docs), `17f36a5` (M4 docs), `62f871d` (M5 docs), `dceb827`
+  (handoff report), `4eed705` (CI fix) — each with both a push and a
+  pull_request run where applicable.
+- **Cancelled runs (concurrency cancellations):** `96ba73c`, `e0084a4`.
+- **Successful runs:** `eb68a69` (runs 52041801547 / 52041806557) and
+  `9d17246` (runs 52042188916 / 52042193004), all three OSes green.
+
+Milestones M1–M5 were marked done in STATUS.md while their pushed commits
+had red CI; only the final head (`eb68a69`, then `9d17246`) was observed
+green. The original text above is left unmodified; this note corrects it.
+
+**New rule adopted in round 2:** a milestone is done only when its local
+gate passes AND CI is green on all three OSes (ubuntu-latest, macos-15,
+windows-latest) for its pushed commit — not when the local gate alone
+passes.

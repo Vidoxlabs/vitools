@@ -259,3 +259,145 @@ def make_valid_repo(root: Path) -> Path:
     make_skill(root, "demo-skill")
     make_tool(root, "demo-tool", skills=list(DEMO_SKILL_CLAIM))
     return root
+
+
+# ---------------------------------------------------------------------------
+# Canonical golden fixture (M2 generator tests)
+# ---------------------------------------------------------------------------
+
+GOLDEN_TOOL_TOML = """schema_version = "1.0"
+
+[tool]
+name = "demo-tool"
+display_name = "Demo Tool"
+version = "0.1.0"
+short_description = "Demonstrates the tool manifest contract"
+description = "A demonstration tool used by the vitools-core test suite and golden fixtures."
+license = "MIT"
+category = "Developer Tools"
+keywords = ["demo", "test"]
+homepage = "https://example.com/demo-tool"
+repository = "https://example.com/repo"
+logo = "assets/logo.png"
+antigravity_logo = "assets/logo-antigravity.png"
+brand_color = "#1A2B3C"
+suggested_prompts = ["Run the demo tool", "Show demo output"]
+
+[author]
+name = "ViTools Tests"
+url = "https://example.com"
+
+[runtime]
+language = "python"
+requires_python = ">=3.12"
+package_name = "vitools-demo-tool"
+package_dir = "packages/demo-tool"
+launch_strategy = "uvx-git"
+git_repo = "https://example.com/repo.git"
+git_ref = "demo-tool-v0.1.0"
+
+[entrypoints.cli]
+binary = "demo-tool"
+module = "demo_tool.cli:main"
+
+[entrypoints.mcp]
+server_name = "demo-tool"
+binary = "demo-tool-mcp"
+module = "demo_tool.mcp_server:main"
+transport = "stdio"
+startup_timeout_seconds = 60
+timeout_seconds = 300
+tools = ["demo_run"]
+
+[permissions]
+network_outbound = ["example.com"]
+filesystem_read = ["workspace"]
+filesystem_write = ["workspace_output_dir"]
+executes_subprocesses = []
+secrets_required = []
+secrets_optional = []
+env_optional = ["DEMO_WORKSPACE"]
+untrusted_output = true
+capabilities = ["Read", "Write"]
+
+[[skills]]
+name = "demo-skill"
+path = "skills/demo-skill"
+role = "tool-usage"
+
+[adapters]
+targets = [
+  "claude-code", "codex", "cursor", "mistral-vibe",
+  "antigravity", "opencode", "agent-plugins", "skills-sh",
+]
+"""
+
+GOLDEN_BUNDLE_TARGETS = ["claude-code", "agent-plugins", "skills-sh"]
+
+
+def make_golden_repo(root: Path) -> Path:
+    """Build the canonical rich fixture used for golden-file comparison.
+
+    One tool (all eight targets, full display fields, one skill with a nested
+    references/ file, two logo assets) and one bundle (three targets, one
+    skill). Deterministic: identical bytes on every run.
+    """
+    make_base(root)
+    # Tool skill with a nested references/ file to exercise recursive vendoring.
+    make_skill(root, "demo-skill")
+    write_file(
+        root / "skills/demo-skill/references/detail.md",
+        "# Detail\n\nNested reference content for vendoring tests.\n",
+    )
+    # Tool package: manifest + pyproject + two logo assets.
+    package = root / "packages/demo-tool"
+    write_file(package / "vitool.toml", GOLDEN_TOOL_TOML)
+    write_file(package / "pyproject.toml", pyproject_toml("demo-tool", "0.1.0"))
+    write_file(package / "assets/logo.png", "GOLDEN-LOGO-PNG\n")
+    write_file(package / "assets/logo-antigravity.png", "GOLDEN-LOGO-ANTIGRAVITY-PNG\n")
+    # Bundle with one skill.
+    make_skill(root, "bundle-skill")
+    make_bundle(
+        root,
+        "demo-bundle",
+        skills=[("bundle-skill", "skills/bundle-skill", "meta-authoring")],
+    )
+    return root
+
+
+def collect_golden_files(root: Path) -> dict[str, dict[str, bytes]]:
+    """Return generated files grouped by owner: harness id, or ``"core"``.
+
+    Used by both the golden regeneration script and the golden comparison test
+    so they always agree. Bundled schema copies are excluded (they are guarded
+    by the M1 ``schema-drift`` rule and duplicate the committed root schemas).
+    Paths are returned as repo-relative POSIX strings.
+    """
+    from vitools_core.adapters import ADAPTERS
+    from vitools_core.generator import compute_all_files
+    from vitools_core.manifest import load_catalog, load_units
+
+    catalog = load_catalog(root)
+    units, errors = load_units(root)
+    assert not errors, errors
+    all_files = compute_all_files(root)
+    schema_prefix = "packages/vitools-core/src/vitools_core/schemas/"
+    all_files = {p: b for p, b in all_files.items() if not p.as_posix().startswith(schema_prefix)}
+
+    grouped: dict[str, dict[str, bytes]] = {}
+    adapter_paths: set[str] = set()
+    for harness_id, adapter in ADAPTERS.items():
+        produced: dict[str, bytes] = {}
+        for unit in units:
+            for path, data in adapter.plugin_files(unit, catalog).items():
+                produced[path.as_posix()] = data
+        for path, data in adapter.catalog_files(units, catalog).items():
+            produced[path.as_posix()] = data
+        for path, data in adapter.standalone_files(units, catalog).items():
+            produced[path.as_posix()] = data
+        grouped[harness_id] = produced
+        adapter_paths.update(produced)
+    grouped["core"] = {
+        p.as_posix(): b for p, b in all_files.items() if p.as_posix() not in adapter_paths
+    }
+    return grouped

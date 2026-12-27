@@ -1,0 +1,16 @@
+{
+  "name": "vitools",
+  "owner": {
+    "name": "ViTools Tests"
+  },
+  "plugins": [
+    {
+      "name": "demo-tool",
+      "source": "./plugins/demo-tool",
+      "metadata": {
+        "description": "Demonstrates the tool manifest contract",
+        "version": "0.1.0"
+      }
+    }
+  ]
+}

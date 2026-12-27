@@ -1,0 +1,8 @@
+# ViTools standalone MCP servers for OpenAI Codex (GENERATED - do not edit).
+# Merge into ~/.codex/config.toml or a trusted project .codex/config.toml.
+[mcp_servers.demo-tool]
+command = "uvx"
+args = ["--from", "git+https://example.com/repo.git@demo-tool-v0.1.0#subdirectory=packages/demo-tool", "demo-tool-mcp"]
+startup_timeout_sec = 60
+tool_timeout_sec = 300
+env_vars = ["DEMO_WORKSPACE"]

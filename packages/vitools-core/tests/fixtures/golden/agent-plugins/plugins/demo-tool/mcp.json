@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "demo-tool": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://example.com/repo.git@demo-tool-v0.1.0#subdirectory=packages/demo-tool",
+        "demo-tool-mcp"
+      ]
+    }
+  }
+}

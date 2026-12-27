@@ -173,11 +173,20 @@ def test_invalid_bundle_manifest_fails_schema(tmp_path: Path) -> None:
         load_bundle_manifest(path)
 
 
-def test_bundle_requires_at_least_one_skill(tmp_path: Path) -> None:
+def test_bundle_without_skills_loads_empty(tmp_path: Path) -> None:
+    """M3 contract: ``vitools new-bundle`` scaffolds a bundle before any skill
+    exists, so a bundle manifest with no ``skills`` key is valid and loads with
+    an empty skill list (schema change recorded in docs/decisions.md)."""
     text = bundle_toml("demo-bundle", "0.1.0", skills=[])
     path = write_file(tmp_path / "bundle.toml", text)
-    with pytest.raises(ManifestError):
-        load_bundle_manifest(path)
+    manifest = load_bundle_manifest(path)
+    assert manifest.skills == []
+
+
+def test_bundle_with_skills_still_loads(tmp_path: Path) -> None:
+    path = write_file(tmp_path / "bundle.toml", bundle_toml("demo-bundle", "0.1.0"))
+    manifest = load_bundle_manifest(path)
+    assert [ref.name for ref in manifest.skills] == ["bundle-skill"]
 
 
 def test_invalid_catalog_fails_schema(tmp_path: Path) -> None:

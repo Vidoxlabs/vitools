@@ -198,14 +198,19 @@ class ToolManifest(BaseModel):
 
 
 class BundleManifest(BaseModel):
-    """A parsed and schema-validated ``bundle.toml``."""
+    """A parsed and schema-validated ``bundle.toml``.
+
+    ``skills`` defaults to empty: M3's ``vitools new-bundle`` scaffolds a
+    bundle before any skill exists, and ``vitools new-skill --into`` appends
+    the first ``[[skills]]`` entry later (see docs/decisions.md).
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     schema_version: str
     bundle: BundleInfo
     author: Author
-    skills: list[SkillRef]
+    skills: list[SkillRef] = []
     adapters: Adapters
 
 

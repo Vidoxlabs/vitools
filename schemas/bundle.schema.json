@@ -4,7 +4,7 @@
   "title": "ViTools Bundle Manifest (bundles/<slug>/bundle.toml)",
   "description": "A skills-only plugin unit: bundles group Agent Skills with no code of their own.",
   "type": "object",
-  "required": ["schema_version", "bundle", "author", "skills", "adapters"],
+  "required": ["schema_version", "bundle", "author", "adapters"],
   "additionalProperties": false,
   "properties": {
     "schema_version": { "type": "string", "const": "1.0" },
@@ -43,7 +43,7 @@
     },
     "skills": {
       "type": "array",
-      "minItems": 1,
+      "description": "Optional until the first skill is added (M3: vitools new-bundle scaffolds an empty bundle; vitools new-skill --into appends [[skills]] entries). Omit the key entirely while empty: TOML cannot mix a 'skills = []' value with later '[[skills]]' table arrays.",
       "items": {
         "type": "object",
         "required": ["name", "path", "role"],

@@ -6,8 +6,9 @@ skill rules, and only then writes files. No scaffolder ever overwrites an
 existing path: a collision fails with exit 1 naming the path. Bad usage
 (unknown slug, malformed version, rule-violating input) fails with exit 2.
 
-The 512x512 PNG logos are encoded with a pure-stdlib writer (``struct`` +
-``zlib``); no imaging dependency is added. The antigravity variant carries
+The 512x512 PNG logos are encoded with the pure-stdlib writer in
+``vitools_core.png`` (``struct`` + ``zlib``); no imaging dependency is added.
+The antigravity variant carries
 ~10% transparent padding (correction: Antigravity masks icons).
 
 TOML edits (``new-skill`` append, ``bump`` version fields) are deliberate
@@ -19,10 +20,7 @@ are written via a temp file + rename (correction 24 pattern).
 from __future__ import annotations
 
 import re
-import struct
 import tomllib
-import zlib
-from collections.abc import Callable
 from pathlib import Path
 
 import yaml
@@ -37,6 +35,7 @@ from vitools_core.manifest import (
     resolve_root,
     validate_against_schema,
 )
+from vitools_core.png import encode_png_rgba
 from vitools_core.validator import (
     MAX_DESCRIPTION_CHARS,
     SECOND_PERSON_RE,
@@ -165,37 +164,9 @@ def _semver_key(version: str) -> tuple[int, int, int, int, tuple[tuple[int, int,
 
 
 # ---------------------------------------------------------------------------
-# Pure-stdlib PNG writer
+# Pure-stdlib PNG writer (lives in vitools_core.png since round-2 M3 so the
+# generator can emit plugin icons without a circular import; see decisions.md)
 # ---------------------------------------------------------------------------
-
-
-def _png_chunk(tag: bytes, payload: bytes) -> bytes:
-    return (
-        struct.pack(">I", len(payload))
-        + tag
-        + payload
-        + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
-    )
-
-
-def encode_png_rgba(
-    width: int,
-    height: int,
-    pixel: Callable[[int, int], tuple[int, int, int, int]],
-) -> bytes:
-    """Encode an RGBA PNG (8-bit, color type 6, filter 0) using only stdlib."""
-    raw = bytearray()
-    for y in range(height):
-        raw.append(0)  # filter type 0 (None) per scanline
-        for x in range(width):
-            raw.extend(pixel(x, y))
-    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + _png_chunk(b"IHDR", header)
-        + _png_chunk(b"IDAT", zlib.compress(bytes(raw), 9))
-        + _png_chunk(b"IEND", b"")
-    )
 
 
 def _brand_pixel(x: int, y: int) -> tuple[int, int, int, int]:

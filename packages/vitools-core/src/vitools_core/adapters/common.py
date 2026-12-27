@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 from pathlib import PurePosixPath
 from typing import Any
+from urllib.parse import urlparse
 
 from vitools_core.manifest import (
     BundleInfo,
@@ -245,3 +246,39 @@ def toml_string_array(values: list[str]) -> str:
 def plugin_path(unit: Unit, *parts: str) -> PurePosixPath:
     """Return the repo-root-relative path ``plugins/<slug>/<parts...>``."""
     return PurePosixPath("plugins", unit.slug, *parts)
+
+
+def marketplace_repo_slug(catalog: CatalogManifest) -> str:
+    """Return the ``<owner>/<repo>`` slug of the catalog's marketplace repository.
+
+    Used for the Claude Code README install line
+    (``/plugin install <name> --marketplace <owner>/<repo>``). Derived from
+    ``catalog.marketplace.repository``: the last two path segments of an
+    HTTP(S) URL (``.git`` stripped), the ``owner/repo`` part of an
+    ``git@host:owner/repo`` SSH URL, or — when the repository cannot be
+    parsed that way — ``<owner.name>/<marketplace.name>``. Deterministic and
+    total: it never raises on a schema-valid catalog.
+    """
+    repository = catalog.marketplace.repository.strip()
+    fallback = f"{catalog.owner.name}/{catalog.marketplace.name}"
+    if repository.startswith("git@") and ":" in repository:
+        path = repository.split(":", 1)[1]
+        parts = [part for part in path.split("/") if part]
+        host = ""
+    else:
+        parsed = urlparse(repository if "://" in repository else f"https://{repository}")
+        parts = [part for part in parsed.path.split("/") if part]
+        host = parsed.netloc
+    if len(parts) >= 2:
+        owner, repo = parts[-2], parts[-1]
+        if repo.endswith(".git"):
+            repo = repo[: -len(".git")]
+        if owner and repo:
+            return f"{owner}/{repo}"
+    if len(parts) == 1 and host:
+        repo = parts[0]
+        if repo.endswith(".git"):
+            repo = repo[: -len(".git")]
+        if repo:
+            return f"{host}/{repo}"
+    return fallback

@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from vitools_core.manifest import SCHEMA_NAMES, bundled_schema_bytes
+from vitools_core.png import brand_tile_png_bytes, parse_brand_color
 
 CATALOG_TOML = """schema_version = "1.0"
 
@@ -359,12 +360,16 @@ def make_golden_repo(root: Path) -> Path:
         root / "skills/demo-skill/references/detail.md",
         "# Detail\n\nNested reference content for vendoring tests.\n",
     )
-    # Tool package: manifest + pyproject + two logo assets.
+    # Tool package: manifest + pyproject + two logo assets. Round-2 M3: the
+    # logos are REAL deterministic PNGs (the generator validates the declared
+    # logo as the Claude Code plugin icon: square PNG, 512-2048 px, < 2 MB).
     package = root / "packages/demo-tool"
     write_file(package / "vitool.toml", GOLDEN_TOOL_TOML)
     write_file(package / "pyproject.toml", pyproject_toml("demo-tool", "0.1.0"))
-    write_file(package / "assets/logo.png", "GOLDEN-LOGO-PNG\n")
-    write_file(package / "assets/logo-antigravity.png", "GOLDEN-LOGO-ANTIGRAVITY-PNG\n")
+    logo_bytes = brand_tile_png_bytes(512, parse_brand_color("#1A2B3C"))
+    (package / "assets").mkdir(parents=True, exist_ok=True)
+    (package / "assets/logo.png").write_bytes(logo_bytes)
+    (package / "assets/logo-antigravity.png").write_bytes(logo_bytes)
     # Bundle with one skill.
     make_skill(root, "bundle-skill")
     make_bundle(

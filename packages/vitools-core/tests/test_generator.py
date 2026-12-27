@@ -111,6 +111,9 @@ def test_sync_dry_run_writes_nothing(tmp_path: Path) -> None:
 def test_no_symlinks_and_lf_only(tmp_path: Path) -> None:
     root = make_golden_repo(tmp_path)
     sync(root)
+    # Binary media suffixes per .gitattributes (*.png binary etc.): the LF rule
+    # governs TEXT files; image bytes legitimately contain \r\n (PNG magic).
+    binary_suffixes = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".wav", ".mp3", ".mp4"}
     for folder in ("plugins", "adapters/configs", ".claude-plugin", ".cursor-plugin"):
         folder_path = root / folder
         if not folder_path.is_dir():
@@ -118,6 +121,8 @@ def test_no_symlinks_and_lf_only(tmp_path: Path) -> None:
         for entry in folder_path.rglob("*"):
             assert not entry.is_symlink(), f"symlink found: {entry}"
             if entry.is_file():
+                if entry.suffix.lower() in binary_suffixes:
+                    continue
                 assert b"\r\n" not in entry.read_bytes(), f"CRLF found in {entry}"
 
 

@@ -15,6 +15,7 @@ import pytest
 import vitools_core.validator as validator_module
 from conftest import (
     DEMO_SKILL_CLAIM,
+    EXTRAS_TOML,
     make_base,
     make_tool,
     make_valid_repo,
@@ -372,3 +373,25 @@ def test_schema_drift_missing_copy(tmp_path: Path) -> None:
     report = run_validation(tmp_path)
     assert _rules(report) == ["schema-drift"]
     assert "missing" in report.findings[0].message
+
+
+def test_validator_accepts_runtime_extras_table(tmp_path: Path) -> None:
+    """Round-2 M2: a tool declaring [runtime.extras.<name>] passes every rule."""
+    make_valid_repo(tmp_path)
+    manifest_path = tmp_path / "packages" / "demo-tool" / "vitool.toml"
+    write_file(manifest_path, manifest_path.read_text(encoding="utf-8") + EXTRAS_TOML)
+    report = run_validation(tmp_path, strict=True)
+    assert report.ok, [finding.format() for finding in report.findings]
+
+
+def test_validator_rejects_invalid_runtime_extras(tmp_path: Path) -> None:
+    """Round-2 M2: a malformed extras table is a schema finding, not a crash."""
+    make_valid_repo(tmp_path)
+    manifest_path = tmp_path / "packages" / "demo-tool" / "vitool.toml"
+    broken = manifest_path.read_text(encoding="utf-8") + EXTRAS_TOML.replace(
+        "approximate_installed_size_mb = 1100", "approximate_installed_size_mb = -1"
+    )
+    write_file(manifest_path, broken)
+    report = run_validation(tmp_path)
+    assert not report.ok
+    assert "schema" in _rules(report)

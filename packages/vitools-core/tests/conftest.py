@@ -149,6 +149,16 @@ def pyproject_toml(slug: str, version: str, extra: str = "") -> str:
     return f'[project]\nname = "vitools-{slug}"\nversion = "{version}"\n{extra}'
 
 
+#: A valid ``[runtime.extras.<name>]`` block (round-2 M2). Appended at the end
+#: of a tool manifest text; TOML allows defining the sub-table out of order.
+EXTRAS_TOML = """
+[runtime.extras.asr]
+name = "Local Whisper ASR"
+purpose = "Local speech-to-text fallback used when captions are unavailable."
+approximate_installed_size_mb = 1100
+"""
+
+
 def make_tool(
     root: Path,
     slug: str = "demo-tool",

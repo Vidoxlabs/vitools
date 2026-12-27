@@ -109,6 +109,21 @@ class BundleInfo(BaseModel):
     brand_color: str | None = None
 
 
+class ExtraSpec(BaseModel):
+    """One ``[runtime.extras.<name>]`` table (round-2 M2).
+
+    Declares an optional install extra (a PEP 508 optional-dependency group in
+    the package's pyproject.toml) with a human-readable name, its purpose, and
+    the approximate INSTALLED size it adds (not the compressed download size).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str | None = None
+    purpose: str
+    approximate_installed_size_mb: float
+
+
 class Runtime(BaseModel):
     """The ``[runtime]`` table of a tool manifest."""
 
@@ -124,6 +139,7 @@ class Runtime(BaseModel):
     git_ref: str | None = None
     system_dependencies: dict[str, Any] = {}
     platforms: dict[str, Any] = {}
+    extras: dict[str, ExtraSpec] = {}
 
 
 class CliEntrypoint(BaseModel):

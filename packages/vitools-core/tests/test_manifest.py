@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from conftest import (
+    EXTRAS_TOML,
     bundle_toml,
     make_base,
     make_bundle,
@@ -252,3 +253,80 @@ def test_malformed_toml_catalog_raises_manifest_error(tmp_path: Path) -> None:
     write_file(tmp_path / "catalog.toml", "schema_version = '1.0'\n[marketplace\n")
     with pytest.raises(ManifestError):
         load_catalog(tmp_path)
+
+
+# --- [runtime.extras] table (round-2 M2) ------------------------------------
+
+
+def test_runtime_extras_table_loads(tmp_path: Path) -> None:
+    """A tool manifest may declare install extras with name/purpose/size."""
+    path = write_file(tmp_path / "vitool.toml", tool_toml("demo-tool", "0.1.0") + EXTRAS_TOML)
+    manifest = load_tool_manifest(path)
+    spec = manifest.runtime.extras["asr"]
+    assert spec.name == "Local Whisper ASR"
+    assert spec.approximate_installed_size_mb == 1100
+    assert "speech-to-text" in spec.purpose
+
+
+def test_runtime_extras_minimal_form_loads(tmp_path: Path) -> None:
+    """``name`` is optional; purpose + approximate_installed_size_mb are required."""
+    text = tool_toml("demo-tool", "0.1.0") + """
+[runtime.extras.asr]
+purpose = "Local speech-to-text fallback used when captions are unavailable."
+approximate_installed_size_mb = 12.5
+"""
+    path = write_file(tmp_path / "vitool.toml", text)
+    manifest = load_tool_manifest(path)
+    spec = manifest.runtime.extras["asr"]
+    assert spec.name is None
+    assert spec.approximate_installed_size_mb == 12.5
+
+
+def test_runtime_without_extras_loads_empty(tmp_path: Path) -> None:
+    path = write_file(tmp_path / "vitool.toml", tool_toml("demo-tool", "0.1.0"))
+    manifest = load_tool_manifest(path)
+    assert manifest.runtime.extras == {}
+
+
+_EXTRAS_MUTATIONS: list[tuple[str, str, str]] = [
+    (
+        "missing purpose",
+        'purpose = "Local speech-to-text fallback used when captions are unavailable."\n',
+        "",
+    ),
+    ("missing size", "approximate_installed_size_mb = 1100\n", ""),
+    ("zero size", "approximate_installed_size_mb = 1100", "approximate_installed_size_mb = 0"),
+    (
+        "negative size",
+        "approximate_installed_size_mb = 1100",
+        "approximate_installed_size_mb = -5",
+    ),
+    (
+        "unknown field",
+        'name = "Local Whisper ASR"',
+        'name = "Local Whisper ASR"\nunexpected_field = "x"',
+    ),
+    (
+        "short purpose",
+        'purpose = "Local speech-to-text fallback used when captions are unavailable."',
+        'purpose = "too short"',
+    ),
+    ("bad extra key", "[runtime.extras.asr]", "[runtime.extras.ASR]"),
+]
+
+
+@pytest.mark.parametrize(
+    "label,old,new",
+    [pytest.param(label, old, new, id=label) for label, old, new in _EXTRAS_MUTATIONS],
+)
+def test_invalid_runtime_extras_fail_schema(
+    tmp_path: Path, label: str, old: str, new: str
+) -> None:
+    """Every malformed [runtime.extras] shape is rejected by the schema."""
+    del label  # used only as the parametrization id
+    text = tool_toml("demo-tool", "0.1.0") + EXTRAS_TOML
+    mutated = text.replace(old, new)
+    assert mutated != text
+    path = write_file(tmp_path / "vitool.toml", mutated)
+    with pytest.raises(ManifestError):
+        load_tool_manifest(path)

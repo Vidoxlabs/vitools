@@ -57,7 +57,26 @@
         "git_repo": { "type": "string", "format": "uri" },
         "git_ref": { "type": "string" },
         "system_dependencies": { "type": "object" },
-        "platforms": { "type": "object" }
+        "platforms": { "type": "object" },
+        "extras": {
+          "type": "object",
+          "description": "Optional install extras (PEP 508 optional-dependencies) with user-facing metadata (round-2 M2). Each key is the extra name as declared in the package's pyproject.toml.",
+          "propertyNames": { "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "additionalProperties": {
+            "type": "object",
+            "required": ["purpose", "approximate_installed_size_mb"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "purpose": { "type": "string", "minLength": 10, "maxLength": 500 },
+              "approximate_installed_size_mb": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Approximate INSTALLED size the extra adds, in MB (not the compressed download size)."
+              }
+            }
+          }
+        }
       }
     },
     "entrypoints": {

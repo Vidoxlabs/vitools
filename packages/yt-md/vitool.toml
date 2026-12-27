@@ -33,6 +33,16 @@ launch_strategy = "uvx-git" # "uvx-git" | "uvx-pypi" | "npx" | "local-uv" | "non
 git_repo = "https://github.com/Vioxniv/vitools.git"
 git_ref = "yt-md-v0.1.0" # correction 20: per-tool tag <name>-v<version>
 
+# Round-2 M2: the speech packages live in the [asr] optional-dependency extra
+# (packages/yt-md/pyproject.toml [project.optional-dependencies]); the base
+# install is captions-only. Size basis: INSTALLED size added by the extra in a
+# fresh venv on macOS arm64 (du of the venv minus the base venv), measured
+# 2026-12-27; the compressed DOWNLOAD size is smaller. See docs/decisions.md.
+[runtime.extras.asr]
+name = "Local Whisper ASR"
+purpose = "Local speech-to-text fallback (mlx-whisper on macOS arm64, faster-whisper on other platforms) for when captions are unavailable and max_tier=\"asr\"; without the extra, ASR fallback requests fail fast with YT_ASR_NOT_INSTALLED before any audio download."
+approximate_installed_size_mb = 1100
+
 [runtime.system_dependencies]
 optional_binaries = [
   { name = "ffmpeg", purpose = "Required for Tier 2 yt-dlp audio extraction and WAV post-processing", check_cmd = ["ffmpeg", "-version"] },

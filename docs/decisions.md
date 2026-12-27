@@ -573,3 +573,30 @@ build prompt, checked by the owner on 2026-12-26 unless noted):
 - **yt-dlp is minimum-only (`>=2025.11.12`, no upper bound, correction 17)**
   with the reason recorded in a pyproject comment; every other dependency
   carries an upper bound.
+
+## 2026-12-26 (M5-docs, branch `m5/docs`)
+
+- **Contributor documentation wave written.** Delivered: rewritten `README.md`
+  (pre-release banner, correction-21 install warning, real tool table from the
+  manifests, per-harness install summary, contributor guide links),
+  `docs/adding-a-tool.md`, `docs/adding-a-skill.md`,
+  `docs/adding-a-harness.md`, `docs/releasing.md`, `docs/architecture.md`,
+  `CONTRIBUTING.md`, `CHANGELOG.md` (keep-a-changelog shape, single
+  `0.1.0 - 2026-12-26 (pre-release)` section), and a refresh of
+  `docs/install.md` examples from `<slug>` placeholders to the real `yt-md` /
+  `vitools-meta` values (tested-vs-not-verified legend and correction-7
+  warnings kept intact; no harness client claimed as run).
+- **Every documented command verified against live `--help` output**
+  (`validate`, `list`, `sync`, `configs`, `new`, `new-skill`, `new-bundle`,
+  `bump`, `smoke`, `check` — all flags confirmed to exist). Every relative
+  link in the new docs checked with `ls` against a existing file. No command,
+  flag, version, or link was invented; nothing is marked "not verified" that
+  was not already marked as such in the source docs.
+- **Docs-only change.** No code, schemas, manifests, skills, or generated
+  files were edited. `uv run vitools validate --strict` exits 0 after the
+  change. `docs/STATUS.md` was NOT updated (the orchestrator owns STATUS
+  during integration; no milestone-relevant fact changed).
+- **Owner-only release actions documented but not run** (repo visibility,
+  tag creation/push, GitHub release, marketplace registration) — recorded in
+  `docs/releasing.md` with exact commands, marked as owner-only per the build
+  prompt.

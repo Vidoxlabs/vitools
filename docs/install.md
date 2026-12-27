@@ -3,7 +3,8 @@
 Per-harness install, update, verify, and remove instructions for the generated
 ViTools plugins (`plugins/<slug>/`) and standalone MCP configs
 (`adapters/configs/`). All generated files come from `uv run vitools sync`; never
-edit them by hand.
+edit them by hand. Examples below use the real catalog units `yt-md` (tool) and
+`vitools-meta` (skills-only bundle); substitute your own slug where different.
 
 > **Pre-release warning (correction 21).** Installs do **not** work yet. Every
 > stdio server launches via
@@ -67,24 +68,26 @@ export MCP_TIMEOUT=60000
 ## Claude Code
 
 - **Install:** `claude plugin marketplace add Vioxniv/vitools`, then
-  `claude plugin install <slug>@vitools`.
-- **Update:** `claude plugin update <slug>@vitools` (after a new per-tool tag).
+  `claude plugin install yt-md@vitools` (or `vitools-meta@vitools` for the
+  skills-only bundle).
+- **Update:** `claude plugin update yt-md@vitools` (after a new per-tool tag).
 - **Verify:** `claude plugin list`; the tool's skills appear under
-  `<plugin>:<skill>` and its MCP tools are prefixed by the plugin.
-- **Remove:** `claude plugin uninstall <slug>@vitools`.
+  `<plugin>:<skill>` (e.g. `yt-md:yt-md`) and its MCP tools are prefixed by
+  the plugin.
+- **Remove:** `claude plugin uninstall yt-md@vitools`.
 - **Timeout:** per-server `timeout` (ms) is set in `.mcp.json`; see the table and
   `MCP_TIMEOUT=60000` above. *Command source: RFC §1.2; not run locally.*
 
 ## Codex
 
 - **Install:** `codex plugin marketplace add https://github.com/Vioxniv/vitools`,
-  then `codex plugin add <slug>@vitools`.
-- **Update:** re-run `codex plugin add <slug>@vitools` after a new tag.
+  then `codex plugin add yt-md@vitools`.
+- **Update:** re-run `codex plugin add yt-md@vitools` after a new tag.
 - **Verify:** `codex plugin list`; Codex reads display fields from
   `extensions["com.openai"].interface` in the root `plugin.json` when present,
   otherwise from `.codex-plugin/plugin.json` (the two are generated from one
   function and never disagree — correction 2).
-- **Remove:** `codex plugin remove <slug>@vitools`.
+- **Remove:** `codex plugin remove yt-md@vitools`.
 - **Standalone:** merge `adapters/configs/codex.config.toml` into
   `~/.codex/config.toml`; it sets explicit `startup_timeout_sec` /
   `tool_timeout_sec` and forwards optional env var **names** (never values).
@@ -94,8 +97,8 @@ export MCP_TIMEOUT=60000
 
 Cursor has two distinct install paths (RFC §1.3):
 
-- **Free / Pro (local):** copy `plugins/<slug>/` into
-  `~/.cursor/plugins/local/<slug>/`, or open a one-click deeplink from
+- **Free / Pro (local):** copy `plugins/yt-md/` into
+  `~/.cursor/plugins/local/yt-md/`, or open a one-click deeplink from
   `adapters/configs/cursor-deeplinks.md`
   (`cursor://anysphere.cursor-deeplink/mcp/install?name=...&config=...`). For a
   standalone server, copy `adapters/configs/cursor.mcp.json` into
@@ -106,7 +109,7 @@ Cursor has two distinct install paths (RFC §1.3):
 - **Update:** re-copy the plugin folder or re-open the deeplink after a new tag.
 - **Verify:** the MCP server appears in Cursor's MCP settings; approval prompts
   are prefixed `plugin-<plugin>-<server>`.
-- **Remove:** delete `~/.cursor/plugins/local/<slug>/` (Free/Pro) or remove the
+- **Remove:** delete `~/.cursor/plugins/local/yt-md/` (Free/Pro) or remove the
   marketplace entry (Teams/Enterprise).
 - **Timeout:** Cursor files carry **no** timeout field (correction 5); client
   defaults apply. *Command source: RFC §1.2/§1.3; not run locally.*
@@ -114,7 +117,7 @@ Cursor has two distinct install paths (RFC §1.3):
 ## Mistral Vibe
 
 - **Install:** Vibe loads Agent Plugins directories directly. Point Vibe at
-  `plugins/<slug>/` (native Agent Plugins folder) or use `/vibe:import`. Vibe
+  `plugins/yt-md/` (native Agent Plugins folder) or use `/vibe:import`. Vibe
   requires a root Agent Plugins `plugin.json` in multi-marker folders, which
   `sync` generates (RFC §1.3).
 - **Standalone:** drop `adapters/configs/mistral-vibe.config.toml` into
@@ -130,8 +133,8 @@ Cursor has two distinct install paths (RFC §1.3):
 
 ## Google Antigravity
 
-- **Install:** place `plugins/<slug>/` in `.agents/plugins/<slug>/` (workspace)
-  or `~/.gemini/config/plugins/<slug>/` (global), or use `agy mcp add`.
+- **Install:** place `plugins/yt-md/` in `.agents/plugins/yt-md/` (workspace)
+  or `~/.gemini/config/plugins/yt-md/` (global), or use `agy mcp add`.
 - **Verify:** Antigravity reads `.antigravity-plugin/plugin.json` before the root
   `plugin.json`; bundled tools are prefixed `<plugin>_<tool>`.
 - **Remove:** delete the plugin folder.
@@ -148,7 +151,8 @@ Cursor has two distinct install paths (RFC §1.3):
   `opencode.json(c)` or `~/.config/opencode/opencode.jsonc`; servers sit under
   `mcp.servers.<id>` with `"type": "local"`, a string-array `command`,
   `codemode: false`, and a millisecond `timeout` object (correction 3).
-- **Install (skills):** `npx skills add Vioxniv/vitools --skill <skill>`.
+- **Install (skills):** `npx skills add Vioxniv/vitools --skill yt-md` (or
+  `--skill roblox-video-miner`, `--skill create-vitool`, etc.).
 - **Verify:** `opencode mcp list`.
 - **Remove:** remove the `mcp.servers.<id>` entry.
 - **Timeout:** the `timeout` object sets `startup`/`catalog`/`execution` in ms.
@@ -159,7 +163,8 @@ Cursor has two distinct install paths (RFC §1.3):
 ## Generic Agent Plugins clients
 
 Any client implementing the Agent Plugins 1.0.0 spec
-(<https://agent-plugins.org/specification>) can load `plugins/<slug>/` directly:
+(<https://agent-plugins.org/specification>) can load `plugins/yt-md/` or
+`plugins/vitools-meta/` directly:
 the root `plugin.json` and `mcp.json` conform to the closed 1.0.0 schemas
 (`$schema`, `name`, `version`, `description`, `author`, `homepage`,
 `repository`, `license`, `keywords`, `extensions`; and `$schema` +
@@ -169,7 +174,9 @@ the plugin's skills. *Not run against a live generic client.*
 
 ## `npx skills`
 
-- **Install a skill:** `npx skills add Vioxniv/vitools --skill <skill>`.
+- **Install a skill:** `npx skills add Vioxniv/vitools --skill yt-md` (real
+  skills: `yt-md`, `roblox-video-miner`, `create-vitool`, `sync-adapters`,
+  `validate-vitool`).
 - **Registry:** the root `skills.sh.json` (correction 10) groups the repo's
   skills with their paths for `npx skills` / skills.sh
   (<https://github.com/vercel-labs/skills>); `$schema` is

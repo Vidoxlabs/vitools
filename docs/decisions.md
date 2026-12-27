@@ -98,3 +98,139 @@ build prompt, checked by the owner on 2026-12-26 unless noted):
   prompt Part 5 rebuilds it; the rebuild is marked as such here, per the
   prompt. The `luau-2026-modernization.md` reference must not claim "Luau
   0.749" unless verified.
+
+## 2026-12-26 (M1, branch `m1/core`)
+
+- **Eight-value adapter enum (binding addition).** `adapters.targets` items
+  enum is exactly `["claude-code","codex","cursor","mistral-vibe",
+  "antigravity","opencode","agent-plugins","skills-sh"]` in
+  `vitool.schema.json`, `bundle.schema.json`, and `catalog.schema.json`
+  (`enabled_harnesses`). This deviates from the RFC's seven values (no
+  `skills-sh`); the build prompt's Part 3 addition wins. Reverse: drop
+  `skills-sh` from the three enums and from `catalog.toml`.
+- **`permissions.env_optional` (correction 23).** Optional array of non-secret
+  env var names (e.g. `YT_MD_WORKSPACE`) added to `vitool.schema.json` and the
+  `Permissions` pydantic model. Reverse: remove the property and model field.
+- **Three unit kinds.** Tools (`packages/*/vitool.toml`), bundles
+  (`bundles/*/bundle.toml`, skills-only, no code), and skills
+  (`skills/*/SKILL.md`) are all discovered by `manifest.py`; the `Unit`
+  abstraction covers tools and bundles (kind, slug, version, display name,
+  description, adapter targets, skills with roles, and for tools
+  runtime/entrypoints/permissions incl. `env_optional`, timeouts, `git_ref`).
+- **Bundle schema shape.** `skills` is required with `minItems: 1` (a bundle
+  with no skills is pointless); `[author]` has `name` + optional `url` only,
+  per the build prompt. Reverse: relax `minItems` / add `email`.
+- **Catalog schema shape.** `catalog.toml` = `schema_version` + `[marketplace]`
+  (name, display_name, description, version, repository, enabled_harnesses) +
+  `[owner]` (name, optional url). The generator reads these values and never
+  hardcodes them. Reverse: restructure schema + catalog together.
+- **yt-md-note schema constraints.** `additionalProperties: false`;
+  `video_id` pattern `^[A-Za-z0-9_-]{11}$` (RFC 4.2's 11-char parser);
+  `upload_date`/`extracted_at_utc`/`duration_hms` patterns derived from the
+  RFC 4.3 example values. Reverse: loosen the patterns.
+- **Bundled schema copies created by hand in M1.** The four files under
+  `packages/vitools-core/src/vitools_core/schemas/` are byte-identical copies
+  of the root `schemas/` files (verified with `cmp`); M2's `vitools sync` owns
+  refreshing them, and validator rule `schema-drift` fails if they diverge.
+  Reverse: delete the bundled copies and load from `schemas/` (breaks
+  cwd-independence).
+- **Root workspace depends on vitools-core.** The virtual root's dev group
+  includes `vitools-core` plus a root-level `[tool.uv.sources]`
+  `vitools-core = { workspace = true }` so `uv run vitools ...` works from the
+  repo root (verified: without it, a virtual root does not install members).
+  The package-isolation rule scans only `packages/*/pyproject.toml`, so the
+  root file is out of scope. Reverse: run everything via
+  `uv run --package vitools-core`.
+- **Dev-only type stubs added.** `types-PyYAML` and `types-jsonschema` join
+  ruff/mypy/pytest in the dev group; mypy strict cannot check `yaml` /
+  `jsonschema` imports without them. They are not runtime dependencies of any
+  distributed package. Reverse: drop them and add per-module mypy overrides.
+- **jsonschema 4.26 API notes.** `ValidationError.json_path` is a property
+  (not a method) in the resolved jsonschema 4.26.0. `FormatChecker` asserts
+  `email` but not `uri` (the uri checker needs the optional `rfc3987`/
+  `rfc3986-validator` packages, which are not installed and not added, since
+  runtime deps are fixed to pydantic/jsonschema/pyyaml); `format: "uri"` in
+  the schemas is therefore documentation-only. Reverse: add a format
+  dependency and re-enable uri assertion.
+- **mypy strict scoped by override.** `[tool.mypy]` sets `python_version` and
+  an override `module = ["vitools_core", "vitools_core.*"]` with
+  `strict = true`; verified the override applies by probing an untyped def
+  (mypy flagged `no-untyped-def`). Reverse: make strict global.
+- **Reserved values severity (rule `reserved`).** `language` node/rust,
+  `launch_strategy` uvx-pypi/npx, and `transport` streamable-http produce a
+  finding whose message contains exactly "reserved, not implemented yet":
+  error in `--strict`, warning otherwise (a lenient run with only warnings
+  exits 0). Reverse: always error.
+- **Second-person pronoun check (strict only).** Regex
+  `\b(you|your|yours|yourself|yourselves)\b` case-insensitive over the skill
+  description and body; error severity, only in `--strict`. Reverse: drop the
+  check or widen the pronoun set.
+- **Skill structural errors short-circuit.** A SKILL.md with no `---` on
+  line 1, no closing `---`, or non-mapping frontmatter gets one
+  `skill-frontmatter` finding and the remaining skill rules are skipped for
+  that file (avoids duplicate noise). Reverse: report every rule independently.
+- **Ownership matching.** Claims are matched by skill name against discovered
+  `skills/<dir>` folder names; a claimed path must be an existing directory
+  containing `SKILL.md`; any duplicate unit slug is flagged (message names
+  "both a tool and a bundle" for the cross-kind case). Reverse: match claims
+  by path instead of name.
+- **Symlink and secret scans skip generated directories.** Both walks skip
+  `.git`, `.venv`, `venv`, `__pycache__`, `.mypy_cache`, `.ruff_cache`,
+  `.pytest_cache`, `node_modules`, `dist`, `build`, and `*.egg-info` (the
+  venue of generated/cache content, e.g. `.venv/bin` symlinks, which are not
+  authored). The secret scan also skips known binary extensions and files
+  over 1 MB, and scans all remaining files rather than git-tracked files only
+  (fixture trees and exported trees may have no git metadata). Reverse:
+  narrow the skip list or use `git ls-files` when available.
+- **Secret scanner self-exemption.** Patterns require substantial token
+  bodies (e.g. 20+ chars after a prefix) so prose mentions do not match; a
+  narrow, commented allow-list entry exempts exactly
+  `packages/vitools-core/src/vitools_core/validator.py` (the file that defines
+  the patterns) via `SECRET_ALLOWLIST`. Test fixtures build fake tokens by
+  concatenation so no test source contains a contiguous match. Reverse: remove
+  the allow-list entry and rely on pattern shape alone.
+- **Package-isolation rule scope.** Only `[tool.uv.sources]` entries with
+  `workspace = true` in `packages/*/pyproject.toml` (except `vitools-core`)
+  are flagged, per the build prompt; implicit workspace-member resolution via
+  a bare dependency name is not checked in M1. Reverse: also flag dependencies
+  naming another workspace member.
+- **CLI additions for testability.** `validate` and `list` accept `--root`
+  (default cwd) so tests can point at fixture trees; `vitools_core/__main__.py`
+  allows `python -m vitools_core`. Exit codes: 0 success, 1 failed checks,
+  2 bad usage (argparse). Reverse: remove the options.
+- **CI action pins (verified 2026-12-26 via `gh api`, tag -> commit
+  dereference).** `actions/checkout` v7.0.1 =
+  `3d3c42e5aac5ba805825da76410c181273ba90b1`; `astral-sh/setup-uv` v10.4.2 =
+  `36300bab3f61b84e19f32b6bd26b7897f3c7e951`; `actions/setup-python` v7.1.0 =
+  `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0`; `actions/upload-artifact`
+  v7.0.2 = `cf430e030ddbb5b0abf93d22962f4752f3646cd9`. All full-length commit
+  SHAs, each confirmed by resolving the release tag through the commits API.
+  Reverse: repin to newer tags after re-verifying.
+- **CI matrix and gates.** `ubuntu-latest`, `macos-15` (correction 14, not
+  macos-14), `windows-latest`; `permissions: contents: read`;
+  `concurrency` with `cancel-in-progress: true`; no secrets; steps are
+  checkout, setup-uv (pinned 0.14.0), setup-python 3.12, `uv lock --check`,
+  `uv sync --all-packages`, ruff check, ruff format --check, mypy, pytest,
+  `vitools validate --strict`. `--check-drift` is NOT added (correction 22,
+  lands in M2). Reverse: edit the matrix/steps.
+- **release.yml not exercised.** Triggers only on tags matching `*-v*`;
+  verifies the tag via `scripts/verify_release_tag.py` (exit 1 on mismatch,
+  prints `tool=`/`package=`/`version=` outputs), builds with
+  `uv build --package`, exports the SBOM with
+  `uv export --package ... --format cyclonedx1.5 --frozen` (flag verified to
+  exist in uv 0.14.0 help), writes SHA-256 digests, uploads artifacts.
+  **Not tested end-to-end: no per-tool tags exist yet.** The script's
+  success/failure/usage paths were tested locally against a temp fixture
+  repo. Reverse: adjust the tag pattern or steps.
+- **ruff 0.17 formats Python code blocks inside Markdown.** `ruff format`
+  rewrote Python fences inside `docs/vitools-rfc.md` (a fetched spec that must
+  stay byte-unmodified); the file was restored with `git checkout` and is now
+  excluded via `extend-exclude = ["docs/vitools-rfc.md"]` in the root
+  `[tool.ruff]`. Any future fetched/verbatim document with Python fences needs
+  the same exclusion. Reverse: remove the exclusion and let ruff reformat
+  (would dirty the spec).
+- **Workflow scripts.** `scripts/ci_verify.py` runs
+  `uv run vitools validate --strict` with an argument-list subprocess and a
+  300 s timeout, exiting with the same code; its docstring notes the M2 drift
+  and M3 smoke gates. `scripts/verify_release_tag.py` resolves the repo root
+  from its own location, not the cwd.

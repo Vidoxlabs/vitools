@@ -1,7 +1,7 @@
 # ViTools build status
 
-Last updated: 2026-12-26 (M0 complete)
-Current branch: `build/foundation`
+Last updated: 2026-12-26 (M1 complete)
+Current branch: `m1/core` (M1 worktree; orchestrator integrates into `build/foundation`)
 Repository: https://github.com/Vioxniv/vitools (private)
 
 ## Environment (recorded 2026-12-26)
@@ -21,9 +21,9 @@ Repository: https://github.com/Vioxniv/vitools (private)
 
 | Milestone | State | Last commit | What is left |
 | :-- | :-- | :-- | :-- |
-| M0 Setup | done | (this commit) | — |
-| M1 Core and validation | not started | — | uv workspace, schemas, vitools-core manifest/validate/list, AGENTS.md, CLAUDE.md, docs/security.md, ci.yml, release.yml |
-| M2 Generator and adapters | not started | — | sync, configs, drift check, 8 adapters, golden tests, docs/install.md |
+| M0 Setup | done | baa63d1 | — |
+| M1 Core and validation | done | (see log; docs commit is HEAD) | — (gate green: lock, sync, ruff, mypy strict, 77 tests, validate --strict) |
+| M2 Generator and adapters | not started | — | sync, configs, drift check, 8 adapters, golden tests, docs/install.md; refresh bundled schema copies |
 | M3 Scaffolders, smoke, meta-skills | not started | — | new/new-skill/new-bundle/bump/smoke/check, vitools-meta bundle, 3 meta-skills |
 | M4 yt-md | not started | — | pipeline, CLI, MCP server, doctor, yt-md + roblox-video-miner skills |
 | M5 Integration | not started | — | full sync + check, Inspector, git+file install, SBOM, schema validation |
@@ -31,11 +31,19 @@ Repository: https://github.com/Vioxniv/vitools (private)
 
 ## Plan
 
-1. M0: bootstrap (done in this commit).
-2. M1–M4 implemented in order on `build/foundation`, each behind its gate
-   command set; sub-sessions used with disjoint file ownership, work checked
-   by the orchestrator before merge.
-3. M5 integration, M6 review + draft PR + handoff report.
+1. M0: bootstrap (done in commit baa63d1).
+2. M1: done on branch `m1/core` (2026-12-26). Gate green from the repo root:
+   `uv lock`, `uv lock --check`, `uv sync --all-packages`, `ruff check`,
+   `ruff format --check`, `mypy packages/vitools-core/src` (strict),
+   `pytest packages/vitools-core` (77 passed), `vitools validate --strict`.
+   Delivered: uv workspace + lockfile, catalog.toml, four JSON schemas,
+   vitools-core (manifest/validator/CLI + bundled schema copies), 77-test
+   pytest suite, AGENTS.md, CLAUDE.md, docs/security.md, ci.yml (3 OS,
+   pinned SHAs), release.yml (per-tool tags, not yet exercised), scripts.
+3. M2–M4 implemented in order, each behind its gate command set; sub-sessions
+   used with disjoint file ownership, work checked by the orchestrator before
+   merge.
+4. M5 integration, M6 review + draft PR + handoff report.
 
 ## Resume instructions for a fresh session
 

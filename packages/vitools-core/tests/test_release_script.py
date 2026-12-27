@@ -528,7 +528,8 @@ def test_verify_install_runs_version_and_handshake(
     # --version ran against the venv's CLI binary and exited 0.
     version_call = next(c for c in calls if c[-1] == "--version")
     assert str(venv_dir) in version_call[0]
-    assert version_call[0].endswith("demo-tool")
+    # ".exe" suffix on Windows; release.py builds Scripts/<name>.exe there
+    assert Path(version_call[0]).stem == "demo-tool"
     # The MCP handshake ran against the venv's server binary with the
     # manifest's declared tools.
     assert len(handshake_calls) == 1

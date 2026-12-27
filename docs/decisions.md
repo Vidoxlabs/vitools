@@ -1378,3 +1378,10 @@ decision, the reason, and a one-line reverse path.
   only; the orchestrator observes CI — windows/macos legs unexercised until
   then); `gh` behavior on GitHub-hosted runners specifically (preinstalled
   there per GitHub docs, not verified from this machine).
+- **Release-script test asserts the binary name via `Path.stem`** (R2-M4 CI
+  follow-up, windows-latest): the script correctly builds
+  `Scripts/<name>.exe` on Windows, but the new test asserted
+  `endswith("demo-tool")`. The assertion now compares `Path(...).stem` —
+  platform-correct, not weakened (the venv-dir containment and exit-code
+  assertions are unchanged). The script itself needed no change; the CI
+  `release dry-run` job passed on windows-latest throughout.

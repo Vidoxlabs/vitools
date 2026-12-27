@@ -202,6 +202,7 @@ def _cmd_validate(root: Path | None, *, strict: bool, check_drift: bool) -> int:
     warning_count = len(report.warnings)
 
     drift_failed = False
+    drift_count = 0
     if check_drift:
         try:
             drift = detect_drift(report.root)
@@ -210,6 +211,7 @@ def _cmd_validate(root: Path | None, *, strict: bool, check_drift: bool) -> int:
             return 1
         if not drift.ok:
             drift_failed = True
+            drift_count = len(drift.drifted) + len(drift.unexpected)
             for path in drift.drifted:
                 print(
                     f"DRIFT [check-drift] {path}: generated file differs from disk "
@@ -224,7 +226,9 @@ def _cmd_validate(root: Path | None, *, strict: bool, check_drift: bool) -> int:
     if report.ok and not drift_failed:
         print(f"OK: 0 errors, {warning_count} warning(s)")
         return 0
-    print(f"FAILED: {error_count} error(s), {warning_count} warning(s)")
+    print(
+        f"FAILED: {error_count} error(s), {warning_count} warning(s), {drift_count} drifted file(s)"
+    )
     return 1
 
 

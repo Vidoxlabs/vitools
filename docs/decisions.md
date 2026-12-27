@@ -573,3 +573,32 @@ build prompt, checked by the owner on 2026-12-26 unless noted):
 - **yt-dlp is minimum-only (`>=2025.11.12`, no upper bound, correction 17)**
   with the reason recorded in a pyproject comment; every other dependency
   carries an upper bound.
+
+## 2026-12-26 (M5 integration, orchestrator)
+
+- **skills.sh.json `groupings[].skills[]` items are slug STRINGS, not
+  `{name, path}` objects.** The published schema
+  (https://skills.sh/schemas/skills.sh.schema.json, fetched 2026-12-26)
+  declares `skills` items as `"type": "string"` ("Skill names or slugs",
+  maxLength 120, minItems 1); the M2 implementation emitted objects, which
+  fails validation against the official schema. Per the build prompt's source
+  order (official schema fetched today > implementation), the `skills_sh`
+  adapter now emits slug strings and skips skill-less units (minItems 1).
+  The correction-10 regression test was updated to assert the schema-correct
+  shape (still asserting $schema + groupings with title/description/skills) —
+  this is alignment with the official source, not test weakening. Verified:
+  `skills.sh.json` now validates against the published schema. Reverse:
+  re-emit objects if skills.sh changes its schema.
+- **OpenCode config schema fetched with a browser User-Agent**
+  (https://opencode.ai/config.json returns 403 to plain urllib; 200 with a
+  Mozilla UA, fetched 2026-12-26). `adapters/configs/opencode.jsonc`
+  validates against it, confirming the correction-3 timeout object shape.
+- **Claude marketplace schema could not be fetched** (404 at
+  https://json.schemastore.org/claude-marketplace.json and at the
+  SchemaStore GitHub raw path, tried 2026-12-26). `.claude-plugin/marketplace.json`
+  is therefore NOT validated against a published schema; it parses as JSON
+  and follows the RFC/correction-6 shape. Marked "not verified".
+- **Drift failure summary line now counts drifted files** (`FAILED: N
+  error(s), M warning(s), K drifted file(s)`); previously a pure-drift
+  failure printed `FAILED: 0 error(s), 0 warning(s)`, which was misleading
+  (exit code was already correct). Cosmetic fix in `cli.py`_cmd_validate.

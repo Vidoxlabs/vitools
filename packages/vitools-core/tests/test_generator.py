@@ -492,6 +492,9 @@ def test_correction_9_cursor_marketplace_shape(tmp_path: Path) -> None:
 
 
 def test_correction_10_skills_sh_shape(tmp_path: Path) -> None:
+    """Correction 10 + the published skills.sh schema (fetched 2026-12-26):
+    groupings[] carry title/description/skills, and skills[] items are slug
+    STRINGS (the schema rejects objects), minItems 1."""
     root = make_golden_repo(tmp_path)
     files = compute_all_files(root)
     registry = json.loads(files[PurePosixPath("skills.sh.json")])
@@ -499,8 +502,9 @@ def test_correction_10_skills_sh_shape(tmp_path: Path) -> None:
     assert registry["groupings"]
     for grouping in registry["groupings"]:
         assert "title" in grouping and "description" in grouping and "skills" in grouping
+        assert grouping["skills"], "schema requires minItems 1 on skills"
         for skill in grouping["skills"]:
-            assert "name" in skill and "path" in skill
+            assert isinstance(skill, str) and 1 <= len(skill) <= 120
 
 
 # ---------------------------------------------------------------------------

@@ -1,8 +1,9 @@
-"""The ``vitools`` command-line interface (M1: ``validate`` and ``list``).
+"""The ``vitools`` command-line interface.
 
-Exit codes: 0 success, 1 failed checks, 2 bad usage (argparse). Findings name
-the file, the rule, and the fix. M2/M3 add ``sync``, ``new``, ``smoke``, and
-``configs`` subcommands here.
+Subcommands: ``validate`` (M1 rules + optional ``--check-drift``), ``list``,
+``sync`` (M2 generator), and ``configs`` (M2 standalone configs / local
+overrides). Exit codes: 0 success, 1 failed checks, 2 bad usage (argparse).
+Findings name the file, the rule, and the fix.
 """
 
 from __future__ import annotations
@@ -13,6 +14,13 @@ import sys
 from pathlib import Path
 
 from vitools_core import __version__
+from vitools_core.generator import (
+    GenerationError,
+    local_override_commands,
+    standalone_configs,
+    sync,
+)
+from vitools_core.generator import check_drift as detect_drift
 from vitools_core.manifest import Unit, discover_skills, load_units, resolve_root
 from vitools_core.validator import run_validation
 
@@ -28,6 +36,12 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="also flag reserved values and second-person skill prose as errors",
     )
+    validate.add_argument(
+        "--check-drift",
+        action="store_true",
+        dest="check_drift",
+        help="recompute generated output in memory and fail on any drift (correction 22)",
+    )
     validate.add_argument("--root", type=Path, default=None, help="repository root (default: cwd)")
 
     list_command = subparsers.add_parser("list", help="list tools, bundles, and skills")
@@ -40,6 +54,30 @@ def _build_parser() -> argparse.ArgumentParser:
     list_command.add_argument(
         "--root", type=Path, default=None, help="repository root (default: cwd)"
     )
+
+    sync_command = subparsers.add_parser("sync", help="regenerate all generated harness files")
+    sync_command.add_argument(
+        "--dry-run",
+        action="store_true",
+        dest="dry_run",
+        help="compute everything and print what would change without writing",
+    )
+    sync_command.add_argument(
+        "--root", type=Path, default=None, help="repository root (default: cwd)"
+    )
+
+    configs_command = subparsers.add_parser(
+        "configs", help="print the standalone MCP client configs"
+    )
+    configs_command.add_argument(
+        "--local",
+        action="store_true",
+        dest="local",
+        help="print overrides that run uncommitted local code instead of the configs",
+    )
+    configs_command.add_argument(
+        "--root", type=Path, default=None, help="repository root (default: cwd)"
+    )
     return parser
 
 
@@ -47,13 +85,17 @@ def main(argv: list[str] | None = None) -> int:
     """Entrypoint for the ``vitools`` command; returns the exit code."""
     args = _build_parser().parse_args(argv)
     if args.command == "validate":
-        return _cmd_validate(args.root, strict=args.strict)
+        return _cmd_validate(args.root, strict=args.strict, check_drift=args.check_drift)
     if args.command == "list":
         return _cmd_list(args.root, as_json=args.as_json)
+    if args.command == "sync":
+        return _cmd_sync(args.root, dry_run=args.dry_run)
+    if args.command == "configs":
+        return _cmd_configs(args.root, local=args.local)
     return 2  # unreachable: argparse requires a known subcommand
 
 
-def _cmd_validate(root: Path | None, *, strict: bool) -> int:
+def _cmd_validate(root: Path | None, *, strict: bool, check_drift: bool) -> int:
     report = run_validation(root, strict=strict)
     mode = "--strict " if strict else ""
     print(f"vitools validate {mode}({report.root})")
@@ -61,11 +103,72 @@ def _cmd_validate(root: Path | None, *, strict: bool) -> int:
         print(finding.format())
     error_count = len(report.errors)
     warning_count = len(report.warnings)
-    if report.ok:
+
+    drift_failed = False
+    if check_drift:
+        try:
+            drift = detect_drift(report.root)
+        except GenerationError as exc:
+            print(f"ERROR [drift] {exc}", file=sys.stderr)
+            return 1
+        if not drift.ok:
+            drift_failed = True
+            for path in drift.drifted:
+                print(
+                    f"DRIFT [check-drift] {path}: generated file differs from disk "
+                    "(fix: run `uv run vitools sync`)"
+                )
+            for path in drift.unexpected:
+                print(
+                    f"DRIFT [check-drift] {path}: unexpected file in a generated "
+                    "folder (fix: run `uv run vitools sync` or remove it)"
+                )
+
+    if report.ok and not drift_failed:
         print(f"OK: 0 errors, {warning_count} warning(s)")
         return 0
     print(f"FAILED: {error_count} error(s), {warning_count} warning(s)")
     return 1
+
+
+def _cmd_sync(root: Path | None, *, dry_run: bool) -> int:
+    try:
+        result = sync(root, dry_run=dry_run)
+    except GenerationError as exc:
+        print(f"ERROR [sync] {exc}", file=sys.stderr)
+        return 1
+    prefix = "would write" if dry_run else "wrote"
+    for path in result.written:
+        print(f"{prefix} {path}")
+    for path in result.removed:
+        action = "would remove" if dry_run else "removed"
+        print(f"{action} {path}")
+    mode = " (dry-run)" if dry_run else ""
+    print(
+        f"sync{mode}: {len(result.written)} written, "
+        f"{len(result.unchanged)} unchanged, {len(result.removed)} removed"
+    )
+    return 0
+
+
+def _cmd_configs(root: Path | None, *, local: bool) -> int:
+    try:
+        if local:
+            commands = local_override_commands(root)
+            print("# Local development overrides (run uncommitted code; RFC 1.3).")
+            print("# These print only; nothing is written to user config folders.")
+            for command in commands:
+                print(command)
+            return 0
+        configs = standalone_configs(root)
+    except GenerationError as exc:
+        print(f"ERROR [configs] {exc}", file=sys.stderr)
+        return 1
+    for path in sorted(configs):
+        print(f"# --- {path} ---")
+        sys.stdout.write(configs[path].decode("utf-8"))
+        print()
+    return 0
 
 
 def _unit_payload(unit: Unit) -> dict[str, object]:

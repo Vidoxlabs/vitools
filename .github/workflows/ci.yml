@@ -1,7 +1,7 @@
 # ViTools CI — lint, type-check, tests, and validation across three OSes.
 # All actions are pinned to full-length commit SHAs (verified via the GitHub
 # API on 2026-12-26; see docs/decisions.md). Read-only permissions, no secrets.
-# The --check-drift gate is added in M2 (correction 22), not before.
+# The --check-drift gate (correction 22) landed in M2 and runs below.
 
 name: CI
 
@@ -58,5 +58,5 @@ jobs:
       - name: Test vitools-core
         run: uv run pytest packages/vitools-core
 
-      - name: Validate repository
-        run: uv run vitools validate --strict
+      - name: Validate repository (incl. generated-file drift, correction 22)
+        run: uv run vitools validate --strict --check-drift

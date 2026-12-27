@@ -57,6 +57,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
     doctor = subparsers.add_parser("doctor", help="report environment readiness")
     doctor.add_argument("--json", action="store_true", help="emit the report as JSON")
+    doctor.add_argument(
+        "--probe-proxy",
+        action="store_true",
+        help=(
+            "actively test proxy connectivity against a neutral non-YouTube endpoint "
+            "(performs network I/O; CLI only — never exposed over MCP)"
+        ),
+    )
     return parser
 
 
@@ -131,7 +139,8 @@ def main(argv: list[str] | None = None) -> int:
             _emit_metadata(Transcriber().metadata(args.url_or_id), args.json)
             return 0
         if args.command == "doctor":
-            report = run_doctor()
+            # probe_proxy defaults to False: the default doctor run is offline.
+            report = run_doctor(probe_proxy=args.probe_proxy)
             # Doctor reports; it does not fail on missing optional dependencies.
             if args.json:
                 _emit_json(report)

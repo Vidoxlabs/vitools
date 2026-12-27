@@ -145,7 +145,13 @@ def yt_metadata(
     ),
 )
 def yt_doctor() -> EnvironmentReport:
-    """Report environment readiness; missing optional deps are reported, not fatal."""
+    """Report environment readiness; missing optional deps are reported, not fatal.
+
+    Deliberately calls ``run_doctor()`` with no arguments: the default report
+    is strictly offline (open_world_hint=False), and the active proxy
+    connectivity probe is a CLI-only flag (``yt-md doctor --probe-proxy``)
+    that is NOT exposed over MCP.
+    """
     return run_doctor()
 
 

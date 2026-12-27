@@ -13,6 +13,9 @@ EXIT_CODE_INTERNAL = 1
 ERROR_EXIT_CODES: dict[str, int] = {
     "YT_INVALID_URL": 2,
     "YT_OUTPUT_PATH_UNSAFE": 2,
+    # Round-3 M2: malformed batch manifest rows / unreadable batch state file
+    # (yt-md batch). Shares the exit-2 usage-error class.
+    "YT_BATCH_MANIFEST_INVALID": 2,
     "YT_VIDEO_UNAVAILABLE": 3,
     "YT_CAPTIONS_UNAVAILABLE": 4,
     "YT_IP_BLOCKED": 5,
@@ -41,6 +44,12 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
         "Write inside a safe workspace directory such as ./notes/transcripts, "
         "set YT_MD_WORKSPACE to the workspace root, or pass "
         "--allow-external-output to override."
+    ),
+    "YT_BATCH_MANIFEST_INVALID": (
+        "Fix the named manifest row (every row needs a YouTube url or "
+        "video_id) or the named state file, then re-run the same command; "
+        "delete .yt-md-batch-state.json in the output directory to start the "
+        "batch fresh."
     ),
     "YT_VIDEO_UNAVAILABLE": ("Confirm the video is public and reachable in the current region."),
     "YT_CAPTIONS_UNAVAILABLE": (
@@ -100,6 +109,10 @@ class YtMdError(Exception):
     @classmethod
     def output_path_unsafe(cls, message: str) -> YtMdError:
         return cls.of("YT_OUTPUT_PATH_UNSAFE", message)
+
+    @classmethod
+    def batch_manifest_invalid(cls, message: str) -> YtMdError:
+        return cls.of("YT_BATCH_MANIFEST_INVALID", message)
 
     @classmethod
     def video_unavailable(cls, message: str) -> YtMdError:

@@ -34,6 +34,7 @@ from vitools_core.generator import (
 from vitools_core.generator import check_drift as detect_drift
 from vitools_core.manifest import Unit, discover_skills, load_units, resolve_root
 from vitools_core.scaffold import bump, new_bundle, new_skill, new_tool
+from vitools_core.site_export import SiteExportError, export_site
 from vitools_core.smoke import log_smoke_report, run_smoke
 from vitools_core.validator import run_validation
 
@@ -202,6 +203,31 @@ def _build_parser() -> argparse.ArgumentParser:
     clients_command.add_argument(
         "--root", type=Path, default=None, help="repository root (default: cwd)"
     )
+
+    site_command = subparsers.add_parser("site", help="export website content bundle")
+    site_subparsers = site_command.add_subparsers(dest="site_command", required=True)
+    site_export_command = site_subparsers.add_parser(
+        "export",
+        help="export validated guides, visuals, metadata, and allow-listed files",
+    )
+    site_export_command.add_argument(
+        "--out", required=True, type=Path, help="output directory (new or empty)"
+    )
+    site_export_command.add_argument(
+        "--visibility",
+        choices=("private", "public"),
+        default="private",
+        help="repository visibility mode (default: private; private exports no files/)",
+    )
+    site_export_command.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        dest="allow_dirty",
+        help="allow exporting a dirty tree (marks index.json draft=true)",
+    )
+    site_export_command.add_argument(
+        "--root", type=Path, default=None, help="repository root (default: cwd)"
+    )
     return parser
 
 
@@ -237,6 +263,13 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_check(args.root)
     if args.command == "clients":
         return _cmd_clients(args.root, client=args.client)
+    if args.command == "site" and args.site_command == "export":
+        return _cmd_site_export(
+            args.root,
+            args.out,
+            visibility=args.visibility,
+            allow_dirty=args.allow_dirty,
+        )
     return 2  # unreachable: argparse requires a known subcommand
 
 
@@ -555,3 +588,24 @@ def _cmd_clients(root: Path | None, *, client: str | None) -> int:
     print(format_clients_table(report))
     log_client_diagnostics(report)
     return 0 if report.ok else 1
+
+
+def _cmd_site_export(
+    root: Path | None,
+    out: Path,
+    *,
+    visibility: str,
+    allow_dirty: bool,
+) -> int:
+    try:
+        result = export_site(root, out, visibility=visibility, allow_dirty=allow_dirty)
+    except SiteExportError as exc:
+        print(f"ERROR [site-export] {exc}", file=sys.stderr)
+        return exc.code
+    draft_note = " draft=true" if result.draft else ""
+    print(
+        f"site export: commit={result.source_commit[:7]} visibility={result.visibility}"
+        f"{draft_note} guides={result.exported_guides} visuals={result.exported_visuals} "
+        f"source_files={result.exported_source_files} total_files={result.exported_files}"
+    )
+    return 0

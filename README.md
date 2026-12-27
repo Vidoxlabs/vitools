@@ -1,6 +1,11 @@
 # ViTools
 
-![ViTools cover: a matte charcoal graphite block entering a dark anodized press and emerging as six distinct geometric shapes on a pale paper runner](site/visuals/vitools/cover.webp)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/visuals/vitools/banner-dark.svg">
+  <img src="site/visuals/vitools/banner-light.svg" alt="ViTools banner with the Vioxniv cat-ear V mark, tagline One authored core compiled for eight harnesses, VWXYZ five-bar stripe, and monoline eight-harness fan-out glyph." width="1280" height="320">
+</picture>
+
+One authored core compiled for eight harnesses.
 
 **Pre-release.** ViTools (`Vioxniv/vitools`) is an MIT-licensed monorepo of multi-harness agent plugins, Model Context Protocol (MCP) servers, and portable Agent Skills. You write a tool and its skills once; `uv run vitools sync` compiles native plugin bundles, marketplace catalogs, and standalone client configs for eight coding assistants.
 
@@ -27,7 +32,10 @@ Running `uv run vitools validate --strict --check-drift` catches schema errors, 
 
 ## How it works
 
-![ViTools compiler pipeline diagram showing 01 Author once, 02 Validate, 03 Compile with vitools sync, and 04 Install natively across 8 harness targets](site/visuals/vitools/how-it-works.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/visuals/vitools/how-it-works-dark.svg">
+  <img src="site/visuals/vitools/how-it-works-light.svg" alt="ViTools compiler pipeline diagram: Author once (catalog.toml, packages/, skills/ and bundles/), Validate (schemas, isolation, skills, secret checks, strict drift gate), Compile (vitools sync, pure adapters, LF, SHA-256 manifest), and Install natively across claude-code, codex, cursor, mistral-vibe, antigravity, opencode, agent-plugins, and skills-sh." width="1120" height="340">
+</picture>
 
 1. **Author once** — define catalog metadata in `catalog.toml`, tool code and `vitool.toml` under `packages/`, skills under `skills/`, and skills-only bundles under `bundles/`.
 2. **Validate** — `uv run vitools validate --strict` verifies schemas, version agreement, standalone package isolation, skill rules, ownership, symlinks, and secrets.
@@ -45,7 +53,10 @@ Run `uv run vitools list` for the live table or read the generated [docs/catalog
 
 ### Spotlight: `yt-md`
 
-![yt-md cover: a ribbon of dark smoked-glass film folding at a fine violet crease into a neat stack of pale paper sheets](site/visuals/yt-md/cover.webp)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/visuals/yt-md/cover-dark.svg">
+  <img src="site/visuals/yt-md/cover-light.svg" alt="yt-md cover showing a film strip folding across a violet bridge into a crisp layered stack of Markdown note sheets, with the tagline Captions-first YouTube notes with explicit trust boundaries." width="1280" height="720">
+</picture>
 
 `yt-md` exposes three MCP tools (`yt_transcribe`, `yt_metadata`, `yt_doctor`) and an equivalent CLI (`yt-md transcribe`, `yt-md metadata`, `yt-md doctor`). Every generated note wraps untrusted YouTube transcript text between explicit `UNTRUSTED_EXTERNAL_TRANSCRIPT` markers and records a body `sha256` hash so caches invalidate cleanly if edited.
 
@@ -103,40 +114,32 @@ uv run vitools check
 - **OpenCode:** merge `adapters/configs/opencode.jsonc` (OpenCode 1.18.25+ V2 shape); install skills with `npx skills add Vioxniv/vitools --skill <name>`.
 - **Generic Agent Plugins / `npx skills`:** load `plugins/<slug>/` directly or install skills from root `skills.sh.json`.
 
-To export validated guides, visuals, metadata, and (when public) allow-listed source files for a website build:
+To export validated guides, visuals, metadata, and (when public) allow-listed tracked source files for a website build:
 
 ```sh
 uv run vitools site export --out <folder> --visibility private
 ```
 
-Private mode (the default) writes zero source files into `files/`.
+Private mode (the default) writes zero source files into `files/`. Gitignored local files are never exported in either mode.
 
 ## Visual assets
 
 ViTools keeps its visual system under `site/` — completely separate from the installable tools. Nothing from `site/` enters built wheels or generated `plugins/**` bundles.
 
-Read the full style rules, live-site token mapping, fixed prompt template, scoring rubric, and QA checklist in **[site/STYLE.md](site/STYLE.md)**. Every asset is recorded with its SHA-256 hash, size, dimensions, alt text, and provenance in **[site/visuals/manifest.json](site/visuals/manifest.json)**.
+The system follows **Direction A · Option 3 (Vioxniv Personal Sister-Kit — Dual-Theme Parity)**: personal `vioxniv.com` identity (`Familjen Grotesk`, Nocturne dark / Editorial Daylight light, cat-ear `V` monogram) paired with `Vidoxlabs/videsign` open-source flat geometric editorial rules (uniform-stroke monoline glyphs, VWXYZ five-bar signature stripe seated on a `#121214` chip on light surfaces, zero glow/3D/glass, WCAG 1.4.3/1.4.11 contrast, and `@media (forced-colors: active)` support). Dark and light pairs share identical geometry so nothing shifts under `prefers-color-scheme`.
 
-How picture types are chosen:
+Read the full specification in **[site/STYLE.md](site/STYLE.md)**. Every asset is recorded with its SHA-256 hash, size, dimensions, theme, alt text, and provenance in **[site/visuals/manifest.json](site/visuals/manifest.json)**.
 
-| Reader need | Asset type | Source |
-| :-- | :-- | :-- |
-| Feeling for what a tool is | Cover (16:9 WebP) or spot (1:1 WebP) | Built-in image tool, night museum exhibit style |
-| Flow, order, or architecture | Diagram (SVG, dark & light themes) | Hand-written SVG with real text |
-| What it looks like in use | Terminal output or screenshot | Captured from a real run |
-| Exact options, limits, and errors | Table | Generated from repository data |
+| Pair | Type | Dimensions | Dark size | Light size | Shows |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| `vitools/banner-{dark,light}.svg` | Banner | `1280×320` | 3.1 KB | 3.2 KB | Dual-theme GitHub README header with Vioxniv mark, five-bar stripe, and 8-harness fan-out glyph |
+| `vitools/cover-{dark,light}.svg` | Cover | `1280×720` | 6.1 KB | 6.2 KB | One authored source block splitting across a violet seam into eight harness targets |
+| `vitools/spot-sync-{dark,light}.svg` | Spot | `512×512` | 2.2 KB | 2.2 KB | Monoline 64-unit glyph: `8-harness fan-out` |
+| `vitools/how-it-works-{dark,light}.svg` | Diagram | `1120×340` | 6.8 KB | 6.8 KB | Four-stage compiler pipeline and 8-target harness chip strip |
+| `yt-md/cover-{dark,light}.svg` | Cover | `1280×720` | 4.5 KB | 4.6 KB | Film strip folding across a violet bridge into layered Markdown note sheets |
+| `yt-md/spot-boundary-{dark,light}.svg` | Spot | `512×512` | 2.0 KB | 2.0 KB | Monoline 64-unit glyph: `Untrusted transcript boundary` |
 
-Current visual assets in `site/visuals/`:
-
-| File | Type | Dimensions | Size | Shows |
-| :-- | :-- | :-- | :-- | :-- |
-| [`site/visuals/vitools/cover.webp`](site/visuals/vitools/cover.webp) | Cover | `1600×900` | 43.8 KB | One graphite block entering a press and exiting as six distinct pieces |
-| [`site/visuals/vitools/spot-sync.webp`](site/visuals/vitools/spot-sync.webp) | Spot | `1600×1600` | 87.2 KB | One graphite prism fanning into eight smoked-glass tabs (8 harnesses) |
-| [`site/visuals/vitools/how-it-works.svg`](site/visuals/vitools/how-it-works.svg) | Diagram | `920×260` | 6.3 KB | Four-step ViTools compiler pipeline (dark and light theme variables) |
-| [`site/visuals/yt-md/cover.webp`](site/visuals/yt-md/cover.webp) | Cover | `1600×900` | 35.6 KB | Smoked-glass film ribbon folding into a stack of pale paper notes |
-| [`site/visuals/yt-md/spot-boundary.webp`](site/visuals/yt-md/spot-boundary.webp) | Spot | `1600×1600` | 81.0 KB | Pale paper stack sealed inside a smoked-glass vitrine (untrusted boundary) |
-
-*Cover and spot pictures were made with an AI image tool. Diagrams and outputs are real.*
+*All 12 assets in `site/visuals/` are hand-constructed standalone SVGs with real text, zero scripts, and zero external references. Diagrams and outputs reflect real repository behavior.*
 
 ## Contributing
 

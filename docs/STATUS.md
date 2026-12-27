@@ -1,6 +1,6 @@
 # ViTools build status
 
-Last updated: 2026-12-27 (Round 2 M3)
+Last updated: 2026-12-27 (Round 2 M4)
 Current branch: `build/foundation` (round-1 head `9d17246` at round-2 start; round-2 milestone work lands on worktree branches such as `r2/m1-findings`, merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
@@ -24,7 +24,7 @@ Repository: https://github.com/Vioxniv/vitools (private)
 | M1 Review findings | in progress (local gate green; CI pending) | `0eca344` (this STATUS update committed on top) | orchestrator merge + push; CI green on all 3 OSes per the round-2 done-rule |
 | M2 [asr] extra | in progress (local gate green; CI pending) | `7bd84dd` (this STATUS update committed on top) | orchestrator merge + push; CI green on all 3 OSes per the round-2 done-rule |
 | M3 Real clients | in progress (local gate green; `vitools clients` run green; CI pending) | `cdd440c` (this STATUS update committed on top) | orchestrator merge + push; CI green incl. the new `clients` job per the round-2 done-rule |
-| M4 | not started | — | scope per the orchestrator's round-2 plan |
+| M4 Release rehearsal | in progress (local gate green; CI pending) | `169dec5` (docs committed on top) | orchestrator merge + push; CI green on all 3 OSes incl. the new `release-dry-run` job per the round-2 done-rule |
 | M5 | not started | — | scope per the orchestrator's round-2 plan |
 | M6 | not started | — | scope per the orchestrator's round-2 plan |
 
@@ -191,3 +191,38 @@ exit 0. All findings, judgment calls, and the not-verified list are in
 docs/decisions.md (2026-12-27 R2-M3 entry).
 
 | R2-M3 Real client checks | done | 216427d (incl. Windows isolation fix) | local gate green (484 tests); CI green incl. clients job: runs 52050296192 + 52050299877 |
+
+| R2-M4 Release rehearsal | in progress | 169dec5 (docs committed on top) | local gate green (513 tests); dry-run + refusals + clean-venv wheel/handshake proof all verified locally; CI pending (new `release-dry-run` job on 3 OSes) |
+
+M4 delivered on branch `r2/m4-release` (separate worktree): the single
+tested release script `scripts/release.py` that BOTH the release workflow
+and CI call — tag verification against the tool's `vitool.toml`
+(`<tool>-v<version>`, distinct refusal messages for malformed tag / unknown
+tool / bundle slug / version mismatch, logic shared with the now-importable
+`scripts/verify_release_tag.py`), wheel build (`uv build --wheel`),
+CycloneDX 1.5 SBOM export (`uv export --format cyclonedx1.5 --frozen
+--output-file` — fixes the round-1 workflow's broken `--output` flag),
+SHA-256 digests computed in Python (the old `sha256sum` shell step could
+never run on Windows), a `--dry-run` mode (all checks, artifacts only,
+never a release or tag; tag derived from the manifest when not passed), and
+a `--verify-install` clean-venv proof (built wheel installed with base deps
+only outside the workspace, `yt-md --version` exit 0, real `yt-md-mcp`
+stdio handshake reusing `vitools_core.smoke`). Real mode creates a DRAFT
+GitHub release only (`gh release create --draft --verify-tag`, refuses
+without a token); `release.yml` now runs this script on a `*-v*` tag push
+with `contents: write` scoped to draft creation — only that workflow may
+create releases, and only drafts. CI gained a `release-dry-run` job
+(ubuntu/macos-15/windows) that rehearses the script on every push/PR and
+uploads the wheel, SBOM, and SHA256SUMS as the `release-dry-run-<os>`
+artifact (upload-artifact pinned to `cf430e03`, re-verified via `gh api`
+2026-12-27); the verify mypy step now also type-checks the repo scripts.
+27 new unit tests (513 total), all with a faked subprocess seam — no test
+creates a tag or a release. Local gate green: ruff check + format, mypy
+strict on both packages with and without scripts (also `--platform win32`),
+513 tests, `validate --strict --check-drift`, `vitools check` 7/7; dry-run
+exit 0 with digests verified via `shasum -a 256 -c`; wrong/malformed/
+unknown/bundle tags refuse with exit 1 and clear messages; clean-venv proof
+exit 0 (`yt-md 0.1.0`, handshake ok). Not verified: the real-mode
+`gh release create` path end-to-end (no tag exists; hard limits forbid
+creating one) and the CI job on real runners. All judgment calls in
+docs/decisions.md (2026-12-27 R2-M4 entry).

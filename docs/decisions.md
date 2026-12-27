@@ -1229,3 +1229,152 @@ Bug ID d9f7943e-05ef-4915-a1f4-da5d0954be87) against `clients.py`
   --check-drift`, `vitools check` 7/7) and `uv run vitools clients` re-run
   locally with the new env vars — table unchanged, exit 0. Reverse: drop the
   added `env[...]` assignments (re-opens the Windows profile escape).
+
+## 2026-12-27 (Round 2 M4, branch `r2/m4-release`)
+
+Release rehearsal (task VITOOLS-02 milestone M4). Each entry records the
+decision, the reason, and a one-line reverse path.
+
+- **One release script, one home: `scripts/release.py`.** Both
+  `.github/workflows/release.yml` (real mode, on a `*-v*` tag push) and the
+  new CI `release-dry-run` job (`--dry-run` on every push/PR, all three OSes)
+  call this single script; no other script or workflow builds release
+  artifacts. The pipeline: verify tag -> `uv build --wheel` ->
+  `uv export --format cyclonedx1.5 --frozen` -> SHA-256 digests ->
+  optional `--verify-install` clean-venv proof -> real mode only: DRAFT
+  release. `scripts/verify_release_tag.py` keeps its standalone CLI contract
+  (tool=/package=/version= stdout lines, exit 0/1/2) and now also exposes
+  importable logic (`parse_release_tag`, `verify_tag`) that release.py reuses;
+  `verify_tag` returns DISTINCT refusal reasons — malformed tag, unknown
+  tool slug, bundle slug ("only tools have release tags"), version mismatch
+  (naming the manifest's real version) — so callers and tests can tell them
+  apart. Reverse: inline the logic back into one file or split into a
+  package.
+- **`uv export` flag correction (the old release.yml was broken).** uv 0.14.0
+  wants `--output-file` (short `-o`), NOT `--output` — the round-1
+  release.yml's export step would have failed on the first real tag.
+  `cyclonedx1.5` is a valid `--format` value but marked EXPERIMENTAL in
+  0.14.0 (stderr warning; `--preview-features sbom-export` silences it).
+  Decision: do NOT pass the preview flag (it could become invalid when the
+  feature stabilizes; the warning is harmless) and capture stdout (uv also
+  echoes the SBOM to stdout even with `--output-file`). Verified live
+  2026-12-27: exit 0, valid CycloneDX 1.5 document, 44 components for
+  vitools-yt-md. Reverse: pass `--preview-features sbom-export`.
+- **`uv build --wheel` (wheel only).** Bare `uv build` emits BOTH an sdist and
+  a wheel; the release attaches the wheel, so the script passes `--wheel`
+  and then asserts exactly one `*.whl` in the output directory (a stale wheel
+  from an earlier run fails loudly with a clear message instead of being
+  silently digested). Reverse: drop `--wheel` and digest both artifacts.
+- **Digests are computed in Python (hashlib), not via the `sha256sum` shell
+  command.** The round-1 release.yml piped through `sha256sum`, which does
+  not exist on windows-latest — the old workflow could never have run on a
+  Windows runner. `SHA256SUMS` uses the sha256sum-compatible format
+  `<64 hex>  <name>` (two spaces), LF endings forced on every OS, sorted by
+  file name, covering the wheel and the SBOM. Reverse: shell out to
+  sha256sum (re-breaks Windows).
+- **The SBOM is NOT byte-deterministic, and that is accepted.** uv embeds a
+  generation timestamp and a random `urn:uuid` serialNumber in the CycloneDX
+  document, so the SBOM's digest differs between runs (observed: three dry
+  runs, three distinct SBOM digests, identical wheel digest). Digests are
+  computed over the artifacts of the SAME run, which is the correct
+  semantics for integrity verification; byte-reproducible SBOMs would need
+  post-processing uv's output (rejected: tampering with a security artifact).
+  Reverse: normalize the timestamp/serialNumber before digesting (not
+  recommended).
+- **Tag resolution order: argv -> tag-event env -> (dry-run only) manifest
+  derivation.** `GITHUB_REF_NAME` is consulted ONLY when
+  `GITHUB_REF_TYPE=tag`, so a pull-request context ref (e.g.
+  `refs/pull/123/merge`) can never be mistaken for a release tag. In
+  `--dry-run` with no tag anywhere, the script derives a synthetic
+  `<tool>-v<version>` from the first tool manifest (sorted by slug,
+  deterministic) and says so on stderr — a tag NAME used as a string
+  argument only; no git tag is created (hard limit). Real mode with no tag
+  exits 2 (usage). Reverse: require the tag argument always.
+- **Real mode creates DRAFTs only and refuses without a token.** The script
+  runs `gh release create <tag> --draft --verify-tag --title ... --notes ...
+  <wheel> <sbom> <digests>`; `--draft` is what makes a tag push unable to
+  produce a published release. Before calling `gh` it requires `GH_TOKEN` or
+  `GITHUB_TOKEN` in the environment and exits 1 with a clear message
+  otherwise (verified live: real mode without a token exits 1 before any gh
+  call). release.yml grants `contents: write` solely for this step and passes
+  the automatic workflow token as `GH_TOKEN: ${{ github.token }}` UNQUOTED —
+  the repo secret scanner's token-assignment pattern requires a QUOTED value,
+  so quoting the YAML value would trip `vitools validate --strict` (verified:
+  scanner clean with the unquoted form). Only this workflow may create
+  releases, and only drafts; publishing is an owner-only manual action.
+  Reverse: drop `--draft` (would allow published releases — do not).
+- **The wheel install proof is a script flag (`--verify-install`), reusing
+  `vitools_core.smoke`.** After building, the script creates a clean temp
+  venv OUTSIDE the workspace (`uv venv --python 3.12`), installs the BUILT
+  wheel file with `uv pip install <wheel>` (base dependencies only —
+  installing a wheel file never selects the `[asr]` extra; verified: neither
+  speech module importable in the proof venv), runs `<cli> --version`
+  (exit 0, output printed), and runs a real MCP stdio handshake via
+  `smoke_mcp_command` (initialize -> notifications/initialized -> tools/list,
+  exact tool parity with the manifest's declared tools, stdout purity,
+  annotations, schema-size bounds). Venv binary paths are cross-platform
+  (`bin/` vs `Scripts/`, `.exe` on win32). The handshake intentionally writes
+  to the child's stdin (JSON-RPC protocol requirement — the same documented
+  exception as smoke.py; every OTHER subprocess call in the script uses
+  stdin=DEVNULL). Reverse: inline a private JSON-RPC client (duplicates
+  smoke.py).
+- **CI rehearsal: new `release-dry-run` job in ci.yml, all three OSes.**
+  Runs `uv run python scripts/release.py --dry-run --verify-install
+  --out-dir dist` (tag derived from the manifest) and uploads `dist/` as the
+  `release-dry-run-<os>` artifact via `actions/upload-artifact` pinned to
+  `cf430e030ddbb5b0abf93d22962f4752f3646cd9` (v7.0.2, re-verified via
+  `gh api` 2026-12-27: lightweight tag whose ref points directly at the
+  commit). What CI covers: tag verification, wheel build, SBOM export,
+  digests, clean-venv base install, `--version`, and the real MCP handshake
+  on ubuntu/macos-15/windows. What CI does NOT cover: the real-mode
+  `gh release create --draft` call (needs a real tag push + workflow token;
+  covered only by unit tests with a faked subprocess seam) and publishing
+  (owner-only). The verify job's mypy step now also type-checks
+  `scripts/release.py`, `scripts/verify_release_tag.py`,
+  `scripts/ci_verify.py` — mypy resolves their `vitools_core` imports when
+  the package src is a co-target in the same invocation, so NO config change
+  and no py.typed marker were needed (verified clean on both platforms).
+  Reverse: drop the job / the script arguments from the mypy step.
+- **`--root` flag on release.py for testability** (same convention as
+  `vitools validate --root` from M1); it defaults to the repo root resolved
+  from the script's location, so workflows need no flag.
+- **Release-script tests: 27 new tests in
+  `packages/vitools-core/tests/test_release_script.py`, no real subprocess,
+  no tag, no release.** Scripts are loaded by path via importlib with
+  `sys.modules` registration BEFORE `exec_module` (release.py's sibling
+  `from verify_release_tag import ...` resolves through sys.modules, and
+  dataclasses resolve string annotations through
+  `sys.modules[cls.__module__]` — registering first avoids both pitfalls).
+  The subprocess seam is faked (pattern from test_ci_verify.py) with every
+  call asserting argument-list + timeout + stdin=DEVNULL + no shell;
+  tag-verification tests use programmatic fixture repos (conftest helpers)
+  in tmp_path, never the real repository. Coverage: valid/wrong-version/
+  unknown-tool/bundle-slug/malformed tags each refusing with their distinct
+  message; dry-run producing wheel+SBOM+SHA256SUMS with digests recomputed
+  independently and NO gh call; GITHUB_OUTPUT lines; tag resolution order;
+  real mode creating only a `--draft --verify-tag` release with a token and
+  refusing without one; build failure -> exit 1 with the stderr tail;
+  `--verify-install` orchestration incl. handshake failure -> exit 1.
+  Reverse: delete the test file (would unpin all of the above).
+- **Local gate evidence (2026-12-27, macOS arm64):** full gate green —
+  ruff check + format --check (124 files), mypy strict on both packages with
+  and without the scripts, on both `--platform` defaults and `win32`
+  (34/37 files clean), 513 tests passed (486 + 27 new),
+  `validate --strict --check-drift` 0 errors, `vitools check` 7/7. Dry-run
+  with the synthetic tag `yt-md-v0.1.0`: exit 0, wheel
+  `vitools_yt_md-0.1.0-py3-none-any.whl` (36,141 bytes), SBOM
+  `yt-md.sbom.cdx.json` (371,502 bytes, CycloneDX 1.5, 44 components),
+  SHA256SUMS verified with `shasum -a 256 -c` (both OK). Refusals verified
+  live: `yt-md-v9.9.9` -> exit 1 "version mismatch ... declares 0.1.0";
+  `v0.1.0` -> exit 1 "malformed"; `no-such-tool-v0.1.0` -> exit 1 "unknown
+  tool"; `vitools-meta-v0.1.0` -> exit 1 "is a bundle, not a tool"; no tag in
+  real mode -> exit 2. Clean-venv proof (via `--verify-install`): exit 0,
+  `yt-md --version` -> `yt-md 0.1.0`, handshake ok (yt_transcribe,
+  yt_metadata, yt_doctor). Both workflow YAMLs parse (pyyaml safe_load).
+- **Not verified in M4:** the real-mode `gh release create --draft` path
+  end-to-end (no per-tool tag exists and hard limits forbid creating one or
+  any release — the path is unit-tested with a faked subprocess only); the
+  `release-dry-run` CI job on real GitHub runners (local macOS run green
+  only; the orchestrator observes CI — windows/macos legs unexercised until
+  then); `gh` behavior on GitHub-hosted runners specifically (preinstalled
+  there per GitHub docs, not verified from this machine).

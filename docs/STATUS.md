@@ -1,7 +1,7 @@
 # ViTools build status
 
-Last updated: 2026-12-26 (M2 complete)
-Current branch: `m2/generator` (M2 worktree; orchestrator integrates into `build/foundation`)
+Last updated: 2026-12-26 (M3 complete)
+Current branch: `m3/scaffold` (M3 worktree; orchestrator integrates into `build/foundation`)
 Repository: https://github.com/Vioxniv/vitools (private)
 
 ## Environment (recorded 2026-12-26)
@@ -24,7 +24,7 @@ Repository: https://github.com/Vioxniv/vitools (private)
 | M0 Setup | done | baa63d1 | — |
 | M1 Core and validation | done | (see log; docs commit is HEAD) | — (gate green: lock, sync, ruff, mypy strict, 77 tests, validate --strict) |
 | M2 Generator and adapters | done | c0e885f (code complete; docs commit is HEAD) | — (gate green: lock, sync, ruff, format, mypy strict, 109 tests, validate --strict --check-drift; sync idempotent; drift negative test passes) |
-| M3 Scaffolders, smoke, meta-skills | not started | — | new/new-skill/new-bundle/bump/smoke/check, vitools-meta bundle, 3 meta-skills |
+| M3 Scaffolders, smoke, meta-skills | done | aa2bed5 (code complete; docs commit is HEAD) | — (gate green: lock, sync, ruff, format, mypy strict, 161 tests, validate --strict --check-drift; `vitools check` green; temp-copy scaffold+check gate green with a real mcp 2.4.1 server handshake) |
 | M4 yt-md | not started | — | pipeline, CLI, MCP server, doctor, yt-md + roblox-video-miner skills |
 | M5 Integration | not started | — | full sync + check, Inspector, git+file install, SBOM, schema validation |
 | M6 Review and handoff | not started | — | self-review, draft PR, CI check, docs/reports/VITOOLS-01.md |
@@ -54,17 +54,38 @@ Repository: https://github.com/Vioxniv/vitools (private)
    drift gate; 32-test generator suite with per-harness golden fixtures;
    docs/install.md; committed generated catalog files (empty unit lists until
    M3/M4). See docs/decisions.md (2026-12-26 M2 entry) for every judgment call.
-4. M3–M4 implemented in order, each behind its gate command set; sub-sessions
+4. M3: done on branch `m3/scaffold` (2026-12-26). Gate green from the repo
+   root: `uv lock --check`, `uv sync --all-packages`, `ruff check`,
+   `ruff format --check`, `mypy packages/vitools-core/src` (strict),
+   `pytest packages/vitools-core` (161 passed), `vitools validate --strict
+   --check-drift`, and the aggregate `uv run vitools check` (7/7 gates).
+   Delivered: scaffolders `new`/`new-skill`/`new-bundle`/`bump`
+   (`scaffold.py`, pure-stdlib PNG writer, in-memory schema validation
+   before write, no-overwrite, auto re-sync), smoke tester (`smoke.py`,
+   real JSON-RPC stdio handshake: stdout purity, exact tool parity,
+   ToolAnnotations, 16 KiB schemas, 44-char names, timeouts + process-group
+   kills), the aggregate `check` gate (one pass/fail table), 51 new tests
+   (161 total) incl. good/bad MCP fixtures and CLI pass/fail, the
+   `vitools-meta` bundle with the three meta-skills (create-vitool,
+   sync-adapters, validate-vitool) + generated `plugins/vitools-meta/**`,
+   and CI wiring of the aggregate gate. Temp-copy M3 gate green: scaffold
+   tool (with CLI+MCP) + bundle + two skills, `uv lock && uv sync
+   --all-packages`, `vitools check` -> all gates pass, no hand edits; the
+   scaffolded real mcp 2.4.1 server passed the live smoke handshake. One
+   spec change: bundle `skills` is now optional (empty bundles valid) —
+   see docs/decisions.md (M3 entry) for every judgment call.
+5. M4–M5 implemented in order, each behind its gate command set; sub-sessions
    used with disjoint file ownership, work checked by the orchestrator before
    merge.
-5. M5 integration, M6 review + draft PR + handoff report.
+6. M5 integration, M6 review + draft PR + handoff report.
 
 ## Resume instructions for a fresh session
 
 Read `docs/vitools-rfc.md` (full spec) and the VITOOLS-01 build prompt
-corrections recorded in `docs/decisions.md`. Run
-`uv run vitools check` (once M3 lands) or the per-milestone gate commands
-listed in the build prompt. Never edit generated files (`plugins/**`,
-marketplace catalogs, `adapters/configs/**`, `skills.sh.json`,
-`docs/catalog.md`) by hand; run `uv run vitools sync` instead. Verify zero
-drift with `uv run vitools validate --strict --check-drift`.
+corrections recorded in `docs/decisions.md`. Run `uv run vitools check`
+(the aggregate gate: ruff, format, mypy, pytest, validate --strict, drift,
+smoke --all) or the per-milestone gate commands listed in the build prompt.
+Never edit generated files (`plugins/**`, marketplace catalogs,
+`adapters/configs/**`, `skills.sh.json`, `docs/catalog.md`) by hand; run
+`uv run vitools sync` instead (the M3 scaffolders re-run it automatically).
+Verify zero drift with `uv run vitools validate --strict --check-drift`.

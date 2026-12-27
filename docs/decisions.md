@@ -330,3 +330,116 @@ build prompt, checked by the owner on 2026-12-26 unless noted):
   `cli.py` reported success but did not persist to disk; `cli.py` was rewritten
   via a shell heredoc and verified. All other files were verified on disk after
   writing.
+
+## 2026-12-26 (M3, branch `m3/scaffold`)
+
+- **Bundle schema relaxed for empty bundles (deviates from the M1
+  decision).** `skills` is no longer required and `minItems: 1` was dropped
+  from `schemas/bundle.schema.json`; the pydantic `BundleManifest.skills`
+  defaults to `[]`. Reason: the M3 task requires `vitools new-bundle` to
+  scaffold a bundle with NO skills yet that still passes
+  `validate --strict`, and TOML cannot mix a `skills = []` value with later
+  `[[skills]]` table-array appends (the key must be omittable). The M1 test
+  `test_bundle_requires_at_least_one_skill` encoded the old spec and was
+  replaced by `test_bundle_without_skills_loads_empty` +
+  `test_bundle_with_skills_still_loads` — a spec change mandated by the M3
+  task, not a weakened test. Reverse: restore required + minItems and make
+  `new-bundle` refuse or scaffold a placeholder skill.
+- **Every scaffolder re-runs the generator after writing** (`new`,
+  `new-skill`, `new-bundle`, `bump` all call `sync`). Reason: the M3 gate
+  runs `vitools check` — which includes the drift gate — after only the
+  listed scaffold commands with NO hand edits, so generated files must
+  already match disk. If `sync` fails (e.g. a pre-existing unknown file in
+  a generated folder), the scaffolded files stay on disk (they are valid)
+  and the error names the fix. Reverse: drop `_sync_after_scaffold` and
+  document `vitools sync` as a required follow-up step.
+- **`vitools new` without `--with-mcp`/`--with-cli` scaffolds no
+  entrypoint** (task-mandated): the manifest carries an empty
+  `[entrypoints]` table; entrypoints are added later by editing the
+  manifest and creating the module.
+- **`new-skill` role choice:** tool owner -> `tool-usage`, bundle owner ->
+  `meta-authoring` (task allowed either for bundles).
+- **`vitools smoke` with no argument exits 2** (usage error naming the
+  fix) rather than defaulting to `--all`; passing both a slug and `--all`
+  also exits 2. `--all` stays explicit.
+- **Tool-list parity is exact set equality**: tools missing from
+  `tools/list` AND undeclared tools advertised both fail the smoke gate.
+- **Smoke treats a server that does not exit within 5 s of stdin close as
+  a failure** (killed, named in the detail): stdio servers should exit on
+  EOF; this also guarantees no orphans.
+- **Smoke handshake sends protocolVersion `2025-06-18`**, verified live
+  against mcp 2.4.1 on the build machine (accepted and echoed).
+- **`vitools check` invokes ruff/mypy/pytest as
+  `sys.executable -m <tool>` subprocesses** (the environment `uv run`
+  provides) instead of nesting `uv run`; validate, drift, and smoke call
+  their Python functions directly. Subprocesses only where a real process
+  is required, always argument lists + timeouts + kills. mypy runs over
+  every existing `packages/*/src` tree (strict override still applies only
+  to `vitools_core.*`).
+- **Scaffolder templates live in `scaffold.py` as constants.**
+  `skills/create-vitool/assets/*.tmpl` are author-facing mirrors rendered
+  FROM those templates by a one-off script at authoring time; the command
+  never reads the `.tmpl` files (works in any repo, no coupling). Keep the
+  two in sync manually when editing either.
+- **Scaffolded doctor tool raises `ToolError` on an unknown `check`
+  argument** (honest input validation) instead of a Python-version gate:
+  ruff UP036 flags `sys.version_info < (3, 12)` under
+  `requires-python = ">=3.12"`. `ToolAnnotations` kwargs are snake_case
+  (mypy rejects camelCase) and serialize camelCase on the wire (verified
+  live against mcp 2.4.1).
+- **Scaffolded manifests derive author/repository/git_repo from
+  `catalog.toml`** (owner name/url, marketplace repository; `git_repo` =
+  repository + `.git` unless already suffixed). Brand color is fixed
+  `#1A73E8`, matching the generated PNGs; `short_description` is the
+  description truncated to 125 chars; the antigravity logo carries 51 px
+  (~10%) transparent padding.
+- **Scaffolder input rejections (exit 2, naming rule + fix):** slug
+  pattern/length; display_name 2-80 chars, Antigravity prefix/suffix rule,
+  no double quote (it is embedded in generated Python code), no
+  second-person pronoun (it appears in skill prose); description 10-1024
+  chars, single line, third person; combined skill description <= 1024
+  chars.
+- **`bump` exit codes:** unknown slug -> 2, malformed SemVer -> 2,
+  not-greater version -> 1. `bump` also updates `src/<pkg>/__init__.py`
+  `__version__` when it still equals the old version. SemVer comparison
+  implements prerelease ordering (a prerelease sorts before its release).
+- **TOML edits are deliberate text manipulations** (`new-skill` appends a
+  `[[skills]]` block; `bump` replaces `version`/`git_ref` inside the target
+  table): no TOML-writer dependency is added (runtime deps stay
+  pydantic/jsonschema/pyyaml). Every edit is re-parsed with tomllib and
+  schema-validated in memory BEFORE writing; writes go through a temp file
+  + rename (correction 24 pattern).
+- **PNG logos use a pure-stdlib writer** (`struct` + `zlib`, filter type 0,
+  8-bit RGBA): no imaging dependency added. 512x512; the antigravity
+  variant scales the same mark into the inner region with ~10% transparent
+  padding.
+- **CI wiring (condition met: `vitools check` green on the M3 branch
+  state).** `scripts/ci_verify.py` now runs the aggregate
+  `uv run vitools check` (900 s timeout); `.github/workflows/ci.yml`
+  SUPPLEMENTS — the proven per-step jobs (lock, sync, ruff, format, mypy,
+  pytest, validate) are kept and a final `uv run vitools check` step was
+  added. Reverse: drop the added step and restore the old COMMANDS list.
+- **mcp 2.4.1 verified live on the build machine (2026-12-26):** imports
+  (`mcp.server.MCPServer`, `mcp.server.mcpserver.exceptions.ToolError`,
+  `mcp.types.ToolAnnotations`), `MCPServer(name=, version=)`,
+  `@server.tool(..., annotations=ToolAnnotations(...))` with snake_case
+  kwargs serializing camelCase on the wire, newline-delimited JSON-RPC 2.0
+  stdio, `ToolError` -> `isError: true` with the `Error executing tool
+  <name>:` prefix, protocolVersion `2025-06-18` accepted, clean exit 0 on
+  stdin close, `py.typed` shipped (mypy-safe). The scaffolded
+  `mcp_server.py` template was verified END-TO-END: in the temp-copy M3
+  gate a scaffolded tool's real server passed the smoke handshake
+  (`smoke --all`: 2 passed, 2 skipped).
+- **Smoke process handling:** children spawn in their own process group on
+  POSIX (`start_new_session`) so `killpg` never hits the parent group;
+  child stderr is drained by a daemon thread and its tail is attached to
+  failure messages. Windows falls back to `proc.kill()` — process-TREE
+  kill on Windows is NOT implemented (fixtures are single-process; not
+  verified on Windows).
+- **Not verified in M3:** MCP Inspector 2.21.0 was not run (no npx
+  exercise; documented for M5); native `claude`/`agy` validators not
+  installed; mcp SDK versions other than 2.4.1; whether a
+  all-defaults `ToolAnnotations()` still emits an `annotations` key (the
+  smoke gate requires the key; the scaffolded template sets explicit
+  hints); CI on Windows/macos runners for the new aggregate step (local
+  macOS run green only).

@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import make_bundle, make_skill, make_tool, make_valid_repo, write_file
+from conftest import make_base, make_bundle, make_skill, make_tool, make_valid_repo, write_file
 from vitools_core.cli import main
 
 
@@ -107,6 +107,7 @@ def test_module_entrypoint_subprocess(tmp_path: Path) -> None:
         text=True,
         timeout=120,
         check=False,
+        stdin=subprocess.DEVNULL,
     )
     assert completed.returncode == 0, completed.stderr
     assert "OK: 0 errors" in completed.stdout
@@ -118,6 +119,7 @@ def test_module_entrypoint_subprocess(tmp_path: Path) -> None:
         text=True,
         timeout=120,
         check=False,
+        stdin=subprocess.DEVNULL,
     )
     assert failed.returncode == 1
 
@@ -129,3 +131,16 @@ def test_list_json_unclaimed_skill(tmp_path: Path, capsys: pytest.CaptureFixture
     payload = json.loads(capsys.readouterr().out)
     skills = {row["name"]: row for row in payload["skills"]}
     assert skills["loose-skill"]["claimed_by"] is None
+
+
+def test_validate_with_malformed_toml_exits_cleanly(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A malformed manifest must not produce a raw traceback (Task 2c)."""
+    make_base(tmp_path)
+    make_tool(tmp_path, "broken-tool", manifest="schema_version = '1.0'\n[tool\nname = 'x'\n")
+    code = main(["validate", "--root", str(tmp_path)])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.err
+    assert "Traceback" not in captured.out

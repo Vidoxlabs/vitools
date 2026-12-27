@@ -312,8 +312,19 @@ def resolve_root(root: Path | None = None) -> Path:
 
 
 def _load_toml(path: Path) -> dict[str, Any]:
-    with path.open("rb") as handle:
-        return tomllib.load(handle)
+    """Parse one TOML file; any read/parse failure is a ManifestError.
+
+    A raw tomllib.TOMLDecodeError (or OSError) must never escape as an
+    internal error: every vitools command loads manifests, and a malformed
+    file previously crashed them with a traceback (round-2 Task 2, pattern c).
+    """
+    try:
+        with path.open("rb") as handle:
+            return tomllib.load(handle)
+    except tomllib.TOMLDecodeError as exc:
+        raise ManifestError(path, [f"invalid TOML: {exc}"]) from exc
+    except OSError as exc:
+        raise ManifestError(path, [f"unreadable file: {exc}"]) from exc
 
 
 def _to_model[ModelT: BaseModel](model: type[ModelT], data: dict[str, Any], path: Path) -> ModelT:

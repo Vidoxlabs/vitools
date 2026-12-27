@@ -228,3 +228,27 @@ def test_skill_markdown_helper_is_valid(tmp_path: Path) -> None:
     docs = discover_skills(tmp_path)
     assert docs[0].error is None
     assert path.is_file()
+
+
+def test_malformed_toml_tool_manifest_is_a_load_error_not_a_crash(tmp_path: Path) -> None:
+    """Malformed TOML must surface as a ManifestError, not a raw TOMLDecodeError.
+
+    Regression (Task 2c): _load_toml let tomllib.TOMLDecodeError escape, so a
+    malformed vitool.toml crashed every vitools command with a traceback
+    (exit 1) instead of a clean manifest error.
+    """
+    make_base(tmp_path)
+    make_tool(tmp_path, "broken-tool", manifest="schema_version = '1.0'\n[tool\nname = 'x'\n")
+    units, errors = load_units(tmp_path)
+    assert units == []
+    assert len(errors) == 1
+    assert isinstance(errors[0], ManifestError)
+    assert "broken-tool" in str(errors[0])
+
+
+def test_malformed_toml_catalog_raises_manifest_error(tmp_path: Path) -> None:
+    """A malformed catalog.toml raises ManifestError (never TOMLDecodeError)."""
+    make_base(tmp_path)
+    write_file(tmp_path / "catalog.toml", "schema_version = '1.0'\n[marketplace\n")
+    with pytest.raises(ManifestError):
+        load_catalog(tmp_path)

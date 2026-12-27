@@ -1,0 +1,22 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "demo-tool": {
+        "type": "local",
+        "command": [
+          "uvx",
+          "--from",
+          "git+https://example.com/repo.git@demo-tool-v0.1.0#subdirectory=packages/demo-tool",
+          "demo-tool-mcp"
+        ],
+        "codemode": false,
+        "timeout": {
+          "startup": 60000,
+          "catalog": 60000,
+          "execution": 300000
+        }
+      }
+    }
+  }
+}

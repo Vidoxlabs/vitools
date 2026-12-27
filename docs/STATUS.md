@@ -1,0 +1,297 @@
+# ViTools build status
+
+Last updated: 2026-12-27 (Round 2 M6)
+Current branch: `build/foundation` (round-1 head `9d17246` at round-2 start; round-2 milestone work lands on worktree branches such as `r2/m1-findings`, merged and pushed by the orchestrator)
+Repository: https://github.com/Vioxniv/vitools (private)
+
+## Environment (recorded 2026-12-26)
+
+| Tool | Version | Notes |
+| :-- | :-- | :-- |
+| git | 2.54.0 (Apple Git-157) | |
+| uv | 0.14.0 | Installed via Homebrew with owner approval (was missing; build prompt stop condition) |
+| python3 | 3.12.16 via `uv python install 3.12` | System python3 is 3.9.6; uv-managed 3.12 used for all work |
+| node | v26.15.1 | |
+| npx | 11.21.3 | |
+| gh | 2.108.0 | Authenticated as Vioxniv, scopes: gist, read:org, repo, workflow |
+| ffmpeg | MISSING | Recorded per limit 6; yt-md tests run offline, doctor reports it |
+| deno | MISSING | Recorded per limit 6; doctor reports it |
+
+## Round 2 (VITOOLS-02)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| M1 Review findings | in progress (local gate green; CI pending) | `0eca344` (this STATUS update committed on top) | orchestrator merge + push; CI green on all 3 OSes per the round-2 done-rule |
+| M2 [asr] extra | in progress (local gate green; CI pending) | `7bd84dd` (this STATUS update committed on top) | orchestrator merge + push; CI green on all 3 OSes per the round-2 done-rule |
+| M3 Real clients | in progress (local gate green; `vitools clients` run green; CI pending) | `cdd440c` (this STATUS update committed on top) | orchestrator merge + push; CI green incl. the new `clients` job per the round-2 done-rule |
+| M4 Release rehearsal | in progress (local gate green; CI pending) | `169dec5` (docs committed on top) | orchestrator merge + push; CI green on all 3 OSes incl. the new `release-dry-run` job per the round-2 done-rule |
+| M5 Extension proof + live-test decision | in progress (local gate green; CI pending) | `6664f37` (this STATUS update committed on top) | orchestrator merge + push; CI green per the round-2 done-rule |
+| M6 Final review + guide + report | in progress (local gate green, 526 tests; CI pending orchestrator merge + push) | `35e294e` + `c9284b0` (report/docs commits on top) | orchestrator merge + push; CI green on all jobs for the M6 head per the round-2 done-rule |
+
+M1 delivered on branch `r2/m1-findings` (separate worktree): fixes for the
+three automated review findings on draft PR #1 — A1 (invalid cached notes
+are cache misses with warnings, never crashes), A2 (audio download
+deadline + socket timeout + bounded retries), A3 (ffmpeg TimeoutExpired →
+YT_ASR_FAILED, stdin=DEVNULL) — each with regression tests shown failing
+before the fix; the repo-wide pattern search (Task 2: unreferenced
+constants, subprocess stdin/timeout hygiene, parsing that escapes as
+internal error — fixed with tests or documented with reasons); the
+empty-bundle generator fix (Task 3: skill-less bundles ship nothing);
+and the VITOOLS-01 CI-history correction (Task 4). Local gate green:
+ruff check, ruff format --check, mypy strict on both packages, 393 tests,
+`validate --strict --check-drift`, `vitools check` 7/7, `sync` idempotent.
+Round-2 done-rule (adopted with the Task-4 correction): a milestone is
+done only when its local gate passes AND CI is green on all three OSes
+for its pushed commit — M1 stays in progress until the orchestrator's
+push is observed green. Candidate scope for M2-M6 (not yet scheduled):
+the "Suggested next round" items in docs/reports/VITOOLS-01.md.
+
+M2 delivered on branch `r2/m2-asr` (separate worktree): the `[asr]`
+speech extra — `mlx-whisper`/`faster-whisper` moved from the base install
+to `[project.optional-dependencies] asr` (base keeps captions, metadata,
+doctor, CLI, MCP server, yt-dlp); the `[runtime.extras]` manifest table
+(schema + pydantic model + validator tests); `vitools configs --extra
+<tool>:<extra>` printing every harness's standalone config with the PEP 508
+direct-reference install form (base output byte-identical when no extra is
+passed; unknown tool/extra exits 2); the new `YT_ASR_NOT_INSTALLED` error
+(exit 6, shared missing-prerequisite class) raised BEFORE any audio download
+when captions are unavailable + `max_tier="asr"` + the speech extra is
+absent; `yt_doctor` reporting speech as a tri-state (`installed` /
+`not_installed` / `unsupported_platform`) with a `fix_command`; docs and
+both skills updated. Local gate green: ruff check + format, mypy strict on
+both packages (also `--platform win32`), 436 tests, `validate --strict
+--check-drift`, `vitools check` 7/7, `sync` idempotent. Measured on macOS
+arm64 (2026-12-27): fresh base venv 57 MiB installed / ~18 MB compressed
+download; with-extra venv 1144 MiB installed / ~314 MB download (extra adds
+~1087 MiB installed); Linux x86_64 resolution dry-run only (base ~19 MB /
+[asr] ~134 MB download; installed size not verified, no Docker). Truly-
+absent-env proof: fresh venv with the base install (find_spec None for both
+speech modules) runs `--version`, `doctor --json` (status not_installed),
+and 74 behavioral tests incl. the YT_ASR_NOT_INSTALLED path; the full 436-
+test suite passes in the with-extra venv. The uvx direct-reference `[asr]`
+form was verified end-to-end against a `git+file://` remote at the final
+head commit (`--version` exit 0; doctor reports `installed`), and the base
+form reports `not_installed` with the fix command. All measurements,
+commands, and judgment calls are in docs/decisions.md (2026-12-27 R2-M2
+entry).
+
+The round-1 (VITOOLS-01) milestone table follows below, unchanged.
+
+## Milestones
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| M0 Setup | done | baa63d1 | — |
+| M1 Core and validation | done | (see log; docs commit is HEAD) | — (gate green: lock, sync, ruff, mypy strict, 77 tests, validate --strict) |
+| M2 Generator and adapters | done | c0e885f (code complete; docs commit is HEAD) | — (gate green: lock, sync, ruff, format, mypy strict, 109 tests, validate --strict --check-drift; sync idempotent; drift negative test passes) |
+| M3 Scaffolders, smoke, meta-skills | done | aa2bed5 (code complete; docs commit is HEAD) | — (gate green: lock, sync, ruff, format, mypy strict, 161 tests, validate --strict --check-drift; `vitools check` green; temp-copy scaffold+check gate green with a real mcp 2.4.1 server handshake) |
+| M4 yt-md | done | 0a16c7f (code complete; docs commit is HEAD) | — (gate green: lock, sync, ruff, format, mypy strict on both packages, 333 tests total incl. 172 yt-md, validate --strict --check-drift, smoke yt-md real handshake, doctor --json exit 0, wheel + bare-venv --version proof) |
+| M5 Integration | done | 10b8f6a | all 7 gate items verified (see docs/reports/VITOOLS-01.md) |
+| M6 Review and handoff | done | 802cc06 | strict review + 9 fixes merged; draft PR opened; report in docs/reports/VITOOLS-01.md |
+
+## Plan
+
+1. M0: bootstrap (done in commit baa63d1).
+2. M1: done on branch `m1/core` (2026-12-26). Gate green from the repo root:
+   `uv lock`, `uv lock --check`, `uv sync --all-packages`, `ruff check`,
+   `ruff format --check`, `mypy packages/vitools-core/src` (strict),
+   `pytest packages/vitools-core` (77 passed), `vitools validate --strict`.
+   Delivered: uv workspace + lockfile, catalog.toml, four JSON schemas,
+   vitools-core (manifest/validator/CLI + bundled schema copies), 77-test
+   pytest suite, AGENTS.md, CLAUDE.md, docs/security.md, ci.yml (3 OS,
+   pinned SHAs), release.yml (per-tool tags, not yet exercised), scripts.
+3. M2: done on branch `m2/generator` (2026-12-26). Gate green:
+   `uv lock --check`, `uv sync --all-packages`, `ruff check`,
+   `ruff format --check`, `mypy packages/vitools-core/src` (strict),
+   `pytest packages/vitools-core` (109 passed), `vitools validate --strict
+   --check-drift`. `uv run vitools sync` is idempotent (second run writes
+   nothing) and the drift negative test (edit one byte -> exit 1 naming the
+   file -> restore via sync) passes. Delivered: eight harness adapters +
+   shared helpers + registry (`adapters/`), deterministic generator
+   (`generator.py`) with conflict rejection, stale-file safety (correction 28),
+   drift detection (correction 22), and bundled-schema refresh; `sync`,
+   `configs [--local]`, and `validate --check-drift` CLI subcommands; ci.yml
+   drift gate; 32-test generator suite with per-harness golden fixtures;
+   docs/install.md; committed generated catalog files (empty unit lists until
+   M3/M4). See docs/decisions.md (2026-12-26 M2 entry) for every judgment call.
+4. M3: done on branch `m3/scaffold` (2026-12-26). Gate green from the repo
+   root: `uv lock --check`, `uv sync --all-packages`, `ruff check`,
+   `ruff format --check`, `mypy packages/vitools-core/src` (strict),
+   `pytest packages/vitools-core` (161 passed), `vitools validate --strict
+   --check-drift`, and the aggregate `uv run vitools check` (7/7 gates).
+   Delivered: scaffolders `new`/`new-skill`/`new-bundle`/`bump`
+   (`scaffold.py`, pure-stdlib PNG writer, in-memory schema validation
+   before write, no-overwrite, auto re-sync), smoke tester (`smoke.py`,
+   real JSON-RPC stdio handshake: stdout purity, exact tool parity,
+   ToolAnnotations, 16 KiB schemas, 44-char names, timeouts + process-group
+   kills), the aggregate `check` gate (one pass/fail table), 51 new tests
+   (161 total) incl. good/bad MCP fixtures and CLI pass/fail, the
+   `vitools-meta` bundle with the three meta-skills (create-vitool,
+   sync-adapters, validate-vitool) + generated `plugins/vitools-meta/**`,
+   and CI wiring of the aggregate gate. Temp-copy M3 gate green: scaffold
+   tool (with CLI+MCP) + bundle + two skills, `uv lock && uv sync
+   --all-packages`, `vitools check` -> all gates pass, no hand edits; the
+   scaffolded real mcp 2.4.1 server passed the live smoke handshake. One
+   spec change: bundle `skills` is now optional (empty bundles valid) —
+   see docs/decisions.md (M3 entry) for every judgment call.
+5. M4: done on branch `m4/yt-md` (2026-12-26). Gate green from the repo
+   root: `uv lock --check`, `uv sync --all-packages`, `ruff check`,
+   `ruff format --check`, `mypy packages/vitools-core/src packages/yt-md/src`
+   (strict on both), `pytest` (333 passed: 161 vitools-core + 172 yt-md), `vitools validate --strict --check-drift`,
+   `vitools smoke yt-md` (real MCP handshake), `yt-md doctor --json` exit 0,
+   and the aggregate `uv run vitools check` (7/7 gates). Delivered:
+   `packages/yt-md/` (standalone installable package, zero workspace deps:
+   vitool.toml, pyproject with PEP 508 markers, README, LICENSE, 512x512 PNG
+   logos, 12 src modules, offline test suite with Protocol-seam fakes and a
+   live stdio MCP contract test), `skills/yt-md/` (tool-usage) and
+   `skills/roblox-video-miner/` (domain-workflow) with references, template,
+   and Codex metadata, generated `plugins/yt-md/**` + updated catalogs,
+   `skills.sh.json`, `adapters/configs/*`, `docs/catalog.md`, CI mypy/pytest
+   steps extended to yt-md, and the root mypy strict override extended to
+   `yt_md.*`. Correction-16 measurements (1.1 GB install, ~0.3 s MCP
+   handshake, [asr]-extra recommendation) and every judgment call are in
+   docs/decisions.md (2026-12-26 M4 entry). The Luau 0.749 claim was NOT
+   verified and is omitted from the skill reference.
+6. M5 integration, M6 review + draft PR + handoff report.
+
+## Resume instructions for a fresh session
+
+Read `docs/vitools-rfc.md` (full spec) and the VITOOLS-01 build prompt
+corrections recorded in `docs/decisions.md`. Run `uv run vitools check`
+(the aggregate gate: ruff, format, mypy, pytest, validate --strict, drift,
+smoke --all) or the per-milestone gate commands listed in the build prompt.
+Never edit generated files (`plugins/**`, marketplace catalogs,
+`adapters/configs/**`, `skills.sh.json`, `docs/catalog.md`) by hand; run
+`uv run vitools sync` instead (the M3 scaffolders re-run it automatically).
+Verify zero drift with `uv run vitools validate --strict --check-drift`.
+
+| R2-M1 Review findings | done | 98eebee | local gate green (394 tests); CI green all 3 OSes: runs 52045688350 + 52045693829 |
+
+| R2-M2 [asr] extra | done | 2a748e6 | local gate green (436 tests, base 57 MiB); CI green: runs 52047719139 + 52047723536 |
+
+| R2-M3 Real clients | in progress | cdd440c | local gate green (484 tests); `vitools clients` exit 0: claude-code 2.1.358 pass, codex 0.180.0 pass, opencode 1.19.6 pass (V2 accepted + local connection), mistral-vibe 3.2.9 not verified (config schema-valid; plugin loading needs sign-in); CI pending (new `clients` job + weekly schedule) |
+
+M3 delivered on branch `r2/m3-clients` (separate worktree): the pinned
+real-client check command `vitools clients [--client <id>]` (versions in
+repo-root `clients.toml`, the single source of truth; every run in a fresh
+temporary home with credential env vars stripped — no sign-in, no API key,
+no token); encoded per-client checks verified live on 2026-12-27 against
+Claude Code 2.1.358, Codex 0.180.0, OpenCode 1.19.6, and Mistral Vibe 3.2.9;
+the generator now emits each plugin's `.claude-plugin/icon.png` (declared
+logo copied byte-identical when compliant, deterministic brand tile
+otherwise) and the README install line `/plugin install <slug>
+--marketplace <owner>/<repo>` — after regeneration the real Claude Code
+validator reports no icon warning and no README advice; `docs/manual-checks.md`
+(Vibe five-liner + Cursor + Antigravity procedures); a separate CI `clients`
+job (ubuntu-latest, network) plus a weekly schedule (fires only once the
+workflow is on `main`). Local gate green: ruff check + format, mypy strict
+on both packages (also `--platform win32`), 484 tests, `validate --strict
+--check-drift`, `vitools check` 7/7, `sync` idempotent, `vitools clients`
+exit 0. All findings, judgment calls, and the not-verified list are in
+docs/decisions.md (2026-12-27 R2-M3 entry).
+
+| R2-M3 Real client checks | done | 216427d (incl. Windows isolation fix) | local gate green (484 tests); CI green incl. clients job: runs 52050296192 + 52050299877 |
+
+| R2-M4 Release rehearsal | done | 99ca5b8 | local gate green (513 tests, dry-run + refusal + clean-venv handshake evidence); CI green all jobs incl. release-dry-run matrix: runs 52053579264 + 52053583689 |
+
+| R2-M5 Extension proof + live-test decision | in progress | 6664f37 (this STATUS/decisions update committed on top) | local gate green (519 tests); temp-copy newcomer gates all green (tool+skill+dummy-harness); **live speech transcription NOT RUN — ffmpeg absent** (`command -v ffmpeg` exit 1, no output; system installs prohibited; owner permits a model download only if ffmpeg is already installed) |
+
+M4 delivered on branch `r2/m4-release` (separate worktree): the single
+tested release script `scripts/release.py` that BOTH the release workflow
+and CI call — tag verification against the tool's `vitool.toml`
+(`<tool>-v<version>`, distinct refusal messages for malformed tag / unknown
+tool / bundle slug / version mismatch, logic shared with the now-importable
+`scripts/verify_release_tag.py`), wheel build (`uv build --wheel`),
+CycloneDX 1.5 SBOM export (`uv export --format cyclonedx1.5 --frozen
+--output-file` — fixes the round-1 workflow's broken `--output` flag),
+SHA-256 digests computed in Python (the old `sha256sum` shell step could
+never run on Windows), a `--dry-run` mode (all checks, artifacts only,
+never a release or tag; tag derived from the manifest when not passed), and
+a `--verify-install` clean-venv proof (built wheel installed with base deps
+only outside the workspace, `yt-md --version` exit 0, real `yt-md-mcp`
+stdio handshake reusing `vitools_core.smoke`). Real mode creates a DRAFT
+GitHub release only (`gh release create --draft --verify-tag`, refuses
+without a token); `release.yml` now runs this script on a `*-v*` tag push
+with `contents: write` scoped to draft creation — only that workflow may
+create releases, and only drafts. CI gained a `release-dry-run` job
+(ubuntu/macos-15/windows) that rehearses the script on every push/PR and
+uploads the wheel, SBOM, and SHA256SUMS as the `release-dry-run-<os>`
+artifact (upload-artifact pinned to `cf430e03`, re-verified via `gh api`
+2026-12-27); the verify mypy step now also type-checks the repo scripts.
+27 new unit tests (513 total), all with a faked subprocess seam — no test
+creates a tag or a release. Local gate green: ruff check + format, mypy
+strict on both packages with and without scripts (also `--platform win32`),
+513 tests, `validate --strict --check-drift`, `vitools check` 7/7; dry-run
+exit 0 with digests verified via `shasum -a 256 -c`; wrong/malformed/
+unknown/bundle tags refuse with exit 1 and clear messages; clean-venv proof
+exit 0 (`yt-md 0.1.0`, handshake ok). Not verified: the real-mode
+`gh release create` path end-to-end (no tag exists; hard limits forbid
+creating one) and the CI job on real runners. All judgment calls in
+docs/decisions.md (2026-12-27 R2-M4 entry).
+
+M5 delivered on branch `r2/m5-extend` (separate worktree): the round-2
+extension proof — all three contributor guides (`docs/adding-a-tool.md`,
+`docs/adding-a-skill.md`, `docs/adding-a-harness.md`) followed LITERALLY in
+a temporary copy of the worktree (rsync, `.git` excluded because the
+worktree's `.git` is a gitdir pointer into the main checkout; no doc step
+needs git metadata) — adding a real tool (`probe-notes`, one MCP echo tool +
+one CLI echo command), a skill into the existing `vitools-meta` bundle
+(`probe-checklist`), and a dummy ninth harness (`dummy-harness`, one marker
+standalone file). Measured hand-edited files: tool 5, skill 1, harness 10
+(the harness doc's "one module, one registry line, one enum value, golden
+fixtures" phrasing does not match reality: the enum value must be added to
+THREE schema files, the registry is two line edits, and the golden-fixture
+repo in `tests/conftest.py` plus hardcoded-harness tests must be updated —
+see docs/decisions.md 2026-12-27 R2-M5 entry). Temp-copy gates all green:
+`uv lock`/`uv sync --all-packages`, `vitools sync`,
+`validate --strict --check-drift`, `smoke probe-notes` (real MCP handshake,
+2 tools match manifest), `vitools check` 7/7 (517 tests in the copy),
+`regenerate_golden.py`, `pytest -k generator`, full `pytest`
+(287 vitools-core after the 3 measured hardcoded-test fixes), `vitools
+configs`. Real-repo fixes committed from the findings: owner-aware
+scaffolded skill bodies + honest created/updated CLI report (5 regression
+tests), an adapter-signature regression test guarding the verified mypy
+gap (mypy --strict does not catch module/protocol signature drift; the
+doc's stale protocol block produced an adapter that passed mypy/sync/
+validate but crashed `vitools configs` with a TypeError), and doc
+corrections to all three guides plus the `adapters/__init__.py` docstring.
+**Live speech transcription NOT RUN:** `command -v ffmpeg` printed nothing
+and exited 1 on this machine (ffmpeg absent); system installs are
+prohibited and the owner permits a tiny model download only if ffmpeg is
+already installed, so no workaround was attempted (no ffmpeg install, no
+model download). Local gate green: ruff check + format, mypy strict on
+both packages (also `--platform win32`), 519 tests,
+`validate --strict --check-drift`, `vitools check` 7/7. All counts,
+evidence, and judgment calls in docs/decisions.md (2026-12-27 R2-M5
+entry).
+
+| R2-M5 Extension proof | done | 74f5905 | local gate green (519 tests); CI green: runs 52055377099 + 52055380752; live speech test NOT RUN (ffmpeg absent) |
+
+| R2-M6 Final review + guide + report | in progress | `35e294e` + `c9284b0` (report/docs commits on top) | local gate green (526 tests = 519 + 7 new); CI pending orchestrator merge + push (last pushed head `11cb7a5` green: runs 52055892514 + 52055897246) |
+
+M6 delivered on branch `r2/m6-review` (this worktree): the strict review of
+the whole PR #1 diff found TWO new issues, both demonstrated live and fixed
+with regression tests shown failing before the fix (commit `35e294e`):
+(1) `vitools validate` crashed with raw tracebacks on a malformed
+pyproject.toml (`TOMLDecodeError` out of the validator's direct
+`tomllib.load` calls) or an unreadable SKILL.md / skill dir
+(`PermissionError` out of `discover_skills`) — `run_validation` now guards
+every check against OSError (findings, not crashes) with precise point
+guards (`_load_pyproject`, the `discover_skills` per-entry guard, the
+ownership existence check); (2) manifest-declared read paths (`[[skills]]`
+path, logo) were not containment-checked — a resolvable `../outside` claim
+passed validate green while sync vendored outside-repo files — new
+`manifest.path_stays_inside` now refuses escaping paths in the validator,
+the generator's skill vendoring, and the icon logo read (sync fails closed).
+All previously fixed findings (round-1 nine + the automated review bot's
+five threads: A1/A2/A3, Windows isolation, `.exe` assertions) were confirmed
+present in code and tests. Also delivered: `docs/reviewing-pr-1.md` (the ten
+files that matter most, in reading order; linked from CONTRIBUTING.md) and
+the `docs/reports/VITOOLS-02.md` draft (all numbers verified against the
+repo + GitHub API; the plan's six bot findings corrected to the verified
+five threads). Local gate green: ruff check + format (125 files), mypy
+strict both packages (34 files), 526 tests, `validate --strict
+--check-drift` clean, `vitools check` 7/7 — all exit 0. Full evidence in
+docs/decisions.md (2026-12-27 R2-M6 entry). Commits are local on
+`r2/m6-review`; the orchestrator merges, pushes, and observes CI per the
+round-2 done-rule.

@@ -1,0 +1,32 @@
+{
+  "video_id": "dQw4w9WgXcQ",
+  "source_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+  "title": "Example Caption Fixture",
+  "channel": "Example Channel",
+  "language": "en",
+  "tracks": {
+    "manual": {
+      "en": [
+        {"text": "welcome to the example tutorial", "start": 0.0, "duration": 4.0},
+        {"text": "today we cover a neutral example topic", "start": 4.5, "duration": 5.0},
+        {"text": "first we set up the example project", "start": 10.0, "duration": 6.0},
+        {"text": "then we walk through the example steps", "start": 16.5, "duration": 7.0},
+        {"text": "finally we review the example results", "start": 24.0, "duration": 5.5}
+      ]
+    },
+    "generated": {
+      "en": [
+        {"text": "auto generated welcome line", "start": 0.0, "duration": 3.0},
+        {"text": "auto generated second line", "start": 3.5, "duration": 4.0}
+      ],
+      "de": [
+        {"text": "automatisch erzeugte Beispielzeile", "start": 0.0, "duration": 3.0}
+      ]
+    }
+  },
+  "translations": {
+    "es": [
+      {"text": "linea de ejemplo traducida", "start": 0.0, "duration": 3.0}
+    ]
+  }
+}

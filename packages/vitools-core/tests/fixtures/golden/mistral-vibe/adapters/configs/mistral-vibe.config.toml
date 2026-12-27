@@ -1,0 +1,10 @@
+# ViTools standalone MCP servers for Mistral Vibe (GENERATED - do not edit).
+# Drop-in fragment for ~/.vibe/config.d/vitools.toml; Vibe merges it below
+# ~/.vibe/config.toml without clobbering UI-saved settings.
+[[mcp_servers]]
+name = "demo-tool"
+transport = "stdio"
+command = "uvx"
+args = ["--from", "git+https://example.com/repo.git@demo-tool-v0.1.0#subdirectory=packages/demo-tool", "demo-tool-mcp"]
+startup_timeout_sec = 60
+tool_timeout_sec = 300

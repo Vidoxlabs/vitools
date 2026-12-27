@@ -1,0 +1,4 @@
+interface:
+  display_name: "Roblox Video Miner"
+  short_description: "Mine Roblox dev videos into typed, security-reviewed 2026 Luau implementation notes via the yt-md skill"
+  default_prompt: "Mine this Roblox tutorial video into implementation notes: transcript via yt-md, techniques with timestamps, APIs checked against the official Creator docs, code rewritten as --!strict typed Luau with server-side validation."

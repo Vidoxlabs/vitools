@@ -1,0 +1,4 @@
+interface:
+  display_name: "Create ViTool"
+  short_description: "Scaffold a new multi-harness MCP tool, bundle, or skill in the ViTools repository"
+  default_prompt: "Scaffold a new ViTools package and companion skill with vitools new, following the repository conventions."

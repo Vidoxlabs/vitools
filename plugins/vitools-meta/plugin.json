@@ -1,0 +1,34 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "vitools-meta",
+  "version": "0.1.0",
+  "description": "Skills-only bundle packaging the three ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool) for every harness.",
+  "author": {
+    "name": "Vioxniv",
+    "url": "https://github.com/Vioxniv"
+  },
+  "homepage": "https://github.com/Vioxniv/vitools/tree/main/bundles/vitools-meta",
+  "repository": "https://github.com/Vioxniv/vitools",
+  "license": "MIT",
+  "keywords": [
+    "vitools",
+    "meta-authoring",
+    "skills"
+  ],
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "displayName": "ViTools Meta",
+      "toolNamespace": "vitools_meta"
+    },
+    "com.openai": {
+      "interface": {
+        "displayName": "ViTools Meta",
+        "shortDescription": "Meta-authoring skills for the ViTools repository",
+        "category": "Meta",
+        "capabilities": []
+      }
+    },
+    "com.google.antigravity": {}
+  }
+}

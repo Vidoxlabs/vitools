@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Vioxniv/vitools/main/schemas/bundle.schema.json",
+  "title": "ViTools Bundle Manifest (bundles/<slug>/bundle.toml)",
+  "description": "A skills-only plugin unit: bundles group Agent Skills with no code of their own.",
+  "type": "object",
+  "required": ["schema_version", "bundle", "author", "adapters"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "bundle": {
+      "type": "object",
+      "required": ["name", "display_name", "version", "description", "license", "category"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 64 },
+        "display_name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "not": { "pattern": "^(Antigravity|Gemini|Claude|Cursor)\\b|\\b(Plugin|MCP)$" }
+        },
+        "version": { "type": "string", "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$" },
+        "short_description": { "type": "string", "maxLength": 125 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 1024 },
+        "license": { "type": "string", "const": "MIT" },
+        "category": { "type": "string" },
+        "keywords": { "type": "array", "items": { "type": "string" }, "maxItems": 16 },
+        "homepage": { "type": "string", "format": "uri" },
+        "repository": { "type": "string", "format": "uri" },
+        "logo": { "type": "string" },
+        "brand_color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+      }
+    },
+    "author": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "url": { "type": "string", "format": "uri" }
+      }
+    },
+    "skills": {
+      "type": "array",
+      "description": "Optional until the first skill is added (M3: vitools new-bundle scaffolds an empty bundle; vitools new-skill --into appends [[skills]] entries). Omit the key entirely while empty: TOML cannot mix a 'skills = []' value with later '[[skills]]' table arrays.",
+      "items": {
+        "type": "object",
+        "required": ["name", "path", "role"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 64 },
+          "path": { "type": "string" },
+          "role": { "type": "string", "enum": ["tool-usage", "domain-workflow", "meta-authoring"] }
+        }
+      }
+    },
+    "adapters": {
+      "type": "object",
+      "required": ["targets"],
+      "additionalProperties": false,
+      "properties": {
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["claude-code", "codex", "cursor", "mistral-vibe", "antigravity", "opencode", "agent-plugins", "skills-sh"]
+          }
+        }
+      }
+    }
+  }
+}

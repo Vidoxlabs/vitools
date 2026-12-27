@@ -1,0 +1,13 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "demo-bundle",
+  "version": "0.1.0",
+  "description": "A demonstration skills-only bundle used by the vitools-core test suite.",
+  "author": {
+    "name": "ViTools Tests"
+  },
+  "license": "MIT",
+  "keywords": [
+    "demo"
+  ]
+}

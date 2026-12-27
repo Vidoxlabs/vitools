@@ -1,0 +1,70 @@
+# vitool.toml template mirrored by `vitools new` (string.Template placeholders).
+# Author-facing reference: the command renders its own embedded copy of this
+# template; keep the two in sync when editing either.
+schema_version = "1.0"
+
+[tool]
+name = "${tool_name}"
+display_name = "${display_name}"
+version = "0.1.0"
+short_description = "${short_description}"
+description = "${description}"
+license = "MIT"
+category = "Developer Tools"
+keywords = ["vitools", "${tool_name}"]
+homepage = "${repository}/tree/main/packages/${tool_name}"
+repository = "${repository}"
+logo = "assets/logo.png"
+antigravity_logo = "assets/logo-antigravity.png"
+brand_color = "#1A73E8"
+suggested_prompts = ["Run ${tool_snake}_doctor to verify ${tool_name} readiness"]
+
+[author]
+name = "${author_name}"
+url = "${author_url}"
+
+[runtime]
+language = "python"
+requires_python = ">=3.12"
+package_name = "vitools-${tool_name}"
+package_dir = "packages/${tool_name}"
+launch_strategy = "uvx-git"
+git_repo = "${git_repo}"
+git_ref = "${tool_name}-v0.1.0"
+
+[entrypoints]
+
+[entrypoints.cli]
+binary = "${tool_name}"
+module = "${tool_snake}.cli:main"
+
+[entrypoints.mcp]
+server_name = "${tool_name}"
+binary = "${tool_name}-mcp"
+module = "${tool_snake}.mcp_server:main"
+transport = "stdio"
+startup_timeout_seconds = 60
+timeout_seconds = 300
+tools = ["${tool_snake}_doctor"]
+
+[permissions]
+network_outbound = []
+filesystem_read = ["workspace"]
+filesystem_write = []
+executes_subprocesses = []
+secrets_required = []
+secrets_optional = []
+env_optional = []
+untrusted_output = false
+capabilities = ["Read"]
+
+[[skills]]
+name = "${tool_name}"
+path = "skills/${tool_name}"
+role = "tool-usage"
+
+[adapters]
+targets = [
+  "claude-code", "codex", "cursor", "mistral-vibe",
+  "antigravity", "opencode", "agent-plugins", "skills-sh",
+]

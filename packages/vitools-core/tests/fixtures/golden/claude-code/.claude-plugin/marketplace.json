@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json.schemastore.org/claude-marketplace.json",
+  "name": "vitools",
+  "description": "Multi-harness agent plugins, MCP servers, and portable Agent Skills.",
+  "version": "0.1.0",
+  "owner": {
+    "name": "ViTools Tests",
+    "url": "https://example.com"
+  },
+  "plugins": [
+    {
+      "name": "demo-bundle",
+      "source": "./plugins/demo-bundle",
+      "description": "Demonstrates the bundle manifest contract",
+      "category": "Meta",
+      "tags": [
+        "demo"
+      ],
+      "strict": true
+    },
+    {
+      "name": "demo-tool",
+      "source": "./plugins/demo-tool",
+      "description": "Demonstrates the tool manifest contract",
+      "category": "Developer Tools",
+      "tags": [
+        "demo",
+        "test"
+      ],
+      "strict": true
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "name": "vitools",
+  "owner": {
+    "name": "Vioxniv"
+  },
+  "plugins": [
+    {
+      "name": "vitools-meta",
+      "source": "./plugins/vitools-meta",
+      "metadata": {
+        "description": "Meta-authoring skills for the ViTools repository",
+        "version": "0.1.0"
+      }
+    },
+    {
+      "name": "yt-md",
+      "source": "./plugins/yt-md",
+      "metadata": {
+        "description": "Tiered YouTube-to-Markdown transcription with local Whisper fallback",
+        "version": "0.1.0"
+      }
+    }
+  ]
+}

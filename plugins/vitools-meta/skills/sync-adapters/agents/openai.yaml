@@ -1,0 +1,4 @@
+interface:
+  display_name: "Sync Adapters"
+  short_description: "Regenerate every harness plugin, marketplace, and client config from the authored manifests"
+  default_prompt: "Run vitools sync and verify zero drift with vitools validate --check-drift."

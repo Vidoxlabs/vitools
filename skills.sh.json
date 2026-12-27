@@ -1,0 +1,22 @@
+{
+  "$schema": "https://skills.sh/schemas/skills.sh.schema.json",
+  "groupings": [
+    {
+      "title": "ViTools Meta",
+      "description": "Skills-only bundle packaging the three ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool) for every harness.",
+      "skills": [
+        "create-vitool",
+        "sync-adapters",
+        "validate-vitool"
+      ]
+    },
+    {
+      "title": "YouTube to Markdown",
+      "description": "Tiered YouTube-to-Markdown transcription and Roblox research mining tool (captions-first via youtube-transcript-api with local yt-dlp and MLX/Faster-Whisper fallback).",
+      "skills": [
+        "yt-md",
+        "roblox-video-miner"
+      ]
+    }
+  ]
+}

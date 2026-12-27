@@ -1,0 +1,15 @@
+{
+  "name": "demo-tool",
+  "version": "0.1.0",
+  "description": "A demonstration tool used by the vitools-core test suite and golden fixtures.",
+  "author": {
+    "name": "ViTools Tests",
+    "url": "https://example.com"
+  },
+  "license": "MIT",
+  "homepage": "https://example.com/demo-tool",
+  "keywords": [
+    "demo",
+    "test"
+  ]
+}

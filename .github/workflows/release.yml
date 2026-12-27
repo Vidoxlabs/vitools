@@ -1,0 +1,70 @@
+# ViTools per-tool release workflow — the ONLY workflow that may create
+# GitHub releases, and it creates DRAFTS only (never a published release).
+# Publishing a draft is an owner-only manual action (see docs/releasing.md).
+#
+# Triggers ONLY on tags matching <tool>-v<version> (for example yt-md-v0.1.0).
+# Every step is performed by the single release script scripts/release.py —
+# the same script the CI `release-dry-run` job rehearses in --dry-run mode on
+# every pull request: tag verification against the tool's vitool.toml (exit 1
+# on any mismatch, before anything is built), wheel build, CycloneDX 1.5 SBOM
+# export, SHA-256 digests, then `gh release create --draft` attaching the
+# wheel, SBOM, and digests. All actions are pinned to full-length commit SHAs
+# (verified via the GitHub API; see docs/decisions.md).
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "*-v*"
+
+permissions:
+  # contents: write is required ONLY to create the draft release; this
+  # workflow performs no other writes (no published release, no tag edits).
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    name: release (${{ github.ref_name }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+
+      - name: Install Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Sync workspace
+        run: uv sync --all-packages
+
+      - name: Verify tag, build wheel + SBOM + digests, create DRAFT release
+        id: release
+        # scripts/release.py verifies the tag against the tool manifest FIRST
+        # (refuses with exit 1 on a malformed tag, unknown tool, bundle slug,
+        # or version mismatch — before anything is built), then builds the
+        # wheel, exports the SBOM, writes SHA256SUMS, and creates a DRAFT
+        # release (--draft --verify-tag) attaching all three files. It appends
+        # tool=/package=/version= lines to GITHUB_OUTPUT for the step below.
+        # The token is the automatic workflow token, passed unquoted; the
+        # script never prints it. REAL MODE IS NEVER RUN IN CI OR LOCALLY BY
+        # THE BUILD AGENT — only on a real tag push by the owner.
+        run: uv run python scripts/release.py "${{ github.ref_name }}" --out-dir dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Upload build artifacts (secondary copy; the draft release carries the same files)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.release.outputs.tool }}-${{ steps.release.outputs.version }}
+          path: dist/

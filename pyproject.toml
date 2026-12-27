@@ -42,3 +42,12 @@ show_error_codes = true
 [[tool.mypy.overrides]]
 module = ["vitools_core", "vitools_core.*", "yt_md", "yt_md.*"]
 strict = true
+
+# Platform-conditional ASR backends: mlx_whisper exists only on darwin/arm64,
+# faster_whisper only off darwin (correction 15). Depending on the platform
+# each import is either missing or installed-without-stubs; inline
+# type: ignore comments cannot match both situations, so silence both error
+# codes for these two modules on every platform.
+[[tool.mypy.overrides]]
+module = ["mlx_whisper", "mlx_whisper.*", "faster_whisper", "faster_whisper.*"]
+ignore_missing_imports = true

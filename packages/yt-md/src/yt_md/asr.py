@@ -81,7 +81,7 @@ class LocalWhisperBackend:
     def _transcribe_mlx(
         self, wav_path: Path, model_id: str | None, language: str | None
     ) -> AsrResult:
-        import mlx_whisper  # lazy import (correction 16)  # type: ignore[import-untyped]
+        import mlx_whisper  # lazy import; see mypy overrides in root pyproject.toml
 
         model = model_id or MLX_DEFAULT_MODEL
         try:
@@ -116,7 +116,7 @@ class LocalWhisperBackend:
     def _transcribe_faster_whisper(
         self, wav_path: Path, model_id: str | None, language: str | None
     ) -> AsrResult:
-        from faster_whisper import WhisperModel  # lazy import (correction 16)  # type: ignore[import-not-found]
+        from faster_whisper import WhisperModel  # lazy import; see mypy overrides
 
         model = model_id or FASTER_WHISPER_DEFAULT_MODEL
         try:

@@ -713,3 +713,13 @@ entry records the decision and a one-line reverse path.
 - **`inline_preview`/`source_url` docs aligned.** `docs/security.md` now states
   the preview and `source_url` are neutralized and that frontmatter strings are
   single-lined, matching actual behavior (no overclaim).
+- **Platform-conditional ASR imports use mypy per-module overrides, not inline
+  `type: ignore` comments** (found by the first GitHub Actions run, which
+  failed on ubuntu/windows: the inline ignore codes matched only the local
+  macOS situation — mlx_whisper installed-without-stubs vs faster_whisper
+  missing — and reversed on other platforms). Root `pyproject.toml` now sets
+  `ignore_missing_imports = true` for `mlx_whisper`/`faster_whisper`, which
+  silences both `import-not-found` and `import-untyped` on every platform;
+  the inline ignores in `asr.py` were removed. Verified locally on macOS
+  (covers both the present-untyped and the missing-module paths). Reverse:
+  re-add inline ignores if the backends ship py.typed markers.

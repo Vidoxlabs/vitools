@@ -1,9 +1,11 @@
 """The ``vitools`` command-line interface.
 
 Subcommands: ``validate`` (M1 rules + optional ``--check-drift``), ``list``,
-``sync`` (M2 generator), and ``configs`` (M2 standalone configs / local
-overrides). Exit codes: 0 success, 1 failed checks, 2 bad usage (argparse).
-Findings name the file, the rule, and the fix.
+``sync`` (M2 generator), ``configs`` (M2 standalone configs / local
+overrides), and the M3 set: ``new``, ``new-skill``, ``new-bundle``, ``bump``
+(scaffolders), ``smoke`` (CLI + live MCP wire checks), and ``check`` (the
+aggregate gate). Exit codes: 0 success, 1 failed checks, 2 bad usage
+(argparse). Findings name the file, the rule, and the fix.
 """
 
 from __future__ import annotations
@@ -14,6 +16,8 @@ import sys
 from pathlib import Path
 
 from vitools_core import __version__
+from vitools_core.check import format_check_table, run_check
+from vitools_core.errors import CommandError
 from vitools_core.generator import (
     GenerationError,
     local_override_commands,
@@ -22,6 +26,8 @@ from vitools_core.generator import (
 )
 from vitools_core.generator import check_drift as detect_drift
 from vitools_core.manifest import Unit, discover_skills, load_units, resolve_root
+from vitools_core.scaffold import bump, new_bundle, new_skill, new_tool
+from vitools_core.smoke import log_smoke_report, run_smoke
 from vitools_core.validator import run_validation
 
 
@@ -78,6 +84,78 @@ def _build_parser() -> argparse.ArgumentParser:
     configs_command.add_argument(
         "--root", type=Path, default=None, help="repository root (default: cwd)"
     )
+
+    new_command = subparsers.add_parser(
+        "new", help="scaffold a tool package and its companion skill"
+    )
+    new_command.add_argument("slug", help="tool slug (kebab-case)")
+    new_command.add_argument("--display-name", required=True, dest="display_name")
+    new_command.add_argument("--description", required=True)
+    new_command.add_argument(
+        "--with-mcp",
+        action="store_true",
+        dest="with_mcp",
+        help="also scaffold the MCP server entrypoint (mcp>=2.2.0,<3.0.0)",
+    )
+    new_command.add_argument(
+        "--with-cli",
+        action="store_true",
+        dest="with_cli",
+        help="also scaffold the CLI entrypoint",
+    )
+    new_command.add_argument(
+        "--root", type=Path, default=None, help="repository root (default: cwd)"
+    )
+
+    new_skill_command = subparsers.add_parser(
+        "new-skill", help="scaffold a skill and link it to its owner"
+    )
+    new_skill_command.add_argument("slug", help="skill slug (kebab-case)")
+    new_skill_command.add_argument(
+        "--into", required=True, dest="into", help="owning tool or bundle slug"
+    )
+    new_skill_command.add_argument("--description", required=True)
+    new_skill_command.add_argument(
+        "--root", type=Path, default=None, help="repository root (default: cwd)"
+    )
+
+    new_bundle_command = subparsers.add_parser("new-bundle", help="scaffold a skills-only bundle")
+    new_bundle_command.add_argument("slug", help="bundle slug (kebab-case)")
+    new_bundle_command.add_argument("--display-name", required=True, dest="display_name")
+    new_bundle_command.add_argument("--description", required=True)
+    new_bundle_command.add_argument(
+        "--root", type=Path, default=None, help="repository root (default: cwd)"
+    )
+
+    bump_command = subparsers.add_parser(
+        "bump", help="bump every authored version field and git_ref together"
+    )
+    bump_command.add_argument("slug", help="tool or bundle slug")
+    bump_command.add_argument("version", help="new semver version (must be greater)")
+    bump_command.add_argument(
+        "--root", type=Path, default=None, help="repository root (default: cwd)"
+    )
+
+    smoke_command = subparsers.add_parser("smoke", help="run CLI and live MCP wire smoke checks")
+    smoke_command.add_argument(
+        "tool", nargs="?", default=None, help="tool or bundle slug (or use --all)"
+    )
+    smoke_command.add_argument(
+        "--all",
+        action="store_true",
+        dest="all_units",
+        help="smoke every unit (bundles are skipped as skills-only)",
+    )
+    smoke_command.add_argument(
+        "--root", type=Path, default=None, help="repository root (default: cwd)"
+    )
+
+    check_command = subparsers.add_parser(
+        "check", help="run every gate (ruff, mypy, pytest, validate, drift, smoke)"
+    )
+    check_command.add_argument(
+        "--root", type=Path, default=None, help="repository root (default: cwd)"
+    )
     return parser
 
 
@@ -92,6 +170,25 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_sync(args.root, dry_run=args.dry_run)
     if args.command == "configs":
         return _cmd_configs(args.root, local=args.local)
+    if args.command == "new":
+        return _cmd_new(
+            args.root,
+            args.slug,
+            args.display_name,
+            args.description,
+            with_mcp=args.with_mcp,
+            with_cli=args.with_cli,
+        )
+    if args.command == "new-skill":
+        return _cmd_new_skill(args.root, args.slug, args.into, args.description)
+    if args.command == "new-bundle":
+        return _cmd_new_bundle(args.root, args.slug, args.display_name, args.description)
+    if args.command == "bump":
+        return _cmd_bump(args.root, args.slug, args.version)
+    if args.command == "smoke":
+        return _cmd_smoke(args.root, args.tool, all_units=args.all_units)
+    if args.command == "check":
+        return _cmd_check(args.root)
     return 2  # unreachable: argparse requires a known subcommand
 
 
@@ -267,3 +364,88 @@ def _print_section(title: str, headers: list[str], rows: list[list[str]]) -> Non
     print("  " + "  ".join(h.ljust(widths[i]) for i, h in enumerate(headers)))
     for row in rows:
         print("  " + "  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)))
+
+
+# ---------------------------------------------------------------------------
+# M3 commands
+# ---------------------------------------------------------------------------
+
+
+def _report_created(paths: list[Path]) -> None:
+    for path in paths:
+        print(f"created {path}")
+
+
+def _cmd_new(
+    root: Path | None,
+    slug: str,
+    display_name: str,
+    description: str,
+    *,
+    with_mcp: bool,
+    with_cli: bool,
+) -> int:
+    try:
+        created = new_tool(
+            root, slug, display_name, description, with_mcp=with_mcp, with_cli=with_cli
+        )
+    except CommandError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return exc.code
+    _report_created(created)
+    return 0
+
+
+def _cmd_new_skill(root: Path | None, slug: str, into: str, description: str) -> int:
+    try:
+        created = new_skill(root, slug, into, description)
+    except CommandError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return exc.code
+    _report_created(created)
+    return 0
+
+
+def _cmd_new_bundle(root: Path | None, slug: str, display_name: str, description: str) -> int:
+    try:
+        created = new_bundle(root, slug, display_name, description)
+    except CommandError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return exc.code
+    _report_created(created)
+    return 0
+
+
+def _cmd_bump(root: Path | None, slug: str, version: str) -> int:
+    try:
+        changed = bump(root, slug, version)
+    except CommandError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return exc.code
+    for path in changed:
+        print(f"updated {path}")
+    print("re-ran vitools sync to keep generated files consistent")
+    return 0
+
+
+def _cmd_smoke(root: Path | None, tool: str | None, *, all_units: bool) -> int:
+    if tool is not None and all_units:
+        print("error: pass a tool slug OR --all, not both (rule: smoke-usage)", file=sys.stderr)
+        return 2
+    try:
+        report = run_smoke(root, slug=tool, all_units=all_units)
+    except CommandError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return exc.code
+    log_smoke_report(report)
+    if report.ok:
+        print("smoke: OK")
+        return 0
+    print("smoke: FAILED", file=sys.stderr)
+    return 1
+
+
+def _cmd_check(root: Path | None) -> int:
+    report = run_check(root)
+    print(format_check_table(report))
+    return 0 if report.ok else 1

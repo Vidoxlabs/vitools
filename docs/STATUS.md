@@ -135,3 +135,5 @@ Never edit generated files (`plugins/**`, marketplace catalogs,
 `adapters/configs/**`, `skills.sh.json`, `docs/catalog.md`) by hand; run
 `uv run vitools sync` instead (the M3 scaffolders re-run it automatically).
 Verify zero drift with `uv run vitools validate --strict --check-drift`.
+
+| R2-M1 Review findings | done | 98eebee | local gate green (394 tests); CI green all 3 OSes: runs 52045688350 + 52045693829 |

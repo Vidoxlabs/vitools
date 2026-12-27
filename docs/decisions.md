@@ -1896,3 +1896,21 @@ M6). Each entry records the decision, the evidence, and a reverse path.
   against YouTube/Webshare (requires the owner's credentials and a cleared
   block). 37 new tests (649 total vs 612 baseline), each shown failing before
   its fix (captures in the M2 report).
+
+### 2026-12-27 (Round 3 M2 CI fix, orchestrator commit on `feat/yt-md-proxy-rrt`)
+
+- **Windows CI failure in `test_batch_cli_ip_block_exits_5_with_resume_command`**
+  (run 52190058395, windows-latest verify only): the test asserted
+  `f"yt-md batch {manifest}" in err`, but the implementation's resume command
+  shell-quotes every argument (`_resume_command` uses `shlex.quote`,
+  batch.py:400), and `shlex.quote` wraps Windows paths (backslashes are
+  "unsafe") in single quotes — so the unquoted substring never matched on
+  Windows while passing on POSIX. The implementation behavior (a copy-pasteable,
+  correctly quoted resume command) is correct and intentionally unchanged; the
+  assertion was platform-fragile. Fix: the test now mirrors the implementation's
+  quoting (`f"yt-md batch {shlex.quote(str(manifest))}" in err`), proven offline
+  against the real `_resume_command` for both POSIX- and Windows-style paths
+  (old assertion: posix=True/windows=False; new: True/True). No assertion was
+  weakened — the expected command is still exact, now including its quoting.
+  Reverse: revert the test line to the raw-path form (reintroduces the
+  Windows-only failure).

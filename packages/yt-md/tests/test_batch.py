@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -812,7 +813,10 @@ def test_batch_cli_ip_block_exits_5_with_resume_command(
     assert blocker.calls == [VIDEO_ID]
     err = capsys.readouterr().err
     assert "per-IP" in err
-    assert f"yt-md batch {manifest}" in err
+    # The resume command shell-quotes every argument (shlex.quote), which wraps
+    # Windows paths (backslashes are "unsafe") in single quotes; mirror the same
+    # quoting here so the assertion holds on every OS.
+    assert f"yt-md batch {shlex.quote(str(manifest))}" in err
     state = read_state(workspace / "notes")
     assert state["videos"][VIDEO_ID]["status"] == "ip_blocked"
     assert state["videos"][OTHER_VIDEO_ID]["status"] == "pending"

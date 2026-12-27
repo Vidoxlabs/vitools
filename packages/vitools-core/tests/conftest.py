@@ -50,7 +50,7 @@ DEMO_SKILL_CLAIM: list[tuple[str, str, str]] = [("demo-skill", "skills/demo-skil
 def write_file(path: Path, content: str) -> Path:
     """Write ``content`` to ``path``, creating parent directories."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    path.write_bytes(content.encode("utf-8"))  # LF bytes on every OS
     return path
 
 

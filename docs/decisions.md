@@ -730,3 +730,11 @@ entry records the decision and a one-line reverse path.
   `check.py` now guard with `sys.platform != "win32"`; verified locally with
   `mypy --platform win32` and `--platform linux` (both clean). Reverse:
   none needed; the guards are semantically identical at runtime.
+- **Findings/JSON output use POSIX path separators on every OS; test fixtures
+  are written as LF bytes** (third Actions failure, windows-latest, 6 tests:
+  backslash paths in `list --json` and validator findings, and CRLF in
+  fixture files breaking LF golden comparisons). `validator._rel` and
+  `cli._rel` now use `.as_posix()`; `conftest` writes fixtures with
+  `write_bytes(content.encode("utf-8"))`. The generator itself already
+  copies bytes verbatim. Verified locally (macOS) plus `mypy --platform
+  win32`; the Windows pytest leg is re-run by Actions. Reverse: none.

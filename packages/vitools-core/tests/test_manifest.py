@@ -270,11 +270,14 @@ def test_runtime_extras_table_loads(tmp_path: Path) -> None:
 
 def test_runtime_extras_minimal_form_loads(tmp_path: Path) -> None:
     """``name`` is optional; purpose + approximate_installed_size_mb are required."""
-    text = tool_toml("demo-tool", "0.1.0") + """
+    text = (
+        tool_toml("demo-tool", "0.1.0")
+        + """
 [runtime.extras.asr]
 purpose = "Local speech-to-text fallback used when captions are unavailable."
 approximate_installed_size_mb = 12.5
 """
+    )
     path = write_file(tmp_path / "vitool.toml", text)
     manifest = load_tool_manifest(path)
     spec = manifest.runtime.extras["asr"]
@@ -319,9 +322,7 @@ _EXTRAS_MUTATIONS: list[tuple[str, str, str]] = [
     "label,old,new",
     [pytest.param(label, old, new, id=label) for label, old, new in _EXTRAS_MUTATIONS],
 )
-def test_invalid_runtime_extras_fail_schema(
-    tmp_path: Path, label: str, old: str, new: str
-) -> None:
+def test_invalid_runtime_extras_fail_schema(tmp_path: Path, label: str, old: str, new: str) -> None:
     """Every malformed [runtime.extras] shape is rejected by the schema."""
     del label  # used only as the parametrization id
     text = tool_toml("demo-tool", "0.1.0") + EXTRAS_TOML

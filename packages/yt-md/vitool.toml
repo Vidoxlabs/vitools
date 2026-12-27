@@ -1,0 +1,91 @@
+schema_version = "1.0"
+
+[tool]
+name = "yt-md"
+display_name = "YouTube to Markdown"
+version = "0.1.0"
+short_description = "Tiered YouTube-to-Markdown transcription with local Whisper fallback"
+description = "Tiered YouTube-to-Markdown transcription and Roblox research mining tool (captions-first via youtube-transcript-api with local yt-dlp and MLX/Faster-Whisper fallback)."
+license = "MIT"
+category = "Developer Tools"
+keywords = ["youtube", "transcription", "markdown", "whisper", "mlx", "roblox", "luau"]
+homepage = "https://github.com/Vioxniv/vitools/tree/main/packages/yt-md"
+repository = "https://github.com/Vioxniv/vitools"
+logo = "assets/logo.png"
+antigravity_logo = "assets/logo-antigravity.png"
+brand_color = "#FF0033"
+suggested_prompts = [
+  "Transcribe https://www.youtube.com/watch?v=dQw4w9WgXcQ into ./notes/transcripts",
+  "Mine this Roblox dev tutorial video into strict 2026 Luau implementation notes",
+  "Run yt_doctor to verify local Whisper, ffmpeg, and JS runtime readiness"
+]
+
+[author]
+name = "Vioxniv"
+url = "https://github.com/Vioxniv"
+
+[runtime]
+language = "python"
+requires_python = ">=3.12"
+package_name = "vitools-yt-md"
+package_dir = "packages/yt-md"
+launch_strategy = "uvx-git" # "uvx-git" | "uvx-pypi" | "npx" | "local-uv" | "none"
+git_repo = "https://github.com/Vioxniv/vitools.git"
+git_ref = "yt-md-v0.1.0" # correction 20: per-tool tag <name>-v<version>
+
+[runtime.system_dependencies]
+optional_binaries = [
+  { name = "ffmpeg", purpose = "Required for Tier 2 yt-dlp audio extraction and WAV post-processing", check_cmd = ["ffmpeg", "-version"] },
+  { name = "deno", purpose = "Default JS runtime for yt-dlp-ejs YouTube challenge solving (node, quickjs, or bun also accepted)", check_cmd = ["deno", "--version"] }
+]
+
+[runtime.platforms.macos_arm64]
+marker = "sys_platform == 'darwin' and platform_machine == 'arm64'"
+asr_backend = "mlx-whisper"
+default_model = "mlx-community/whisper-large-v3-turbo"
+
+[runtime.platforms.default_cpu_cuda]
+marker = "sys_platform != 'darwin'" # correction 15: faster-whisper excluded from all macOS
+asr_backend = "faster-whisper"
+default_model = "large-v3-turbo"
+compute_type = "int8"
+
+[entrypoints.cli]
+binary = "yt-md"
+module = "yt_md.cli:main"
+
+[entrypoints.mcp]
+server_name = "yt-md"
+binary = "yt-md-mcp"
+module = "yt_md.mcp_server:main"
+transport = "stdio"
+startup_timeout_seconds = 60
+timeout_seconds = 600
+tools = ["yt_transcribe", "yt_metadata", "yt_doctor"]
+
+[permissions]
+network_outbound = ["www.youtube.com", "youtubei.googleapis.com", "huggingface.co"]
+filesystem_read = ["workspace", "tempdir", "huggingface_cache"]
+filesystem_write = ["workspace_output_dir", "tempdir", "huggingface_cache"]
+executes_subprocesses = ["ffmpeg", "ffprobe", "deno", "node", "qjs", "bun"]
+secrets_required = []
+secrets_optional = ["YT_MD_PROXY_URL", "YT_MD_WEBSHARE_USER", "YT_MD_WEBSHARE_PASS", "HF_TOKEN"]
+env_optional = ["YT_MD_WORKSPACE"] # correction 23: non-secret workspace override
+untrusted_output = true
+capabilities = ["Read", "Write"]
+
+[[skills]]
+name = "yt-md"
+path = "skills/yt-md"
+role = "tool-usage"
+
+[[skills]]
+name = "roblox-video-miner"
+path = "skills/roblox-video-miner"
+role = "domain-workflow"
+
+[adapters]
+targets = [
+  "claude-code", "codex", "cursor", "mistral-vibe",
+  "antigravity", "opencode", "agent-plugins", "skills-sh",
+]

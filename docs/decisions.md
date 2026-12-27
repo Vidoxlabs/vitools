@@ -628,3 +628,15 @@ build prompt, checked by the owner on 2026-12-26 unless noted):
   tag creation/push, GitHub release, marketplace registration) — recorded in
   `docs/releasing.md` with exact commands, marked as owner-only per the build
   prompt.
+- **OpenCode config shape confirmed against today's official docs; local CLI
+  is behind.** https://opencode.ai/docs/mcp-servers/ (fetched 2026-12-26)
+  documents the V2 shape `mcp.servers.<name>` with `"type": "local"` and a
+  command array — exactly what correction 3 and our generated
+  `adapters/configs/opencode.jsonc` emit, and the file validates against the
+  published https://opencode.ai/config.json schema. The locally installed
+  OpenCode CLI 1.17.18 rejects the file ("Missing key mcp.servers.enabled"),
+  which indicates it still parses the deprecated V1 shape (server names
+  directly under `mcp` with an `enabled` key). Decision: keep the V2 shape
+  (official docs + published schema + correction 3 all agree); record that
+  loading was NOT verified against a V2-capable OpenCode CLI. Reverse: emit
+  the V1 shape if the owner targets older OpenCode versions.

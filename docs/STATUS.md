@@ -1,7 +1,7 @@
 # ViTools build status
 
-Last updated: 2026-12-26 (M3 complete)
-Current branch: `m3/scaffold` (M3 worktree; orchestrator integrates into `build/foundation`)
+Last updated: 2026-12-26 (M4 complete)
+Current branch: `m4/yt-md` (M4 worktree; orchestrator integrates into `build/foundation`)
 Repository: https://github.com/Vioxniv/vitools (private)
 
 ## Environment (recorded 2026-12-26)
@@ -25,7 +25,7 @@ Repository: https://github.com/Vioxniv/vitools (private)
 | M1 Core and validation | done | (see log; docs commit is HEAD) | — (gate green: lock, sync, ruff, mypy strict, 77 tests, validate --strict) |
 | M2 Generator and adapters | done | c0e885f (code complete; docs commit is HEAD) | — (gate green: lock, sync, ruff, format, mypy strict, 109 tests, validate --strict --check-drift; sync idempotent; drift negative test passes) |
 | M3 Scaffolders, smoke, meta-skills | done | aa2bed5 (code complete; docs commit is HEAD) | — (gate green: lock, sync, ruff, format, mypy strict, 161 tests, validate --strict --check-drift; `vitools check` green; temp-copy scaffold+check gate green with a real mcp 2.4.1 server handshake) |
-| M4 yt-md | not started | — | pipeline, CLI, MCP server, doctor, yt-md + roblox-video-miner skills |
+| M4 yt-md | done | 0a16c7f (code complete; docs commit is HEAD) | — (gate green: lock, sync, ruff, format, mypy strict on both packages, 333 tests total incl. 172 yt-md, validate --strict --check-drift, smoke yt-md real handshake, doctor --json exit 0, wheel + bare-venv --version proof) |
 | M5 Integration | not started | — | full sync + check, Inspector, git+file install, SBOM, schema validation |
 | M6 Review and handoff | not started | — | self-review, draft PR, CI check, docs/reports/VITOOLS-01.md |
 
@@ -74,9 +74,24 @@ Repository: https://github.com/Vioxniv/vitools (private)
    scaffolded real mcp 2.4.1 server passed the live smoke handshake. One
    spec change: bundle `skills` is now optional (empty bundles valid) —
    see docs/decisions.md (M3 entry) for every judgment call.
-5. M4–M5 implemented in order, each behind its gate command set; sub-sessions
-   used with disjoint file ownership, work checked by the orchestrator before
-   merge.
+5. M4: done on branch `m4/yt-md` (2026-12-26). Gate green from the repo
+   root: `uv lock --check`, `uv sync --all-packages`, `ruff check`,
+   `ruff format --check`, `mypy packages/vitools-core/src packages/yt-md/src`
+   (strict on both), `pytest` (333 passed: 161 vitools-core + 172 yt-md), `vitools validate --strict --check-drift`,
+   `vitools smoke yt-md` (real MCP handshake), `yt-md doctor --json` exit 0,
+   and the aggregate `uv run vitools check` (7/7 gates). Delivered:
+   `packages/yt-md/` (standalone installable package, zero workspace deps:
+   vitool.toml, pyproject with PEP 508 markers, README, LICENSE, 512x512 PNG
+   logos, 12 src modules, offline test suite with Protocol-seam fakes and a
+   live stdio MCP contract test), `skills/yt-md/` (tool-usage) and
+   `skills/roblox-video-miner/` (domain-workflow) with references, template,
+   and Codex metadata, generated `plugins/yt-md/**` + updated catalogs,
+   `skills.sh.json`, `adapters/configs/*`, `docs/catalog.md`, CI mypy/pytest
+   steps extended to yt-md, and the root mypy strict override extended to
+   `yt_md.*`. Correction-16 measurements (1.1 GB install, ~0.3 s MCP
+   handshake, [asr]-extra recommendation) and every judgment call are in
+   docs/decisions.md (2026-12-26 M4 entry). The Luau 0.749 claim was NOT
+   verified and is omitted from the skill reference.
 6. M5 integration, M6 review + draft PR + handoff report.
 
 ## Resume instructions for a fresh session

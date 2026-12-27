@@ -443,3 +443,133 @@ build prompt, checked by the owner on 2026-12-26 unless noted):
   smoke gate requires the key; the scaffolded template sets explicit
   hints); CI on Windows/macos runners for the new aggregate step (local
   macOS run green only).
+
+## 2026-12-26 (M4, branch `m4/yt-md`)
+
+- **`pyyaml>=6.0.2,<7.0.0` added to vitools-yt-md dependencies (recorded
+  exception to the build prompt's dependency list).** Reason: correction 25
+  requires a SAFE YAML dumper for frontmatter, and the disk cache must parse
+  frontmatter back safely; hand-rolling an emitter+parser was rejected as
+  error-prone. vitools-core already depends on pyyaml; the bound is
+  upper-bounded like every other dependency except yt-dlp. Reverse: drop the
+  dependency and hand-roll (not recommended).
+- **Caption-unavailability policy lives in the pipeline, not the provider.**
+  `CaptionProvider.fetch_captions` raises `YT_CAPTIONS_UNAVAILABLE` whenever
+  no track resolves (regardless of `max_tier`); `Transcriber.transcribe`
+  propagates it when `max_tier="captions"` and falls back to Tier 2/3 when
+  `max_tier="asr"`. Functionally identical to the build-prompt wording
+  ("raise when max_tier=captions else signal fallback") while keeping the
+  Protocol seam free of pipeline policy. Reverse: move the max_tier check
+  into the provider.
+- **IP-blocked captions with `max_tier="asr"` record a warning and attempt
+  the ASR fallback** (yt-dlp uses different endpoints than the transcript
+  API); with `max_tier="captions"` the `YT_IP_BLOCKED` error is fatal.
+  Reverse: always propagate YT_IP_BLOCKED.
+- **Stage 1 metadata failures are always non-fatal inside `transcribe`**
+  (warning + placeholder title `YouTube Video <id>`, channel
+  `Unknown channel`, upload_date placeholder `1970-01-01`); the captions/ASR
+  tiers determine fatality, so a genuinely unavailable video still fails with
+  `YT_VIDEO_UNAVAILABLE` from the captions tier. The `yt_metadata` command
+  treats metadata/caption-listing failures as fatal. Reverse: propagate
+  metadata errors from `transcribe`.
+- **ffmpeg normalization failure maps to `YT_ASR_FAILED`.** The fixed
+  taxonomy has no Tier-2-postprocessing code; Tier 2 exists only to feed
+  ASR, so "audio prep failed" is reported as the ASR fallback failing, with
+  a precise message. Reverse: add a dedicated error code (schema + validator
+  change).
+- **ASR language hint is always `None` (auto-detect).** Passing
+  `languages[0]` as a hint could transcribe audio in a wrong language when
+  captions failed for language reasons. The `WhisperBackend.transcribe`
+  parameter exists for future explicit use. Reverse: pass a hint through.
+- **Doctor exits 0 whenever the report was produced** (it reports, it does
+  not fail), matching the M5 gate expectation that `yt_doctor` exits 0 with
+  structuredContent on a machine without ffmpeg. Non-zero only on internal
+  error. Reverse: exit non-zero when optional deps are missing.
+- **CLI module-level imports are stdlib-only** (`yt_md.errors`,
+  `yt_md.models`); pydantic and the pipeline are imported lazily inside
+  `main()` after argument parsing, so `yt-md --version` and `--help` work in
+  a bare `--no-deps` venv (verified: wheel install + `--version` exit 0).
+  `DEFAULT_LANGUAGES`/`DEFAULT_OUTPUT_DIR` moved to the stdlib-only
+  `models.py` for this reason. Reverse: import the pipeline at module level
+  (breaks the bare-venv packaging proof).
+- **yt-md tests carry no `conftest.py`.** vitools-core tests do
+  `from conftest import make_tool, ...`; a second `conftest.py` shadows
+  theirs in full-repo pytest runs (both modules are named `conftest` in
+  `sys.modules`) — observed as a real failure, not hypothetical. Shared
+  helpers live in `ytmd_testkit.py` (uniquely named) and the two fixtures
+  (`workspace`, `note_schema`) are registered inside each test module that
+  needs them. `test_cli.py` was renamed `test_cli_commands.py` (collection
+  collision with vitools-core's `test_cli.py`). Reverse: restore a
+  conftest.py only after vitools-core stops importing from `conftest`.
+- **The lazy-import test blocker uses `find_spec`.** The legacy
+  `find_module` meta-path hook was removed in Python 3.12, so the first
+  version of the blocker was silently inert (the test passed vacuously);
+  caught by adding a negative-control test that asserts the blocker actually
+  blocks `import yt_dlp`. Reverse: none (keep the negative control).
+- **Cross-platform test guards (CI on ubuntu/windows/macos):** the MCP
+  contract test reads subprocess stdout through a daemon reader thread +
+  `queue.Queue` because `selectors` does not support pipes on Windows; the
+  three symlink containment tests skip when the platform forbids symlink
+  creation (Windows runners without the privilege) — a capability guard, not
+  a weakened assertion (the resolve-before-containment logic is still
+  exercised by the non-symlink tests on every platform).
+- **CI wiring extended for yt-md:** the explicit mypy step now runs
+  `uv run mypy packages/vitools-core/src packages/yt-md/src` and the pytest
+  step runs both packages; the root `[tool.mypy]` strict override now covers
+  `yt_md`/`yt_md.*` (Part 8). `vitools check`'s mypy row already covered
+  every `packages/*/src` tree (M3 decision), so no check.py change was
+  needed. macOS runners install mlx-whisper/torch (~1 GB) via
+  `uv sync --all-packages`; ubuntu/windows runners install faster-whisper.
+  All yt-md tests are offline; none download models.
+- **Correction 16 measurements (arm64 macOS, 2026-12-26):**
+  - Fresh-venv install of `vitools-yt-md` with dependencies: **1.1 GB**
+    (torch 538 MB, mlx 256 MB, llvmlite 130 MB, scipy 70 MB dominate) —
+    larger than the ~290 MB expected in the build prompt because mlx-whisper
+    pulls torch AND mlx AND numba/llvmlite.
+  - `yt-md-mcp` initialize + tools/list over a fresh process:
+    **0.317 s first measured run, 0.279-0.307 s subsequent** (5 runs). Caveat:
+    the machine's file cache was already warm from earlier runs today; a
+    true cold-file-cache number was not measurable and is not claimed.
+  - `yt-md --version`: **~0.03 s**; `yt-md doctor --json`: **0.09-0.13 s**.
+    Lazy imports keep startup fast despite the 1.1 GB install.
+  - **Recommendation (reported, NOT implemented per correction 16):** make
+    speech an optional `[asr]` extra — move `mlx-whisper` and
+    `faster-whisper` (and transitively torch/mlx/llvmlite) into
+    `[project.optional-dependencies] asr`, keeping the base install
+    captions-only (mcp + pydantic + pyyaml + youtube-transcript-api +
+    yt-dlp, tens of MB). Users who only need captions would skip the ~1 GB;
+    ASR users install `vitools-yt-md[asr]`. Doctor already reports backend
+    availability, so the UX degradation is small.
+- **Packaging proof (Part 7) performed as a manual gate step, not a pytest:**
+  `uv build --package vitools-yt-md` produces a **30,674-byte wheel**
+  (LICENSE bundled under dist-info/licenses/, all 12 modules, both entry
+  points); installing it with `--no-deps` into a fresh venv OUTSIDE the
+  workspace and running `yt-md --version` exits 0 (and `--help` exits 0),
+  proving lazy imports. It is not a pytest because `uv build` resolves the
+  hatchling build backend over the network, which would violate the
+  fully-offline test requirement; `tests/test_lazy_imports.py` is the
+  offline in-suite equivalent. Reverse: add a network-permitting packaging
+  test marked accordingly.
+- **Luau 0.749: NOT verified.** The RFC's specific version claim could not
+  be confirmed against an official source on 2026-12-26, so it is omitted
+  from `skills/roblox-video-miner/references/luau-2026-modernization.md`
+  with an explicit "not verified" note. Official links in that reference
+  were verified via web search on 2026-12-26:
+  create.roblox.com/docs/input/input-action-system,
+  /docs/luau/type-checking, /docs/scripting/scheduler,
+  /docs/scripting/events/remote, /docs/scripting/security/client-server-boundary.
+- **Cache-hit policy details:** a cached note is reused only when
+  `schema_version` is "1.0", the stored `language` is in the requested
+  languages, the stored `sha256` still matches the body hash (correction 26:
+  mismatch = cache MISS), and — for `max_tier="captions"` — the cached tier
+  is a captions tier (an ASR note never satisfies a captions-only request).
+  Corrupt/unparsable cache files are ignored. Reverse: loosen any condition.
+- **Blocked-folder checking applies to every component of the resolved
+  absolute output path, case-insensitively, even with
+  `--allow-external-output`** (the override only lifts the
+  outside-workspace containment, never the blocked names). `..` components
+  in a relative output dir are rejected outright. Reverse: restrict the
+  check to path components below the workspace.
+- **yt-dlp is minimum-only (`>=2025.11.12`, no upper bound, correction 17)**
+  with the reason recorded in a pyproject comment; every other dependency
+  carries an upper bound.

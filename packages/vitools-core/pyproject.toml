@@ -1,0 +1,24 @@
+# vitools-core — ViTools maintainer CLI (workspace member, not a tool unit).
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vitools-core"
+version = "0.1.0"
+description = "ViTools maintainer CLI: manifest loading, validation, and repository tooling"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.9.0,<3.0.0",
+    "jsonschema>=4.23.0,<5.0.0",
+    "pyyaml>=6.0.0,<7.0.0",
+]
+
+[project.scripts]
+vitools = "vitools_core.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vitools_core"]

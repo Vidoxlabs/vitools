@@ -27,7 +27,7 @@ Repository: https://github.com/Vioxniv/vitools (private)
 | M3 Scaffolders, smoke, meta-skills | done | aa2bed5 (code complete; docs commit is HEAD) | — (gate green: lock, sync, ruff, format, mypy strict, 161 tests, validate --strict --check-drift; `vitools check` green; temp-copy scaffold+check gate green with a real mcp 2.4.1 server handshake) |
 | M4 yt-md | done | 0a16c7f (code complete; docs commit is HEAD) | — (gate green: lock, sync, ruff, format, mypy strict on both packages, 333 tests total incl. 172 yt-md, validate --strict --check-drift, smoke yt-md real handshake, doctor --json exit 0, wheel + bare-venv --version proof) |
 | M5 Integration | done | 10b8f6a | all 7 gate items verified (see docs/reports/VITOOLS-01.md) |
-| M6 Review and handoff | in progress | — | review session running; draft PR + report next |
+| M6 Review and handoff | done | 802cc06 | strict review + 9 fixes merged; draft PR opened; report in docs/reports/VITOOLS-01.md |
 
 ## Plan
 

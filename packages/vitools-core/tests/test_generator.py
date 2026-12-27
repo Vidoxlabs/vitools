@@ -6,6 +6,7 @@ harness-format corrections (1, 2, 3, 4, 5, 6, 7, 8, 9, 10).
 from __future__ import annotations
 
 import base64
+import inspect
 import json
 import re
 import tomllib
@@ -81,6 +82,27 @@ def test_golden_covers_all_eight_harnesses(tmp_path: Path) -> None:
     for harness_id in ADAPTERS:
         assert harness_id in grouped, f"harness {harness_id!r} produced no golden grouping"
     assert "core" in grouped
+
+
+def test_every_adapter_module_matches_protocol_signatures() -> None:
+    """Pin the HarnessAdapter module signatures (round-2 M5 newcomer finding).
+
+    mypy --strict does NOT catch a module whose function signatures diverge
+    from the protocol (verified 2026-12-27: an adapter whose
+    ``standalone_files`` lacks the ``extras`` parameter passes mypy, sync, and
+    validate, but crashes ``vitools configs`` with a TypeError when the
+    generator calls it with three arguments). This test is the guard: it
+    asserts the exact parameter names every registered adapter module must
+    expose.
+    """
+    for harness_id, adapter in ADAPTERS.items():
+        plugin_params = list(inspect.signature(adapter.plugin_files).parameters)
+        assert plugin_params == ["unit", "catalog"], harness_id
+        catalog_params = list(inspect.signature(adapter.catalog_files).parameters)
+        assert catalog_params == ["units", "catalog"], harness_id
+        standalone_params = list(inspect.signature(adapter.standalone_files).parameters.values())
+        assert [p.name for p in standalone_params] == ["units", "catalog", "extras"], harness_id
+        assert standalone_params[2].default is None, harness_id
 
 
 # ---------------------------------------------------------------------------

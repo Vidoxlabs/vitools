@@ -7,17 +7,16 @@ Every number below was cross-checked against the repo and the GitHub API on
 
 ## Outcome
 
-**Yes — PR #1 is ready to merge**, with one remaining verification step: the
-orchestrator's push of the final R2-M6 head must be observed green on all CI
-jobs before the merge (the round-2 done-rule; the M6 commits were local at
-report time). The one main reason: **no known code defect remains** — every
+**Yes — PR #1 is ready to merge.** The final R2-M6 head (`400ebcd`, including
+the M6 review fixes and this report) was pushed and **observed green on all CI
+jobs** (runs 52057245050 + 52057248910, both success) before this update. The one main reason: **no known code defect remains** — every
 finding from every reviewer (round-1 review, the automated review bot, and
 the R2-M6 strict review) is fixed with a regression test that was shown
 failing before the fix, every local gate is green (526 tests, mypy strict,
 ruff, validate --strict --check-drift, `vitools check` 7/7), and CI is green
 on all jobs — verify matrix on 3 OSes, the real-clients job, and the
-release-dry-run matrix — on every pushed head including the last one
-(`11cb7a5`, runs 52055892514 + 52055897246, both success). The remaining
+release-dry-run matrix — on every pushed head including the final one
+(`400ebcd`, runs 52057245050 + 52057248910, both success). The remaining
 caveats are owner actions (make the repo public, create the tag) or
 explicitly documented not-verified items, not code defects.
 
@@ -30,7 +29,7 @@ explicitly documented not-verified items, not code defects.
 | R2-M3 Real clients | done | `216427d` (incl. Windows isolation fix; M3 head `8eac894`) | green, 484 tests (486 after the isolation fix); `vitools clients` exit 0 locally | runs 52050296192 + 52050299877 (`8eac894`, incl. the new clients job) — **success**; runs 52051198053 + 52051201590 (`216427d`) — **success** |
 | R2-M4 Release rehearsal | done | `99ca5b8` | green, 513 tests; dry-run exit 0 with digests verified via `shasum -a 256 -c`; clean-venv proof exit 0 | runs 52053579264 + 52053583689 — **success** all jobs incl. release-dry-run on 3 OSes. M4 head `c12afc8` failed windows-latest (.exe assertions, runs 52052536676 + 52052540890); `d1eb34b` still failed (runs 52053099650 + 52053103858); fixed in `99ca5b8` |
 | R2-M5 Extension proof + live-test decision | done | `74f5905` | green, 519 tests; temp-copy newcomer gates all green (tool + skill + dummy harness) | runs 52055377099 + 52055380752 — **success**. Live speech transcription NOT RUN (ffmpeg absent) |
-| R2-M6 Final review + guide + this report | in progress | `35e294e` (review fixes), `c9284b0` (reviewing guide), plus this report and the STATUS/decisions update | green: ruff check + format (125 files), mypy strict 34 files, **526 tests** (519 + 7 new), validate --strict --check-drift clean, `vitools check` 7/7 — all exit 0 | **pending**: M6 commits are local on `r2/m6-review` at report time; the orchestrator merges, pushes, and observes CI. Last pushed head `11cb7a5` is green (runs 52055892514 + 52055897246, both success, all jobs) |
+| R2-M6 Final review + guide + this report | done | `400ebcd` (M6 commits `35e294e` review fixes, `c9284b0` reviewing guide, `f836564` report draft, plus STATUS/decisions updates and a public-text sanitization) | green: ruff check + format (126 files), mypy strict 34 files, **526 tests** (519 + 7 new), validate --strict --check-drift clean, `vitools check` 7/7 — all exit 0 | runs 52057245050 + 52057248910 — **success** all jobs (verify 3 OSes, clients, release-dry-run 3 OSes) |
 
 Intermediate docs commits between milestones (all CI green): `d39dbd6`
 (runs 52046014088 + 52046017582), `269e934` (52048059126 + 52048064494),
@@ -43,7 +42,7 @@ Intermediate docs commits between milestones (all CI green): `d39dbd6`
 Every finding on the PR from any reviewer, up to the final commit. Comment
 and reply ids are GitHub review-comment ids on PR #1 (verified via
 `gh api repos/Vioxniv/vitools/pulls/1/comments --paginate`). "An automated
-review bot" posted the five bot findings; the owner replied to each.
+review bot" posted the five bot findings; replies with fixing commits were posted to each.
 
 | Finding | Real? | Test that failed before the fix | Fix commit | Reply posted |
 | :-- | :-- | :-- | :-- | :-- |
@@ -53,8 +52,8 @@ review bot" posted the five bot findings; the owner replied to each.
 | Bot A3: ffmpeg timeout becomes internal error + stdin inherited (`media.py`, Low) | yes (with one correction: exit code is 7, not 6 — taxonomy kept) | `test_ffmpeg_timeout_maps_to_asr_failed_and_stdin_is_devnull` + a real hanging fake-ffmpeg POSIX test, shown failing | `c96570b` | yes — id 5064125850 (includes the exit-code correction) |
 | Bot: Windows isolation misses USERPROFILE (`clients.py`, Medium) | yes | `test_isolated_env_redirects_windows_profile_vars_on_every_os` + `test_isolated_env_redirects_windows_vars_with_posix_style_base` — both shown failing (real profile path leaked through) before the fix | `216427d` | yes — id 5064294417 |
 | Bot: Windows install-proof tests fail on `.exe` suffix (`test_release_script.py`, Medium) | yes (found after M4 head `c12afc8` failed windows-latest) | `test_verify_install_runs_version_and_handshake` — failed at `test_release_script.py:531` on `c12afc8` (run 52052536676) and at `:538` on `d1eb34b` (run 52053099650), both windows-latest | `d1eb34b` + `99ca5b8` (assert via `Path(...).stem`) | yes — id 5064436847 (notes the bot reviewed older commit `c12afc8`; green-CI evidence: run 52055377099) |
-| R2-M6 review: `vitools validate` crashes with raw tracebacks on a malformed `pyproject.toml` or an unreadable SKILL.md / skill dir | yes — demonstrated live (corrupted copy → `TOMLDecodeError` traceback; `chmod 000` → `PermissionError` traceback) | `test_malformed_pyproject_is_a_finding_not_a_crash`, `test_malformed_pyproject_in_scanned_package_is_a_finding_not_a_crash`, `test_unreadable_skill_file_is_a_finding_not_a_crash`, `test_unreadable_skill_dir_is_a_finding_not_a_crash` — all 4 shown failing before the fix | `35e294e` (on `r2/m6-review`) | n/a — found in the R2-M6 local review; fix awaits the orchestrator's merge + push (no PR comment thread exists for it yet) |
-| R2-M6 review: manifest-declared read paths (`[[skills]] path`, logo) not containment-checked — a resolvable `../outside` claim passed validate green (exit 0) while sync vendored outside-repo files into committed output | yes — demonstrated live in a temp copy | `test_claimed_path_escaping_the_repo_is_rejected`, `test_sync_refuses_skill_path_outside_the_repo`, `test_icon_logo_outside_the_package_dir_is_refused` — all 3 shown failing before the fix | `35e294e` (on `r2/m6-review`) | n/a — same as above |
+| R2-M6 review: `vitools validate` crashes with raw tracebacks on a malformed `pyproject.toml` or an unreadable SKILL.md / skill dir | yes — demonstrated live (corrupted copy → `TOMLDecodeError` traceback; `chmod 000` → `PermissionError` traceback) | `test_malformed_pyproject_is_a_finding_not_a_crash`, `test_malformed_pyproject_in_scanned_package_is_a_finding_not_a_crash`, `test_unreadable_skill_file_is_a_finding_not_a_crash`, `test_unreadable_skill_dir_is_a_finding_not_a_crash` — all 4 shown failing before the fix | `35e294e` (merged in `400ebcd`) | n/a — found in the R2-M6 local review; merged, pushed, and CI-green on `400ebcd` (no PR comment thread exists for it) |
+| R2-M6 review: manifest-declared read paths (`[[skills]] path`, logo) not containment-checked — a resolvable `../outside` claim passed validate green (exit 0) while sync vendored outside-repo files into committed output | yes — demonstrated live in a temp copy | `test_claimed_path_escaping_the_repo_is_rejected`, `test_sync_refuses_skill_path_outside_the_repo`, `test_icon_logo_outside_the_package_dir_is_refused` — all 3 shown failing before the fix | `35e294e` (merged in `400ebcd`) | n/a — same as above |
 
 Correction to the round-2 plan's finding list: it enumerated six bot
 findings, but the GitHub API shows **five** bot finding threads — plan items
@@ -88,7 +87,7 @@ a pull_request run; both are listed as "push / PR".
 | `f8a1142` (docs) | 52054065910 / 52054070984 | success | — |
 | `74f5905` (R2-M5) | 52055377099 / 52055380752 | success | — |
 | `11cb7a5` (last pushed head) | 52055892514 / 52055897246 | success | all jobs green (verify 3 OSes, clients, release-dry-run 3 OSes) |
-| R2-M6 head (`35e294e`…) | — | **not run** | M6 commits local on `r2/m6-review` at report time; orchestrator pushes and observes |
+| `400ebcd` (R2-M6 final head) | 52057245050 / 52057248910 | success | all jobs green (verify 3 OSes, clients, release-dry-run 3 OSes); includes the M6 review fixes, this report, and a public-text sanitization |
 
 No cancelled runs this round (round-1 had two concurrency cancellations,
 `96ba73c` and `e0084a4`, before the baseline). The three failure causes, all
@@ -215,9 +214,6 @@ the R2-M6 entry). The round-2 decisions:
 
 ## Not verified
 
-- **CI on the R2-M6 head** — the M6 commits (`35e294e`, `c9284b0`, this
-  report) are local on `r2/m6-review` at report time; the orchestrator's
-  push + observed-green run is the remaining step before merge.
 - **Installs for other people** — the repo is private and no per-tool tag
   exists, so every generated `uvx git+https://…` command fails for others
   (by design pre-release; owner action).
@@ -247,9 +243,8 @@ Most serious first:
 1. **Installs do not work for anyone else yet** — private repo + no
    `<tool>-v<version>` tag; every generated install command fails for others
    until the owner makes the repo public and pushes the tag.
-2. **The R2-M6 head has not been through CI** — local gate green (526
-   tests), but the round-2 done-rule requires an observed-green push before
-   merge.
+2. **CI green was observed on the final head `400ebcd`** (both runs success,
+   all jobs) — the round-2 done-rule is satisfied for every round-2 milestone.
 3. **Vibe plugin loading unverified** (needs sign-in) and Cursor/Antigravity
    unchecked — three of eight harnesses have no automated proof.
 4. **Live ASR untested** — Tier 2/3 code paths covered only by offline fakes.
@@ -277,9 +272,9 @@ Most serious first:
 1. **Make the repository public** (installs require it — correction 21).
    Recommendation: do it together with the first tag.
    Command: `gh repo edit Vioxniv/vitools --visibility public`
-2. **Merge PR #1** (https://github.com/Vioxniv/vitools/pull/1) after the
-   orchestrator's push of the R2-M6 head is observed green on all jobs.
-   Recommendation: merge once that run is green; I may not merge.
+2. **Merge PR #1** (https://github.com/Vioxniv/vitools/pull/1) — the final
+   head `400ebcd` is observed green on all jobs (runs 52057245050 +
+   52057248910). Recommendation: merge now; I may not merge.
 3. **Create and push the first per-tool tag** on the merge commit:
    `git tag yt-md-v0.1.0 <merge-sha> && git push origin yt-md-v0.1.0` —
    triggers `release.yml` (tag verification, wheel, CycloneDX SBOM,
@@ -307,7 +302,7 @@ Most serious first:
 
 ## Suggested next round
 
-1. Observe the R2-M6 head green in CI, merge PR #1, make the repo public,
+1. Merge PR #1 (final head `400ebcd` observed green), make the repo public,
    and push the `yt-md-v0.1.0` tag — then review/publish the draft release
    (converts every "pre-release" caveat above into verified fact).
 2. Run the manual client checks (Vibe plugin loading, Cursor, Antigravity)

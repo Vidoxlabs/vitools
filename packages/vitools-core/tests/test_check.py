@@ -7,12 +7,20 @@ functions against fixture repos.
 
 from __future__ import annotations
 
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
 from conftest import make_base, make_skill, write_file
-from vitools_core.check import CheckReport, GateResult, format_check_table, run_check
+from vitools_core.check import (
+    CheckReport,
+    GateResult,
+    SubprocessGateRunner,
+    format_check_table,
+    run_check,
+)
 from vitools_core.cli import main
 from vitools_core.generator import sync
 
@@ -146,3 +154,65 @@ def test_check_cli_exit_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setattr("vitools_core.cli.run_check", fake_failing_run_check)
     assert main(["check", "--root", str(tmp_path)]) == 1
+
+
+def test_subprocess_runner_times_out_and_returns_124(tmp_path: Path) -> None:
+    """A hanging gate command is killed on timeout (exit 124), returning promptly."""
+    runner = SubprocessGateRunner()
+    start = time.monotonic()
+    code, output = runner.run(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        cwd=tmp_path,
+        timeout=2.0,
+    )
+    elapsed = time.monotonic() - start
+    assert code == 124
+    assert "timeout" in output
+    assert elapsed < 30  # killed promptly; did not wait out the 60s sleep
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process-group kill is POSIX-specific")
+def test_subprocess_runner_kills_process_group_on_timeout(tmp_path: Path) -> None:
+    """On timeout the whole process group dies, including grandchildren.
+
+    Regression: check.py used a plain ``proc.kill()``, which orphans any
+    grandchildren the gate command spawned. It now spawns the child in its own
+    process group and kills the group on timeout (the same approach as smoke.py).
+    """
+    pid_file = tmp_path / "grandchild.pid"
+    grandchild_code = (
+        f"import os,time;open({str(pid_file)!r},'w').write(str(os.getpid()));time.sleep(60)"
+    )
+    parent_code = (
+        "import subprocess,sys,time\n"
+        f"subprocess.Popen([sys.executable,'-c',{grandchild_code!r}])\n"
+        "time.sleep(60)\n"
+    )
+    runner = SubprocessGateRunner()
+    code, _ = runner.run([sys.executable, "-c", parent_code], cwd=tmp_path, timeout=3.0)
+    assert code == 124
+
+    # The grandchild recorded its PID before the kill; wait for the file to appear.
+    pid: int | None = None
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and pid is None:
+        if pid_file.exists():
+            text = pid_file.read_text().strip()
+            if text:
+                pid = int(text)
+        if pid is None:
+            time.sleep(0.05)
+    assert pid is not None, "grandchild never wrote its PID"
+
+    # After the group kill the grandchild must be gone (allow a short zombie window
+    # while init reaps the reparented child).
+    alive = True
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            alive = False
+            break
+        time.sleep(0.1)
+    assert not alive, f"grandchild {pid} survived the process-group kill"

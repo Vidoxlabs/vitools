@@ -15,7 +15,7 @@ environment ``uv run vitools check`` provides, without nesting ``uv run``
 
 from __future__ import annotations
 
-import contextlib
+import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -25,7 +25,7 @@ from typing import Protocol
 from vitools_core.generator import GenerationError
 from vitools_core.generator import check_drift as detect_drift
 from vitools_core.manifest import resolve_root
-from vitools_core.smoke import CommandBuilder, run_smoke
+from vitools_core.smoke import CommandBuilder, _kill_process, run_smoke
 from vitools_core.validator import run_validation
 
 GATE_TIMEOUT_SECONDS = 600.0
@@ -68,14 +68,15 @@ class SubprocessGateRunner:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
+            # Own process group on POSIX so a timeout kills the whole tree (the
+            # same process-group approach as smoke.py's _spawn/_kill_process);
+            # a plain proc.kill() would orphan any grandchildren.
+            start_new_session=(os.name == "posix"),
         )
         try:
             output, _ = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            with contextlib.suppress(OSError):
-                proc.kill()
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                proc.wait(timeout=5)
+            _kill_process(proc)
             return 124, f"timeout after {timeout}s (killed): {' '.join(command)}"
         text = output.decode("utf-8", errors="replace") if output else ""
         return proc.returncode, text

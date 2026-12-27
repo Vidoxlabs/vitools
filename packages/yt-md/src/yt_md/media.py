@@ -217,23 +217,34 @@ class YtDlpMediaExtractor:
             raise YtMdError.video_unavailable("yt-dlp finished but produced no audio file")
         wav_path = work_dir / "audio.wav"
         # Argument list, never shell=True, always a timeout (repo rule 8).
-        proc = subprocess.run(
-            [
-                "ffmpeg",
-                "-y",
-                "-i",
-                str(sources[0]),
-                "-vn",
-                "-ar",
-                "16000",
-                "-ac",
-                "1",
-                str(wav_path),
-            ],
-            capture_output=True,
-            timeout=FFMPEG_TIMEOUT_SECONDS,
-            check=False,
-        )
+        # stdin is detached (DEVNULL): an MCP server's stdin carries the
+        # protocol and must never be inherited by a child (review finding A3).
+        try:
+            proc = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    str(sources[0]),
+                    "-vn",
+                    "-ar",
+                    "16000",
+                    "-ac",
+                    "1",
+                    str(wav_path),
+                ],
+                capture_output=True,
+                timeout=FFMPEG_TIMEOUT_SECONDS,
+                check=False,
+                stdin=subprocess.DEVNULL,
+            )
+        except subprocess.TimeoutExpired as exc:
+            # Tier 2 exists only to feed ASR; a normalization that cannot
+            # finish in time means the ASR fallback cannot proceed (taxonomy
+            # mapping recorded in docs/decisions.md).
+            raise YtMdError.asr_failed(
+                f"ffmpeg did not normalize the audio within {FFMPEG_TIMEOUT_SECONDS} seconds"
+            ) from exc
         if proc.returncode != 0 or not wav_path.exists():
             # Tier 2 exists only to feed ASR; a normalization failure means the
             # ASR fallback cannot proceed (taxonomy mapping recorded in

@@ -793,3 +793,17 @@ decision and a one-line reverse path.
   `fetch_metadata` intentionally retains yt-dlp defaults (no socket_timeout)
   — see the Task-2 entry below. Reverse: remove the hook/params and the
   `_DownloadDeadlineExceeded` mapping (re-opens the infinite hang).
+- **A3: ffmpeg `TimeoutExpired` maps to `YT_ASR_FAILED`, and every
+  subprocess call in the repo detaches stdin.** The normalize step now
+  catches `subprocess.TimeoutExpired` and raises `YtMdError.asr_failed`
+  (exit 7 per `ERROR_EXIT_CODES` — the review text said "exit code 6", but
+  the fixed taxonomy maps 6 to `YT_MISSING_FFMPEG`/`YT_MISSING_JS_RUNTIME`;
+  the taxonomy was NOT changed) with a clear message, instead of surfacing
+  as exit 1 internal error. `stdin=subprocess.DEVNULL` is passed on the
+  ffmpeg call so a child never inherits an MCP server's protocol stdin.
+  Verified end-to-end with a real hanging fake `ffmpeg` executable
+  (`exec sleep 30` on PATH, timeout patched to 0.5 s; POSIX-only test,
+  skipif win32 capability guard like the symlink tests) plus a mock-based
+  cross-platform test asserting the kwargs. Reverse: drop the
+  `except subprocess.TimeoutExpired` mapping and the `stdin=` kwarg
+  (re-opens the exit-1 surface and the stdin inheritance).

@@ -878,3 +878,144 @@ decision and a one-line reverse path.
   the CRLF bytes explicitly. Verified: full local gate green incl.
   `mypy --platform win32` (32 files clean) and 394 tests. Reverse: none —
   re-introducing text-mode fixture writes re-opens the Windows-only failure.
+
+## 2026-12-27 (Round 2 M2, branch `r2/m2-asr`)
+
+The `[asr]` speech extra (task VITOOLS-02 milestone M2). Each entry records
+the decision, the reason, and a one-line reverse path.
+
+- **The speech packages moved to `[project.optional-dependencies] asr`.**
+  `mlx-whisper>=0.4.3; sys_platform == 'darwin' and platform_machine == 'arm64'`
+  and `faster-whisper>=1.2.1; sys_platform != 'darwin'` keep their exact
+  round-1 markers and move verbatim into the extra; the base install keeps
+  captions, metadata, doctor, CLI, MCP server, and `yt-dlp` (metadata needs
+  it). This implements the correction-16 recommendation that M4 reported but
+  did not implement. Consequence recorded here because it changes CI:
+  `uv sync --all-packages` does NOT install extras, so CI now runs the whole
+  suite WITHOUT the speech libraries — the suite was verified green in that
+  state (436 tests) before this entry was written. Reverse: move the two
+  dependency lines back into `dependencies`.
+- **Exit 6 is now the shared "missing prerequisite" class.**
+  `YT_ASR_NOT_INSTALLED` maps to exit 6 alongside `YT_MISSING_FFMPEG` and
+  `YT_MISSING_JS_RUNTIME` (owner-specified); `YT_ASR_FAILED` remains exit 7.
+  Rationale: all three mean "a prerequisite is absent; install it and
+  re-run", as opposed to exit 7 "the prerequisite was present and failed".
+  The RFC 4.4 taxonomy table in `skills/yt-md/SKILL.md` and
+  `references/cli-and-mcp-parameters.md` was updated to say so. Reverse:
+  give the new code its own exit number and update `ERROR_EXIT_CODES` +
+  the restated test table in `tests/test_errors.py`.
+- **The pre-download check fires only on `not_installed`, never on
+  `unsupported_platform`.** The pipeline raises `YT_ASR_NOT_INSTALLED` when
+  captions are unavailable (including the IP-blocked fallback trigger) AND
+  `max_tier="asr"` AND the platform backend module is absent per
+  `importlib.util.find_spec` — BEFORE `audio_session` opens, so no audio is
+  downloaded (asserted by test: the fake extractor records zero calls). On
+  Intel macOS (`unsupported_platform`) the pre-M2 flow is kept: the backend
+  raises `YT_ASR_FAILED` with the platform explanation, because the
+  [asr]-install remediation would be wrong there (no wheel exists). The probe
+  lives on the `WhisperBackend` Protocol as `speech_status()` (tri-state:
+  `installed` / `not_installed` / `unsupported_platform`) so tests fake it
+  through the existing seam; the test fake defaults to `installed` so every
+  pre-existing ASR-path test keeps its meaning. Reverse: drop the check in
+  `pipeline.py` and the Protocol method.
+- **The remediation/install command is a constant kept in sync by a test.**
+  `errors.ASR_EXTRA_INSTALL_COMMAND` =
+  `uvx --from "vitools-yt-md[asr] @ git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md" yt-md-mcp`
+  (owner-specified form, MCP binary). `tests/test_errors.py` rebuilds the
+  expected string from `packages/yt-md/vitool.toml` (package_name, git_repo,
+  git_ref, package_dir, mcp binary) and asserts equality, so a version bump
+  that forgets the constant fails the suite. The same constant feeds
+  `yt_doctor`'s `asr.fix_command`. Reverse: inline the string at each call
+  site (loses the sync test).
+- **`[runtime.extras]` schema shape.** In `schemas/vitool.schema.json` the
+  runtime object gains `extras`: an object whose keys are extra names
+  (pattern `^[a-z0-9]+(-[a-z0-9]+)*$`, matching PEP 685 normalized names)
+  and whose values require `purpose` (10-500 chars) and
+  `approximate_installed_size_mb` (number > 0, documented as INSTALLED size,
+  not download), with optional `name` (1-80 chars, human-readable; the table
+  key remains the identifier). `additionalProperties: false` per extra.
+  The pydantic mirror is `ExtraSpec` + `Runtime.extras: dict[str, ExtraSpec]`.
+  Chosen over a list of objects because TOML `[runtime.extras.asr]` tables
+  map naturally and the key doubles as the `--extra` identifier. Reverse:
+  restructure schema + model + the yt-md declaration together.
+- **`vitools configs --extra <tool>:<extra>` semantics.** Repeatable flag;
+  each spec is `TOOL:EXTRA`. The extra is threaded ONLY through
+  `standalone_files` (the `HarnessAdapter` Protocol gained an optional
+  `extras: Mapping[str, str] | None = None` parameter; all eight adapters
+  accept it, the six with server entries use it, agent-plugins/skills-sh
+  ignore it). `plugin_files` never receives extras, so committed
+  `plugins/**` and `adapters/configs/**` keep the base-install form —
+  verified byte-identical (`vitools configs` output diffed against the
+  pre-change capture; golden files untouched). With an extra, the source
+  string becomes the PEP 508 direct-reference form
+  `<package>[<extra>] @ git+<repo>@<ref>#subdirectory=<dir>` (verified to
+  resolve with uvx, see below). Validation: malformed spec, unknown tool,
+  undeclared extra, conflicting duplicate, and `--local` + `--extra` all
+  exit 2 with a message naming the fix; validation lives inside
+  `standalone_configs` so API and CLI share one site. Reverse: drop the
+  parameter and the flag.
+- **The uvx direct-reference form was verified end-to-end locally.**
+  Against the final head commit via a `git+file://` remote (real worktree
+  path substituted for `<repo-path>` here per hard limit 2):
+  `UV_CACHE_DIR=<temp> uvx --from "vitools-yt-md[asr] @ git+file://<repo-path>@<commit>#subdirectory=packages/yt-md" yt-md --version`
+  printed `yt-md 0.1.0`, exit 0, and `yt-md doctor --json` in the same uvx
+  environment reported `asr.status: installed` (the extra really installed
+  mlx-whisper on this arm64 Mac; the cold run resolved 65 packages incl.
+  `mlx-whisper==0.4.3`). The BASE form (`vitools-yt-md @ git+file://...`,
+  no extra, fresh cache) reported `asr.status: not_installed` with the
+  fix_command — the two forms demonstrably differ. This downloads the
+  speech wheels into a temp uv cache (allowed); no Whisper model was
+  downloaded. Reverse: none (verification, not code).
+- **Measurement method choices (all sizes state installed vs download).**
+  Installed size = `du -sk` of a fresh `uv venv --python 3.12` after
+  installing from the worktree. Download size: uv 0.14.0 does NOT print an
+  aggregate downloaded-bytes line in this environment (checked non-TTY,
+  PTY via `script`, `uv pip install`, and `uv sync`), so download size was
+  measured as the sum of `Content-Length` over the unique wheel URLs in
+  uv's `-v` install log (HEAD requests; includes the hatchling build
+  backend because the local package builds from source). macOS arm64,
+  2026-12-27: base venv **57 MiB installed / ~18 MB download** (47 wheels);
+  with-extra venv **1144 MiB installed / ~314 MB download** (70 wheels) —
+  the extra adds **~1087 MiB installed / ~296 MB download**, recorded in
+  `vitool.toml` as `approximate_installed_size_mb = 1087`. This reconciles
+  the owner's round-2 context: the round-1 "290 MB" was compressed download,
+  the "1.1 GB" was installed — both right. **Linux x86_64: resolution
+  dry-run only** (`uv pip install --dry-run --python-platform
+  x86_64-unknown-linux-gnu` against an empty venv; Docker is absent on the
+  build machine): base resolves 42 packages / ~19 MB download; `[asr]`
+  resolves 56 packages / ~134 MB download (adds `faster-whisper==1.2.1` +
+  `onnxruntime==1.32.0`). Linux INSTALLED size is **not verified** (no real
+  Linux install was possible). **Cold start** (`yt-md-mcp` initialize +
+  tools/list, wall time, 3 runs each, WARM file cache — a true cold-cache
+  number is not measurable on this machine, same caveat as M4): base env
+  0.803 s first / 0.263-0.267 s subsequent; with-extra env 0.262-0.270 s.
+  Lazy imports keep both fast despite the 1.1 GiB install. Reverse: n/a
+  (measurements).
+- **Truly-absent-env proof (not a mocked import).** Fresh venv
+  (`uv venv /tmp/... --python 3.12`) + `uv pip install ./packages/yt-md`
+  (base only; optional deps are not installed by default): `find_spec` is
+  None for BOTH `mlx_whisper` and `faster_whisper` in that interpreter.
+  There: `yt-md --version` exit 0; `yt-md doctor --json` exit 0 with
+  `asr.status: not_installed` + the fix command; 74 behavioral tests pass
+  (pipeline tiers incl. the YT_ASR_NOT_INSTALLED pre-download path and the
+  captions-path transcription through the mocked providers, errors, doctor,
+  CLI commands). The FULL 436-test suite passes in the with-extra venv
+  (`uv pip install -e './packages/yt-md[asr]'` + vitools-core + pytest) and
+  in the workspace venv after `uv sync --all-packages` (base, speech
+  pruned — the CI-equivalent state). Reverse: n/a (verification).
+- **Doctor `AsrStatus.available` was REPLACED by the tri-state.** The bool
+  `available` became `status` (`installed`/`not_installed`/
+  `unsupported_platform`) plus `fix_command` (the uvx [asr] command when
+  not_installed, a platform note when unsupported_platform, empty when
+  installed). This is an owner-specified behavior change, so the affected
+  tests were updated (not weakened): `test_doctor_intel_macos_reports_asr_
+  unsupported` now asserts the tri-state + note, and the MCP contract test
+  asserts `status`/`fix_command` on the wire. `CaptionStatus.available`
+  (a different concept: the captions library) is unchanged. Reverse:
+  restore the bool alongside the tri-state.
+- **Not verified in M2:** Linux/Windows installed sizes (resolution
+  dry-run only, no Docker/Windows host); true cold-file-cache startup
+  (warm cache only); the uvx form against the real GitHub remote (repo is
+  private and untagged — correction 21; verified against `git+file://`
+  instead); harness clients loading the `--extra` configs (no client run,
+  same standing caveat as M2-round-1).

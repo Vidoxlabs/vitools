@@ -1,6 +1,6 @@
 # ViTools build status
 
-Last updated: 2026-12-27 (Round 2 M1)
+Last updated: 2026-12-27 (Round 2 M2)
 Current branch: `build/foundation` (round-1 head `9d17246` at round-2 start; round-2 milestone work lands on worktree branches such as `r2/m1-findings`, merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
@@ -22,7 +22,7 @@ Repository: https://github.com/Vioxniv/vitools (private)
 | Milestone | State | Last commit | What is left |
 | :-- | :-- | :-- | :-- |
 | M1 Review findings | in progress (local gate green; CI pending) | `0eca344` (this STATUS update committed on top) | orchestrator merge + push; CI green on all 3 OSes per the round-2 done-rule |
-| M2 | not started | — | scope per the orchestrator's round-2 plan |
+| M2 [asr] extra | in progress (local gate green; CI pending) | `7bd84dd` (this STATUS update committed on top) | orchestrator merge + push; CI green on all 3 OSes per the round-2 done-rule |
 | M3 | not started | — | scope per the orchestrator's round-2 plan |
 | M4 | not started | — | scope per the orchestrator's round-2 plan |
 | M5 | not started | — | scope per the orchestrator's round-2 plan |
@@ -45,6 +45,35 @@ done only when its local gate passes AND CI is green on all three OSes
 for its pushed commit — M1 stays in progress until the orchestrator's
 push is observed green. Candidate scope for M2-M6 (not yet scheduled):
 the "Suggested next round" items in docs/reports/VITOOLS-01.md.
+
+M2 delivered on branch `r2/m2-asr` (separate worktree): the `[asr]`
+speech extra — `mlx-whisper`/`faster-whisper` moved from the base install
+to `[project.optional-dependencies] asr` (base keeps captions, metadata,
+doctor, CLI, MCP server, yt-dlp); the `[runtime.extras]` manifest table
+(schema + pydantic model + validator tests); `vitools configs --extra
+<tool>:<extra>` printing every harness's standalone config with the PEP 508
+direct-reference install form (base output byte-identical when no extra is
+passed; unknown tool/extra exits 2); the new `YT_ASR_NOT_INSTALLED` error
+(exit 6, shared missing-prerequisite class) raised BEFORE any audio download
+when captions are unavailable + `max_tier="asr"` + the speech extra is
+absent; `yt_doctor` reporting speech as a tri-state (`installed` /
+`not_installed` / `unsupported_platform`) with a `fix_command`; docs and
+both skills updated. Local gate green: ruff check + format, mypy strict on
+both packages (also `--platform win32`), 436 tests, `validate --strict
+--check-drift`, `vitools check` 7/7, `sync` idempotent. Measured on macOS
+arm64 (2026-12-27): fresh base venv 57 MiB installed / ~18 MB compressed
+download; with-extra venv 1144 MiB installed / ~314 MB download (extra adds
+~1087 MiB installed); Linux x86_64 resolution dry-run only (base ~19 MB /
+[asr] ~134 MB download; installed size not verified, no Docker). Truly-
+absent-env proof: fresh venv with the base install (find_spec None for both
+speech modules) runs `--version`, `doctor --json` (status not_installed),
+and 74 behavioral tests incl. the YT_ASR_NOT_INSTALLED path; the full 436-
+test suite passes in the with-extra venv. The uvx direct-reference `[asr]`
+form was verified end-to-end against a `git+file://` remote at the final
+head commit (`--version` exit 0; doctor reports `installed`), and the base
+form reports `not_installed` with the fix command. All measurements,
+commands, and judgment calls are in docs/decisions.md (2026-12-27 R2-M2
+entry).
 
 The round-1 (VITOOLS-01) milestone table follows below, unchanged.
 

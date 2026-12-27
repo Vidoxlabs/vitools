@@ -91,21 +91,24 @@ class LocalWhisperBackend:
                 language=language,
                 word_timestamps=False,
             )
+            # Parse INSIDE the try (like the faster-whisper path): malformed
+            # library output must map to YT_ASR_FAILED, never escape as an
+            # internal error (round-2 Task 2, pattern c).
+            raw_segments = result.get("segments") or []
+            segments = [
+                Segment(
+                    start=float(seg.get("start", 0.0)),
+                    end=float(seg.get("end", 0.0)),
+                    text=str(seg.get("text", "")),
+                )
+                for seg in raw_segments
+                if isinstance(seg, dict)
+            ]
+            detected = result.get("language")
         except Exception as exc:
             raise YtMdError.asr_failed(
                 f"mlx-whisper transcription failed ({type(exc).__name__})"
             ) from exc
-        raw_segments = result.get("segments") or []
-        segments = [
-            Segment(
-                start=float(seg.get("start", 0.0)),
-                end=float(seg.get("end", 0.0)),
-                text=str(seg.get("text", "")),
-            )
-            for seg in raw_segments
-            if isinstance(seg, dict)
-        ]
-        detected = result.get("language")
         return AsrResult(
             segments=segments,
             model=model,

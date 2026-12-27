@@ -264,3 +264,26 @@ def test_webshare_takes_precedence_over_generic() -> None:
     )
     api = provider._build_api()
     assert isinstance(api._fetcher._proxy_config, WebshareProxyConfig)
+
+
+def test_malformed_caption_data_maps_to_captions_unavailable() -> None:
+    """Malformed network data must not escape as an internal error (Task 2c).
+
+    Regression: the segment parsing sat outside every guard, so a raw entry
+    missing "start" raised KeyError out of fetch_captions (CLI exit 1 /
+    non-ToolError over MCP) instead of a typed domain error.
+    """
+    track = FakeTrack("en", [{"duration": 1.0, "text": "hello"}])  # no "start" key
+    provider = FakeListProvider(FakeTranscriptList({"en": track}, {}))
+    with pytest.raises(YtMdError) as excinfo:
+        provider.fetch_captions(VIDEO_ID, ["en"], False)
+    assert excinfo.value.code == "YT_CAPTIONS_UNAVAILABLE"
+
+
+def test_non_numeric_caption_fields_map_to_captions_unavailable() -> None:
+    """Non-numeric start/duration must map to a typed error, not ValueError."""
+    track = FakeTrack("en", [{"start": "not-a-number", "duration": 1.0, "text": "hi"}])
+    provider = FakeListProvider(FakeTranscriptList({"en": track}, {}))
+    with pytest.raises(YtMdError) as excinfo:
+        provider.fetch_captions(VIDEO_ID, ["en"], False)
+    assert excinfo.value.code == "YT_CAPTIONS_UNAVAILABLE"

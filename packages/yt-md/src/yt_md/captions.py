@@ -178,17 +178,25 @@ class YouTubeCaptionProvider:
                 f"caption fetch failed ({type(exc).__name__})"
             ) from exc
 
-        segments = [
-            Segment(
-                start=float(raw["start"]),
-                end=float(raw["start"]) + float(raw["duration"]),
-                text=str(raw["text"]),
-            )
-            for raw in fetched.to_raw_data()
-        ]
+        try:
+            # Network-influenced raw data: no parse failure here may escape as
+            # an internal error (round-2 Task 2, pattern c).
+            segments = [
+                Segment(
+                    start=float(raw["start"]),
+                    end=float(raw["start"]) + float(raw["duration"]),
+                    text=str(raw["text"]),
+                )
+                for raw in fetched.to_raw_data()
+            ]
+            language = str(fetched.language_code)
+        except Exception as exc:
+            raise YtMdError.captions_unavailable(
+                f"caption data was malformed ({type(exc).__name__})"
+            ) from exc
         return CaptionResult(
             segments=segments,
-            language=fetched.language_code,
+            language=language,
             source_language=source_language,
             is_translated=tier == "captions_translated",
             tier=tier,

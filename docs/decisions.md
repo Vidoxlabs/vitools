@@ -1802,3 +1802,97 @@ M6). Each entry records the decision, the evidence, and a reverse path.
   credentials and a cleared block); the exact set of yt-dlp bot-wall
   message phrasings in the wild (the marker list covers the documented
   429 / "sign in to confirm you're not a bot" forms).
+
+## 2026-12-27 (Round 3 M2: yt-md resumable batch mode, branch `fp/m2`)
+
+- **`yt-md batch <source>` manifest formats** (new `yt_md/batch.py`, CLI-only):
+  format chosen by file extension — plain text (one YouTube URL or 11-char
+  video ID per line; blank lines and lines starting with `#` ignored), `.json`
+  (array of row objects, or an object with a `videos`/`entries`/`rows`/
+  `items`/`references` array), `.csv` (header row with a `url` or `video_id`
+  column). JSON/CSV rows carry optional `ref_id`, `title`, `url`/`video_id`,
+  `date_added` (Research Reference Table export shape); unknown extra
+  fields/columns are ignored gracefully. A malformed row aborts the run BEFORE
+  any processing with the new `YT_BATCH_MANIFEST_INVALID` (exit 2, sharing the
+  usage-error class) naming the row (`manifest line 2: …`,
+  `manifest row 3 (ref_id RRT-001): …`) — never a traceback. Duplicate video
+  IDs are processed once (first occurrence wins, noted on stderr); an empty
+  manifest is a usage error. Reverse: delete `load_manifest` and the `batch`
+  subparser.
+- **State file location/format + resume**: `.yt-md-batch-state.json` inside the
+  resolved output directory, payload `{"version": 1, "videos": {<video_id>:
+  {status, ref_id, title, date_added, note?, error?, updated_at}}}` with status
+  in `pending`/`done`/`ip_blocked`/`failed`, keyed by video ID. Written
+  atomically (temp file via `tempfile.mkstemp` in the same directory +
+  `os.replace`) after each video and once up front when videos are marked
+  pending. Re-running the same command skips `done` videos whose recorded note
+  file still exists (a done entry whose note was deleted is re-processed, and
+  cache hits count as skipped and heal the state); `--force-refresh`
+  re-processes everything. An unreadable/corrupt/unknown-status state file is
+  `YT_BATCH_MANIFEST_INVALID` (exit 2) naming the file — the batch never
+  silently starts fresh over corrupt state; remediation says to delete it.
+  Reverse: delete `BatchState` and the reconcile/skip logic.
+- **Stop-on-block semantics**: a `YT_IP_BLOCKED` failure records `ip_blocked`
+  (with error code), STOPS the batch immediately (later videos stay
+  `pending`), prints the exact resume command (`yt-md ` + the shell-quoted
+  original argv) plus a reminder that the block is per-IP and usually
+  temporary, and exits 5. Other domain errors record `failed` (with error
+  code) and processing CONTINUES. Unexpected non-domain exceptions propagate to
+  the CLI's existing exit-1 internal-error boundary; the state file is already
+  persisted after each finished video, so re-running resumes safely. Reverse:
+  remove the `YT_IP_BLOCKED` branch in the run loop.
+- **Delay default 1.0 s** (`--delay-seconds N`, finite float >= 0, argparse
+  rejects negatives/NaN/inf with exit 2): slept BEFORE each PROCESSED video
+  except the first processed one — skipped videos neither sleep nor trigger a
+  sleep, and nothing is slept after the last video. Rationale: the delay
+  exists to pace request-making videos and reduce per-IP block risk; sleeping
+  around skipped (no-request) videos would only slow resumes. 1.0 s is a small
+  default that reduces block risk without making large batches tedious.
+  Reverse: change `DEFAULT_BATCH_DELAY_SECONDS` in models.py / drop the sleep
+  call.
+- **CLI-only in M2**: no MCP tool exposes batch mode (the MCP contract test
+  still asserts exactly `yt_transcribe`/`yt_metadata`/`yt_doctor`); batch
+  involves long-running multi-video loops and a state file, which want an
+  explicit owner-driven CLI invocation first. Reverse: n/a until a later
+  milestone adds an MCP tool deliberately.
+- **Exit-code mapping**: 0 when every video is done or skipped; 5 when stopped
+  on an IP block; 2 for manifest/state usage errors (`YT_BATCH_MANIFEST_INVALID`)
+  and argparse usage errors (matching the repo's existing convention:
+  no-subcommand and `YT_INVALID_URL` are also 2, not 1); otherwise the exit
+  code of the FIRST failed video (so a single-video manifest behaves exactly
+  like `yt-md transcribe`); 1 only via the existing top-level internal-error
+  boundary. Progress lines and the final summary
+  (`batch summary: transcribed=X skipped=Y failed=Z blocked=W remaining=R`)
+  go to stderr; stdout stays empty. Reverse: adjust the exit_code computation
+  at the end of `run_batch`.
+- **Fresh sticky session per video (M1 integration)**: verified M1 mints one
+  session per `Transcriber.transcribe()` CALL (after the cache check), not per
+  instance — so the batch reuses ONE Transcriber and ONE `ProxySessionResolver`
+  across all videos; each processed video gets a fresh sticky session id and
+  skipped/cache-hit videos mint nothing. The session-id source is seeded in
+  tests through the injected `transcriber_factory` (which builds the Transcriber
+  with a seeded `ProxySessionResolver`), exactly like M1's own tests;
+  `test_consecutive_videos_get_distinct_sticky_sessions` pins that consecutive
+  videos see different session ids (`["s1", "s2"]`). Reverse: none needed (the
+  behavior is inherited from M1); if pipeline minting ever changes, that test
+  fails and catches it.
+- **New taxonomy code `YT_BATCH_MANIFEST_INVALID` (exit 2)** added to
+  `ERROR_EXIT_CODES`/`DEFAULT_REMEDIATIONS` plus a `batch_manifest_invalid`
+  constructor. Intentional expectation updates (not weakenings):
+  `tests/test_errors.py` EXPECTED_EXIT_CODES gains the code (the
+  restated-table test asserts exact dict equality),
+  `packages/vitools-core/tests/test_site_export.py`
+  `test_real_yt_md_ast_extraction` goes from 9 to 10 taxonomy rows, and
+  `tests/test_lazy_imports.py` now also imports `yt_md.batch` under the
+  heavy-module blocker (the new module stays stdlib-only at module level per
+  correction 16; the pipeline import inside `run_batch` is lazy). Reverse:
+  remove the code and the three test rows.
+- **Verification is offline only**: zero YouTube/network calls from the build
+  machine; everything is proven through the `BatchTranscriber` protocol seam
+  (scripted fake), a real `Transcriber` with M1's Protocol fakes, an injected
+  `sleep`, a seeded session-id factory, and temp-file manifests/state.
+  `test_state_file_is_written_atomically_via_os_replace` spies on `os.replace`
+  and asserts no temp files remain. NOT verified here: live batch behavior
+  against YouTube/Webshare (requires the owner's credentials and a cleared
+  block). 37 new tests (649 total vs 612 baseline), each shown failing before
+  its fix (captures in the M2 report).

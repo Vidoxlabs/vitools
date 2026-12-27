@@ -3,10 +3,11 @@ name: yt-md
 description: >-
   This skill should be used when a user asks to "transcribe this YouTube
   video", "turn this video into notes", "get the transcript", "what chapters
-  does this video have", or "why is yt-md failing". Converts YouTube videos
-  into Markdown notes on disk through the yt-md MCP tools (yt_transcribe,
-  yt_metadata, yt_doctor) or the equivalent yt-md CLI commands, captions
-  first with a local Whisper ASR fallback.
+  does this video have", "transcribe this list of videos", or "why is yt-md
+  failing". Converts YouTube videos into Markdown notes on disk through the
+  yt-md MCP tools (yt_transcribe, yt_metadata, yt_doctor) or the equivalent
+  yt-md CLI commands (including the resumable yt-md batch command for lists
+  of videos), captions first with a local Whisper ASR fallback.
 license: MIT
 compatibility: Requires the yt-md MCP server (yt-md-mcp) or the yt-md CLI from the vitools-yt-md package.
 metadata:
@@ -23,6 +24,7 @@ metadata:
 - "turn this video into notes"
 - "get the transcript"
 - "what chapters does this video have"
+- "transcribe this list of videos" / "batch-transcribe these links"
 - "why is yt-md failing"
 
 ## Procedure
@@ -61,15 +63,49 @@ metadata:
    note on Intel macOS).
    CLI equivalent: `yt-md doctor --json`
 
+## Batch mode (CLI only)
+
+When the user gives a LIST of videos (a Research Reference Table export or any
+link collection), use `yt-md batch <source>` — there is no MCP tool for batch
+mode. The source is a manifest file: plain text (one YouTube URL or video ID
+per line; blank lines and `#` comment lines ignored), JSON (`.json`: an array
+of row objects, or an object with a `videos` array), or CSV (`.csv`: header
+row with a `url` or `video_id` column). JSON/CSV rows may carry optional
+`ref_id` (e.g. `RRT-001`), `title`, `url`/`video_id`, `date_added`; unknown
+extra columns are ignored. A malformed row fails the whole run with a clear
+error naming the row (exit 2), never a traceback.
+
+- **Resumable.** The batch keeps `.yt-md-batch-state.json` in the output
+  directory (per-video status: pending / done + note filename / ip_blocked /
+  failed + error code, written atomically after each video). Re-running the
+  SAME command skips videos already done and resumes the rest; `--force-refresh`
+  re-processes everything.
+- **Stops on IP block.** On `YT_IP_BLOCKED` the batch records the video as
+  ip_blocked, STOPS immediately (later videos stay pending), prints the exact
+  resume command plus a reminder that the block is per-IP and temporary, and
+  exits 5. Wait for the block to clear (or configure a proxy) and re-run the
+  same command — do not retry immediately and never loop the batch.
+- **Other failures continue.** A video that fails with any other domain error
+  (e.g. `YT_VIDEO_UNAVAILABLE`) is recorded as failed and processing continues
+  with the next video.
+- **Pacing.** `--delay-seconds N` (default 1.0) pauses between processed
+  videos to reduce block risk; each video also gets a fresh sticky proxy
+  session when a Webshare proxy is configured.
+- Progress lines and the final summary (transcribed / skipped / failed /
+  blocked counts) go to stderr. Exit codes: 0 all done or skipped, 5 stopped
+  on IP block, 2 manifest/state usage errors, otherwise the first failed
+  video's error code.
+
 ## Error codes
 
 | Code | Exit | Meaning | What to do |
 | :-- | :-- | :-- | :-- |
 | `YT_INVALID_URL` | 2 | Malformed URL, non-YouTube host, playlist-only URL, leading hyphen | Pass a watch/shorts/live/youtu.be URL or a bare 11-char ID |
 | `YT_OUTPUT_PATH_UNSAFE` | 2 | Output targets a blocked folder, escapes the workspace, or the workspace is a root/home folder | Write inside the workspace, set `YT_MD_WORKSPACE`, or pass `--allow-external-output` |
+| `YT_BATCH_MANIFEST_INVALID` | 2 | A batch manifest row is malformed (no valid url/video_id) or the batch state file is unreadable | Fix the named row/file and re-run the same command; delete `.yt-md-batch-state.json` to start the batch fresh |
 | `YT_VIDEO_UNAVAILABLE` | 3 | Private, deleted, members-only, or geo-blocked video | Confirm the video is public and reachable |
 | `YT_CAPTIONS_UNAVAILABLE` | 4 | No caption track matched (and `max_tier="captions"`) | Retry with `max_tier="asr"` or `allow_translation=True` |
-| `YT_IP_BLOCKED` | 5 | YouTube blocked the request IP (per-IP, usually temporary) | **Stop the batch — do not retry immediately** (each retry adds load and can extend the block). Wait and resume later, or set `YT_MD_WEBSHARE_USER/PASS` or `YT_MD_PROXY_URL` and verify with `yt_doctor` (`proxy_configured`). The ASR fallback also needs YouTube, so it usually fails too. Never use account cookies |
+| `YT_IP_BLOCKED` | 5 | YouTube blocked the request IP (per-IP, usually temporary) | **Stop — do not retry immediately** (each retry adds load and can extend the block). `yt-md batch` stops on its own, records the video as ip_blocked, and prints the exact resume command: wait for the block to clear, then re-run that same command. For single videos, wait and retry later, or set `YT_MD_WEBSHARE_USER/PASS` or `YT_MD_PROXY_URL` and verify with `yt_doctor` (`proxy_configured`). The ASR fallback also needs YouTube, so it usually fails too. Never use account cookies |
 | `YT_MISSING_FFMPEG` | 6 | ffmpeg absent when audio extraction is needed | Install ffmpeg, then re-run |
 | `YT_MISSING_JS_RUNTIME` | 6 | No deno/node/qjs/bun for yt-dlp challenge solving | Install deno (recommended) or node |
 | `YT_ASR_NOT_INSTALLED` | 6 | Captions unavailable with `max_tier="asr"`, but the `[asr]` speech extra is absent; raised BEFORE any audio download | Install the extra with the exact command in the remediation (the `uvx --from "vitools-yt-md[asr] @ …"` form), then re-run; `yt_doctor` reports `asr.status` + `fix_command` |

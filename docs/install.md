@@ -22,16 +22,65 @@ edit them by hand. Examples below use the real catalog units `yt-md` (tool) and
   byte-for-byte, the Cursor deeplink base64 round-trip, all timeout mappings,
   determinism (`sync` twice produces identical bytes), drift detection, and
   stale-file safety. See `packages/vitools-core/tests/test_generator.py`.
-- **Not verified:** no harness client was installed or run on the build machine.
-  Every install/update/verify/remove command below is taken from
-  `docs/vitools-rfc.md` §1.2 and the official docs it cites; none was executed
-  against a live client. The exact field schemas of `.claude-plugin/plugin.json`,
-  `.codex-plugin/plugin.json`, and `.cursor-plugin/plugin.json` are reasonable
-  inferences from the RFC, **not** validated against the live client schemas.
+- **Tested against REAL clients (round-2 M3, 2026-12-27, macOS arm64):** the
+  pinned clients below were downloaded from their official registries and run
+  against the real generated files in an isolated temporary home (no sign-in,
+  no API key) via `uv run vitools clients`:
+
+  | Client (pinned in `clients.toml`) | What the real client proved |
+  | :-- | :-- |
+  | Claude Code 2.1.358 | `plugin validate --strict` passes on the root marketplace and both plugins; local marketplace add + install of `yt-md@vitools` and `vitools-meta@vitools`; `plugin list --json` reports both with version 0.1.0, enabled, and the `yt-md` MCP server (uvx + args + timeout 600000); `plugin details` reports all 5 skills. The generated `.claude-plugin/icon.png` and README install line satisfy the validator (no ICON_MISSING warning, no README advice). |
+  | Codex 0.180.0 | Local marketplace add + `plugin add` of both plugins; `plugin list --json` reports both (version, enabled, installPolicy AVAILABLE / authPolicy ON_INSTALL — echoing the generated marketplace entries); `mcp list --json` reports the `yt-md` server enabled, launched via `uvx` from the plugin's `.mcp.json`. |
+  | OpenCode 1.19.6 | The generated `adapters/configs/opencode.jsonc` (V2 `mcp.servers.<id>` shape) is ACCEPTED (server registered); with the `vitools configs --local` command in a temp project config, `opencode mcp list` reports `yt-md` **connected** — a real MCP handshake through the client. |
+  | Mistral Vibe 3.2.9 | Runs credential-free; the generated `mistral-vibe.config.toml` VALIDATES against Vibe's own `vibe config schema`. Plugin loading is NOT verifiable without sign-in — see `docs/manual-checks.md`. |
+
+- **Not verified:** Cursor and Antigravity have no automated credential-free
+  client (manual procedures in `docs/manual-checks.md`); Vibe plugin loading
+  (needs sign-in); actual server connections through the committed configs
+  fail pre-release by design (correction 21: the repo is private and untagged,
+  so `uvx --from git+https://...` cannot fetch yet — the OpenCode connection
+  test therefore uses the local-workspace command). The OpenCode V2-shape
+  version boundary (1.18.25+) is owner-provided context; only 1.19.6 was
+  executed here.
 
 Reference specs: Agent Skills <https://agentskills.io/specification>, Agent
 Plugins <https://agent-plugins.org/specification>, `npx skills`
 <https://github.com/vercel-labs/skills>.
+
+## `vitools clients` — real client checks (round-2 M3)
+
+```sh
+uv run vitools clients              # every client pinned in clients.toml
+uv run vitools clients --client codex   # one client
+```
+
+- **What it does:** downloads each pinned client from its official registry
+  (versions pinned in the repo-root `clients.toml` — the single source of
+  truth for the command, CI, and these docs) and runs it against the REAL
+  generated files of this repository, printing ONE table:
+  `client | version | result (pass / fail / not available / not verified) | detail`.
+- **Isolation (owner limit 8):** every client subprocess runs with `HOME`,
+  `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+  `XDG_CACHE_HOME` (and the npm/uv caches) pointing at a fresh per-run
+  temporary directory that is deleted afterwards; credential-like environment
+  variables are stripped. NO sign-in, NO API key, NO token — the user's real
+  config folders are never read or written.
+- **Exit codes:** 0 when no available client failed, 1 when any available
+  client failed, 2 on bad usage. A client that cannot run here (missing
+  npx/uvx, no network, registry missing the pinned version) reports
+  "not available" — not a failure. "not verified" (Vibe plugin loading) is
+  also not a failure; it names what remains manually checked.
+- **Why separate from `vitools check`:** `check` is fully OFFLINE (lint,
+  types, tests, validate, drift, smoke against workspace packages). `clients`
+  needs network to download the pinned clients, so CI runs it in a separate
+  `clients` job (ubuntu-latest only) — the `verify` matrix never runs clients.
+  The workflow also has a weekly `schedule:` trigger; **GitHub only starts
+  scheduled runs once the workflow file is on the default branch (`main`)** —
+  until this branch merges, the schedule does not fire.
+- **Cost:** first runs download the client packages into the per-run temporary
+  cache (minutes); the OpenCode connection test additionally syncs the local
+  workspace venv via `uv run --directory <repo>` (writes only gitignored
+  `.venv`/cache content).
 
 ## Base install vs. the `[asr]` speech extra (yt-md, round-2 M2)
 
@@ -108,14 +157,23 @@ export MCP_TIMEOUT=60000
 
 - **Install:** `claude plugin marketplace add Vioxniv/vitools`, then
   `claude plugin install yt-md@vitools` (or `vitools-meta@vitools` for the
-  skills-only bundle).
+  skills-only bundle). One step on Claude Code 2.1.275+: each generated plugin
+  README carries the line `` `/plugin install <slug> --marketplace Vioxniv/vitools` ``
+  (owner/repo derived from `catalog.toml`).
 - **Update:** `claude plugin update yt-md@vitools` (after a new per-tool tag).
 - **Verify:** `claude plugin list`; the tool's skills appear under
   `<plugin>:<skill>` (e.g. `yt-md:yt-md`) and its MCP tools are prefixed by
   the plugin.
 - **Remove:** `claude plugin uninstall yt-md@vitools`.
 - **Timeout:** per-server `timeout` (ms) is set in `.mcp.json`; see the table and
-  `MCP_TIMEOUT=60000` above. *Command source: RFC §1.2; not run locally.*
+  `MCP_TIMEOUT=60000` above.
+- **Icon:** `sync` emits `plugins/<slug>/.claude-plugin/icon.png` — the unit's
+  declared `logo` asset copied byte-identical when it already satisfies the
+  client rule (square PNG, 512–2048 px per side, under 2 MB; a non-compliant
+  logo fails generation naming the file), or a deterministic generated brand
+  tile for units without a logo. Verified against the real 2.1.358 validator
+  (no ICON_MISSING warning). *Commands verified against the real client
+  2026-12-27 via `vitools clients`.*
 
 ## Codex
 
@@ -130,7 +188,8 @@ export MCP_TIMEOUT=60000
 - **Standalone:** merge `adapters/configs/codex.config.toml` into
   `~/.codex/config.toml`; it sets explicit `startup_timeout_sec` /
   `tool_timeout_sec` and forwards optional env var **names** (never values).
-  *Command source: RFC §1.2; not run locally.*
+  *Marketplace add / plugin add / list / mcp list verified against the real
+  client 0.180.0 on 2026-12-27 via `vitools clients`.*
 
 ## Cursor
 
@@ -151,7 +210,8 @@ Cursor has two distinct install paths (RFC §1.3):
 - **Remove:** delete `~/.cursor/plugins/local/yt-md/` (Free/Pro) or remove the
   marketplace entry (Teams/Enterprise).
 - **Timeout:** Cursor files carry **no** timeout field (correction 5); client
-  defaults apply. *Command source: RFC §1.2/§1.3; not run locally.*
+  defaults apply. *No automated credential-free Cursor client exists — manual
+  procedure in `docs/manual-checks.md`.*
 
 ## Mistral Vibe
 
@@ -168,7 +228,10 @@ Cursor has two distinct install paths (RFC §1.3):
 - **Remove:** remove the plugin folder or the `config.d` fragment.
 - **Timeout:** plugin-installed servers use the client default (60 s per call)
   because the plugin `mcp.json` has no timeout field (correction 7) — see the
-  correction-7 warnings above. *Command source: RFC §1.2; not run locally.*
+  correction-7 warnings above. *Verified against the real client 3.2.9
+  2026-12-27: runs credential-free and the generated standalone config
+  validates against `vibe config schema`; plugin loading needs sign-in —
+  manual five-line check in `docs/manual-checks.md`.*
 
 ## Google Antigravity
 
@@ -181,15 +244,45 @@ Cursor has two distinct install paths (RFC §1.3):
   (correction 8). Antigravity documents that some warnings are expected in
   multi-harness folders (e.g. an ignored `.mcp.json`); `agy plugin validate
   --strict` is **not** a hard gate — fail only on errors and on warnings outside
-  a short commented allow-list (correction 8). *Command source: RFC §1.2; not
-  run locally.*
+  a short commented allow-list (correction 8). *No automated credential-free
+  Antigravity client exists — manual procedure in `docs/manual-checks.md`.*
 
 ## OpenCode
 
+- **Version requirement: OpenCode 1.18.25 or later.** The generated
+  `adapters/configs/opencode.jsonc` uses the V2 shape (`mcp.servers.<id>`),
+  which OpenCode 1.18.25+ accepts and older versions reject (owner-verified
+  boundary; executed here against the pinned 1.19.6 — accepted, server
+  registered, and a real connection established with the local-workspace
+  command via `vitools clients`). Keep the V2 shape; do not downgrade the
+  generator to the flat shape.
 - **Install (standalone):** merge `adapters/configs/opencode.jsonc` into
   `opencode.json(c)` or `~/.config/opencode/opencode.jsonc`; servers sit under
   `mcp.servers.<id>` with `"type": "local"`, a string-array `command`,
   `codemode: false`, and a millisecond `timeout` object (correction 3).
+- **Older OpenCode (before 1.18.25) — flat-shape snippet:** hand-write the
+  server entry in the deprecated V1 shape instead of merging the generated
+  file (the generator deliberately keeps V2):
+
+  ```jsonc
+  {
+    "mcp": {
+      "yt-md": {
+        "type": "local",
+        "command": [
+          "uvx",
+          "--from",
+          "git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md",
+          "yt-md-mcp"
+        ],
+        "enabled": true
+      }
+    }
+  }
+  ```
+
+  (Confirmed: 1.19.6 still accepts this flat shape too, but V2 is the
+  documented current shape — use it whenever the client version allows.)
 - **Install (skills):** `npx skills add Vioxniv/vitools --skill yt-md` (or
   `--skill roblox-video-miner`, `--skill create-vitool`, etc.).
 - **Verify:** `opencode mcp list`.
@@ -197,7 +290,8 @@ Cursor has two distinct install paths (RFC §1.3):
 - **Timeout:** the `timeout` object sets `startup`/`catalog`/`execution` in ms.
   Older OpenCode v1.1.21 releases also require a global timeout for multi-minute
   tools (RFC §1.3, issue #8701) — **not verified** against a live client.
-  *Command source: RFC §1.2; not run locally.*
+  *Config acceptance and a real local connection verified against 1.19.6 on
+  2026-12-27 via `vitools clients`.*
 
 ## Generic Agent Plugins clients
 

@@ -89,3 +89,17 @@ command, timeout mappings, deterministic JSON/TOML serialization) live in
   folder only when a previous `.generated.sha256` or the generator itself
   lists it; an unknown file stops the run (named, exit 1) and is never
   deleted.
+- **Generator-core files are NOT adapter files** (round-2 M3): the per-plugin
+  `README.md` (with its Claude Code install line
+  `` `/plugin install <slug> --marketplace <owner>/<repo>` ``) and the Claude
+  Code plugin icon `plugins/<slug>/.claude-plugin/icon.png` are emitted by
+  `generator.py` (`bundle_readme`, `icon_files`), not by the `claude-code`
+  adapter — they need disk access (logo asset bytes) and catalog values, which
+  adapters must not touch (purity rule). A new harness that wants its own
+  per-plugin README/icon convention adds it in generator-core the same way;
+  an adapter only emits pure manifest/config bytes. The icon follows
+  claude-code targeting and copies the unit's declared `logo` asset when it
+  already satisfies the client rule (square PNG, 512–2048 px, under 2 MB —
+  verified against the real Claude Code 2.1.358 validator), else fails
+  generation naming the file; units without a logo get a deterministic brand
+  tile.

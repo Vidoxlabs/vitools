@@ -28,6 +28,7 @@ file: fix the authored source and re-run `uv run vitools sync`.
 | `uv run vitools list [--json]` | List tools, bundles, and skills with versions and adapter targets |
 | `uv run vitools sync` | Regenerate all generated files (lands in M2) |
 | `uv run vitools new <name>` | Scaffold a new tool (lands in M3) |
+| `uv run vitools clients [--client <id>]` | Real pinned harness clients against the generated files (round-2 M3); NEEDS network, isolated temp HOME, no credentials — separate from the offline `vitools check` |
 | `uv run pytest packages/<pkg>` | Run a package's tests |
 | `uv run ruff check .` / `uv run ruff format .` | Lint / format |
 | `uv run mypy packages/vitools-core/src` | Type-check vitools-core (strict) |

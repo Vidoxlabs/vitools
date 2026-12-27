@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 340" width="1120" height="340" role="img" aria-labelledby="vitools-flow-light-title vitools-flow-light-desc">
+  <title id="vitools-flow-light-title">ViTools compiler pipeline (light theme)</title>
+  <desc id="vitools-flow-light-desc">Four-stage compiler pipeline diagram: Author once (catalog.toml, packages/, skills/ and bundles/), Validate (schemas, isolation, skills, secret checks, strict drift gate), Compile (vitools sync, pure adapters, LF, SHA-256 manifest), and Install natively across eight harness targets: claude-code, codex, cursor, mistral-vibe, antigravity, opencode, agent-plugins, and skills-sh.</desc>
+  <style>
+    .t-sans { font-family: "Familjen Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .t-mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
+    @media (forced-colors: active) {
+      .fc-canvas { fill: Canvas; }
+      .fc-plate { fill: Canvas; stroke: CanvasText; }
+      .fc-card { fill: Canvas; stroke: CanvasText; }
+      .fc-chip { fill: Canvas; stroke: CanvasText; }
+      .fc-ink { fill: CanvasText; }
+      .fc-muted { fill: CanvasText; }
+      .fc-accent-fill { fill: Highlight; }
+      .fc-accent-stroke { stroke: Highlight; }
+      .fc-line { stroke: CanvasText; }
+    }
+  </style>
+  <rect class="fc-canvas" x="0" y="0" width="1120" height="340" fill="#F3F4F9"/>
+  <rect class="fc-plate" x="16" y="16" width="1088" height="308" rx="16" fill="#FFFFFF" stroke="#7D808B" stroke-width="1.5"/>
+  <rect class="fc-card" x="50" y="54" width="228" height="166" rx="10" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.5"/>
+  <text class="t-sans fc-ink" x="72" y="98" font-size="22" font-weight="680" letter-spacing="-0.3" fill="#10121B">Author once</text>
+  <text class="t-mono fc-muted" x="72" y="138" font-size="13.5" fill="#41434E">catalog.toml</text>
+  <text class="t-mono fc-muted" x="72" y="164" font-size="13.5" fill="#41434E">packages/</text>
+  <text class="t-mono fc-muted" x="72" y="190" font-size="13.5" fill="#41434E">skills/ &amp; bundles/</text>
+  <line class="fc-line" x1="284" y1="137" x2="305" y2="137" stroke="#7D808B" stroke-width="2" stroke-linecap="round"/>
+  <polyline class="fc-line" points="300,131 306,137 300,143" fill="none" stroke="#7D808B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect class="fc-card" x="314" y="54" width="228" height="166" rx="10" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.5"/>
+  <text class="t-sans fc-ink" x="336" y="98" font-size="22" font-weight="680" letter-spacing="-0.3" fill="#10121B">Validate</text>
+  <text class="t-mono fc-muted" x="336" y="138" font-size="13.5" fill="#41434E">schemas, isolation,</text>
+  <text class="t-mono fc-muted" x="336" y="164" font-size="13.5" fill="#41434E">skills, secret checks</text>
+  <text class="t-mono fc-muted" x="336" y="190" font-size="13.5" fill="#41434E">strict drift gate</text>
+  <line class="fc-line" x1="548" y1="137" x2="569" y2="137" stroke="#7D808B" stroke-width="2" stroke-linecap="round"/>
+  <polyline class="fc-line" points="564,131 570,137 564,143" fill="none" stroke="#7D808B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect class="fc-card" x="578" y="54" width="228" height="166" rx="10" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.5"/>
+  <line class="fc-accent-stroke" x1="590" y1="55" x2="794" y2="55" stroke="#6519CE" stroke-width="3"/>
+  <text class="t-sans fc-ink" x="600" y="98" font-size="22" font-weight="680" letter-spacing="-0.3" fill="#10121B">Compile</text>
+  <text class="t-mono fc-muted" x="600" y="138" font-size="13.5" fill="#41434E">vitools sync</text>
+  <text class="t-mono fc-muted" x="600" y="164" font-size="13.5" fill="#41434E">pure adapters, LF</text>
+  <text class="t-mono fc-muted" x="600" y="190" font-size="13.5" fill="#41434E">SHA-256 manifest</text>
+  <line class="fc-line" x1="812" y1="137" x2="833" y2="137" stroke="#7D808B" stroke-width="2" stroke-linecap="round"/>
+  <polyline class="fc-line" points="828,131 834,137 828,143" fill="none" stroke="#7D808B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect class="fc-card" x="842" y="54" width="228" height="166" rx="10" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.5"/>
+  <text class="t-sans fc-ink" x="864" y="98" font-size="22" font-weight="680" letter-spacing="-0.3" fill="#10121B">Install natively</text>
+  <text class="t-mono fc-muted" x="864" y="138" font-size="13.5" fill="#41434E">8 harness targets</text>
+  <text class="t-mono fc-muted" x="864" y="164" font-size="13.5" fill="#41434E">plugins/, configs/,</text>
+  <text class="t-mono fc-muted" x="864" y="190" font-size="13.5" fill="#41434E">marketplaces</text>
+  <line class="fc-line" x1="50" y1="236" x2="1070" y2="236" stroke="#7D808B" stroke-width="1"/>
+  <rect class="fc-card" x="50.0" y="252" width="117.0" height="38" rx="6" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.25"/>
+  <text class="t-mono fc-ink" x="108.5" y="276" font-size="12" text-anchor="middle" fill="#10121B">claude-code</text>
+  <rect class="fc-card" x="179.0" y="252" width="117.0" height="38" rx="6" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.25"/>
+  <text class="t-mono fc-ink" x="237.5" y="276" font-size="12" text-anchor="middle" fill="#10121B">codex</text>
+  <rect class="fc-card" x="308.0" y="252" width="117.0" height="38" rx="6" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.25"/>
+  <text class="t-mono fc-ink" x="366.5" y="276" font-size="12" text-anchor="middle" fill="#10121B">cursor</text>
+  <rect class="fc-card" x="437.0" y="252" width="117.0" height="38" rx="6" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.25"/>
+  <text class="t-mono fc-ink" x="495.5" y="276" font-size="12" text-anchor="middle" fill="#10121B">mistral-vibe</text>
+  <rect class="fc-card" x="566.0" y="252" width="117.0" height="38" rx="6" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.25"/>
+  <text class="t-mono fc-ink" x="624.5" y="276" font-size="12" text-anchor="middle" fill="#10121B">antigravity</text>
+  <rect class="fc-card" x="695.0" y="252" width="117.0" height="38" rx="6" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.25"/>
+  <text class="t-mono fc-ink" x="753.5" y="276" font-size="12" text-anchor="middle" fill="#10121B">opencode</text>
+  <rect class="fc-card" x="824.0" y="252" width="117.0" height="38" rx="6" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.25"/>
+  <text class="t-mono fc-ink" x="882.5" y="276" font-size="12" text-anchor="middle" fill="#10121B">agent-plugins</text>
+  <rect class="fc-card" x="953.0" y="252" width="117.0" height="38" rx="6" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.25"/>
+  <text class="t-mono fc-ink" x="1011.5" y="276" font-size="12" text-anchor="middle" fill="#10121B">skills-sh</text>
+</svg>

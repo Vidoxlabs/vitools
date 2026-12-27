@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-labelledby="vitools-banner-dark-title vitools-banner-dark-desc">
+  <title id="vitools-banner-dark-title">ViTools banner (dark theme)</title>
+  <desc id="vitools-banner-dark-desc">ViTools with the Vioxniv cat-ear V mark, the tagline One authored core compiled for eight harnesses, the five-bar signature stripe, and a monoline eight-harness fan-out glyph.</desc>
+  <style>
+    .t-sans { font-family: "Familjen Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .t-mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
+    @media (forced-colors: active) {
+      .fc-canvas { fill: Canvas; }
+      .fc-plate { fill: Canvas; stroke: CanvasText; }
+      .fc-card { fill: Canvas; stroke: CanvasText; }
+      .fc-chip { fill: Canvas; stroke: CanvasText; }
+      .fc-ink { fill: CanvasText; }
+      .fc-muted { fill: CanvasText; }
+      .fc-accent-fill { fill: Highlight; }
+      .fc-accent-stroke { stroke: Highlight; }
+      .fc-line { stroke: CanvasText; }
+    }
+  </style>
+  <rect class="fc-canvas" x="0" y="0" width="1280" height="320" fill="#121214"/>
+  <g transform="translate(80 96) scale(1.9375)" aria-hidden="true"><rect x="0" y="0" width="32" height="32" rx="7" fill="#11121a"/><rect x="1" y="1" width="30" height="30" rx="6" fill="none" stroke="#8b5cf6" stroke-width="1.5"/><polygon points="5,13 6.5,5 12.5,10 19.5,10 25.5,5 27,13 24,13 23.8,9 19.5,12.2 12.5,12.2 8.2,9 8,13" fill="#a78bfa"/><polygon points="7.5,8.2 7.8,10.8 10.6,10.2" fill="#f0abfc" fill-opacity="0.8"/><polygon points="24.5,8.2 24.2,10.8 21.4,10.2" fill="#c4b5fd" fill-opacity="0.8"/><path d="M8.5 14 L16 26.5 L23.5 14 H19.6 L16 20.5 L12.4 14 Z" fill="#f4f4f8"/></g>
+  <text class="t-sans fc-ink" x="164" y="148" font-size="60" font-weight="680" letter-spacing="-1.2" fill="#F7F7F5">ViTools</text>
+  <text class="t-sans fc-muted" x="164" y="188" font-size="22" font-weight="430" fill="#AEB1BA">One authored core compiled for eight harnesses</text>
+  <g transform="translate(164 214)" aria-hidden="true"><rect x="0" y="0" width="28" height="5" rx="2.5" fill="#8B5CF6"/><rect x="31" y="0" width="28" height="5" rx="2.5" fill="#B4A7F2"/><rect x="62" y="0" width="28" height="5" rx="2.5" fill="#D92B3A"/><rect x="93" y="0" width="28" height="5" rx="2.5" fill="#F0A020"/><rect x="124" y="0" width="28" height="5" rx="2.5" fill="#E13D9E"/></g>
+  <g transform="translate(1010 65) scale(2.96875)" fill="none" stroke="#F7F7F5" class="fc-line" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="24" width="12" height="16" rx="2"/><line x1="20" y1="32" x2="30" y2="32"/><line x1="30" y1="9" x2="30" y2="55"/><line x1="30" y1="9" x2="56" y2="9"/><line x1="30" y1="15.57" x2="56" y2="15.57"/><line x1="30" y1="22.14" x2="56" y2="22.14"/><line x1="30" y1="28.71" x2="56" y2="28.71"/><line x1="30" y1="35.29" x2="56" y2="35.29"/><line x1="30" y1="41.86" x2="56" y2="41.86"/><line x1="30" y1="48.43" x2="56" y2="48.43"/><line x1="30" y1="55" x2="56" y2="55"/></g>
+</svg>

@@ -856,3 +856,25 @@ decision and a one-line reverse path.
   it, adding a skill re-ships, removing all skills un-ships), 4 shown
   failing before the fix. Reverse: drop the `shippable_units` filter calls
   (re-opens empty-bundle shipping).
+- **Windows CI fix (2026-12-27, post-merge CI on `9d10763`): cache-test
+  fixtures must be written as bytes, and the reader's byte-exact sha256 stays
+  as-is.** windows-latest failed only the A1 warning assertions while the
+  miss/re-extraction assertions passed. Root cause (reproduced locally on
+  macOS by simulating the Windows write): the test helper `set_frontmatter_
+  field` used text-mode `read_text`/`write_text`; on Windows `write_text`
+  translates every LF to CRLF, rewriting the note's BODY bytes, so the stored
+  sha256 (defined over the writer's exact LF bytes, correction 26) no longer
+  matched and the reader took the silent "edited note" miss path — the sha
+  check runs before field validation — instead of the invalid-note warning
+  path. macOS text-mode writes preserve LF, which is why only Windows failed.
+  Fix: the helper (and the edited-note test) now read/write BYTES
+  (`read_bytes`/`write_bytes`, preserving the original line ending), the same
+  pattern conftest uses for fixtures; a comment in the helper explains the
+  subtlety. The reader was deliberately NOT made newline-insensitive: the
+  sha256 is tamper-evidence over exact body bytes, so any body change
+  (including CRLF conversion) must remain a silent edited-note miss. A new
+  regression test (`test_crlf_converted_note_is_an_edited_note_miss_without_
+  warning`) locks that semantics deterministically on every OS by constructing
+  the CRLF bytes explicitly. Verified: full local gate green incl.
+  `mypy --platform win32` (32 files clean) and 394 tests. Reverse: none —
+  re-introducing text-mode fixture writes re-opens the Windows-only failure.

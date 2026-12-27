@@ -180,15 +180,30 @@ def set_frontmatter_field(note_path: Path, field: str, raw_value: str) -> None:
 
     The sha256 covers only the body (correction 26), so the note still passes
     the hash check and the cache reader reaches field validation.
+
+    Windows subtlety (caught by CI on windows-latest): the note writer emits
+    LF bytes on every OS and the stored sha256 is defined over those exact
+    bytes. This helper must therefore read and write BYTES, never text mode:
+    ``Path.write_text`` on Windows translates every ``\\n`` to CRLF, which
+    rewrites the body bytes, breaks the stored sha256, and pushes the note
+    down the silent "edited note" miss path (the sha check runs before field
+    validation) instead of the invalid-note warning path — so the warning
+    assertions failed on Windows only while the miss/re-extraction assertions
+    passed. Reading/writing bytes keeps the fixture LF on every OS, the same
+    pattern conftest uses for fixtures (``write_bytes``).
     """
-    lines = note_path.read_text(encoding="utf-8").splitlines(keepends=True)
+    text = note_path.read_bytes().decode("utf-8")
+    lines = text.splitlines(keepends=True)
     for index, line in enumerate(lines):
         if line.startswith(f"{field}:"):
-            lines[index] = f"{field}: {raw_value}\n"
+            # Preserve the line's original ending (LF from the writer) so only
+            # the value changes, never the body bytes.
+            ending = "\r\n" if line.endswith("\r\n") else "\n"
+            lines[index] = f"{field}: {raw_value}{ending}"
             break
     else:
         raise AssertionError(f"frontmatter field {field!r} not found in {note_path}")
-    note_path.write_text("".join(lines), encoding="utf-8")
+    note_path.write_bytes("".join(lines).encode("utf-8"))
 
 
 def corrupt_cached_note(
@@ -305,10 +320,9 @@ def test_edited_note_miss_stays_silent(workspace: Path) -> None:
     options = TranscribeOptions(url_or_id=VIDEO_ID, output_dir="notes")
     first = transcriber.transcribe(options)
     note_path = Path(first.output_path)
-    note_path.write_text(
-        note_path.read_text(encoding="utf-8") + "\nuser edited this note\n",
-        encoding="utf-8",
-    )
+    # Bytes, not text mode: a text-mode write would translate LF to CRLF on
+    # Windows and change more than the intended edit (see set_frontmatter_field).
+    note_path.write_bytes(note_path.read_bytes() + b"\nuser edited this note\n")
 
     result = transcriber.transcribe(options)
     assert result.cache_hit is False
@@ -329,6 +343,39 @@ def test_reextracted_note_is_a_clean_hit_after_invalid_cache(workspace: Path) ->
     assert third.cache_hit is True
     assert third.warnings == []
     assert len(captions.fetch_calls) == calls_before  # no re-extraction
+
+
+def test_crlf_converted_note_is_an_edited_note_miss_without_warning(workspace: Path) -> None:
+    """A note whose body bytes changed (e.g. LF->CRLF) is an EDITED note: silent miss.
+
+    Locks the correction-26 semantics that the windows-latest CI failure
+    exercised: the stored sha256 is defined over the writer's exact LF bytes
+    and the reader hashes the body bytes as read. Any body byte change —
+    including a text-mode rewrite that translates LF to CRLF on Windows — is
+    a hash mismatch, i.e. a silent "edited note" miss (the sha check runs
+    before field validation), NOT an invalid-note warning. This is
+    intentional tamper-evidence over exact bytes: the reader must NOT
+    normalize newlines before hashing. Fixtures that need the invalid-note
+    warning path must therefore write bytes and keep the body byte-identical
+    (see set_frontmatter_field). Deterministic on every OS: the CRLF bytes
+    are constructed explicitly here, not produced by text-mode I/O.
+    """
+    transcriber, captions, _ = make_transcriber(workspace)
+    options = TranscribeOptions(url_or_id=VIDEO_ID, output_dir="notes")
+    first = transcriber.transcribe(options)
+    note_path = Path(first.output_path)
+    # Same logical corruption as the warning-path tests (bad duration_seconds),
+    # applied with byte-exact I/O so the body hash still matches...
+    set_frontmatter_field(note_path, "duration_seconds", "-5")
+    # ...then simulate a Windows text-mode rewrite: every LF becomes CRLF,
+    # body included, so the stored sha256 no longer matches the body.
+    note_path.write_bytes(note_path.read_bytes().replace(b"\n", b"\r\n"))
+
+    calls_before = len(captions.fetch_calls)
+    result = transcriber.transcribe(options)
+    assert result.cache_hit is False
+    assert len(captions.fetch_calls) == calls_before + 1  # re-extracted
+    assert not any("cached note invalid" in warning for warning in result.warnings)
 
 
 @pytest.fixture()

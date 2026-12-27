@@ -644,8 +644,19 @@ def _skill_text(
     subject: str,
     role: str,
     author_name: str,
+    owner_slug: str,
+    owner_manifest: str,
+    owner_kind: str,
 ) -> str:
-    """Build a strict-clean SKILL.md (third-person description, imperative body)."""
+    """Build a strict-clean SKILL.md (third-person description, imperative body).
+
+    ``owner_slug`` / ``owner_manifest`` / ``owner_kind`` describe the unit that
+    claims the skill (round-2 M5 newcomer finding): the scaffolded procedure
+    must reference the OWNER's manifest path and the OWNER's slug in the
+    ``smoke`` / ``bump`` commands — with the skill's own slug those commands
+    fail with "unknown slug" and the manifest path points at a nonexistent
+    file whenever the skill slug differs from the owner slug.
+    """
     trigger = (
         f"This skill should be used when a contributor or agent asks to use {subject}, "
         f"run the {slug} tool, or work with the {slug} workflow in the ViTools repository."
@@ -673,6 +684,11 @@ def _skill_text(
         "compatibility": "Requires Python 3.12+ and the uv workspace in the ViTools repository.",
         "metadata": {"author": author_name, "category": role},
     }
+    smoke_hint = (
+        "to exercise the CLI and MCP entrypoints."
+        if owner_kind == "tool"
+        else "to check the bundle (skills-only bundles are reported as skipped)."
+    )
     body = f"""
 # {subject}
 
@@ -687,14 +703,13 @@ Provide the {slug} workflow for the ViTools repository. {description}
 
 ## Procedure
 
-1. Read the owning manifest (packages/{slug}/vitool.toml or
-   bundles/{slug}/bundle.toml) for the declared entrypoints, permissions, and
-   adapter targets.
+1. Read the owning manifest ({owner_manifest}) for the declared entrypoints,
+   permissions, and adapter targets.
 2. Run `uv run vitools validate --strict` before and after any change.
-3. Run `uv run vitools smoke {slug}` to exercise the CLI and MCP entrypoints.
+3. Run `uv run vitools smoke {owner_slug}` {smoke_hint}
 4. Run `uv run vitools sync` after editing the manifest; never hand-edit
    generated files.
-5. Keep every version field aligned with `uv run vitools bump {slug} <version>`.
+5. Keep every version field aligned with `uv run vitools bump {owner_slug} <version>`.
 
 ## Boundaries
 
@@ -835,7 +850,14 @@ def new_tool(
     )
     _validate_manifest_text(manifest_text, "vitool.schema.json", path=package / "vitool.toml")
     skill_text = _skill_text(
-        slug, description, subject=display_name, role="tool-usage", author_name=author_name
+        slug,
+        description,
+        subject=display_name,
+        role="tool-usage",
+        author_name=author_name,
+        owner_slug=slug,
+        owner_manifest=f"packages/{slug}/vitool.toml",
+        owner_kind="tool",
     )
 
     pyproject_text = _pyproject_text(slug, description, with_mcp=with_mcp, with_cli=with_cli)
@@ -872,11 +894,18 @@ def new_tool(
     return written
 
 
-def new_skill(root: Path | None, slug: str, into: str, description: str) -> list[Path]:
+def new_skill(
+    root: Path | None, slug: str, into: str, description: str
+) -> tuple[list[Path], list[Path]]:
     """Scaffold ``skills/<slug>/SKILL.md`` and claim it in the owner's manifest.
 
     Role choice (recorded in docs/decisions.md): ``tool-usage`` when the owner
     is a tool, ``meta-authoring`` when the owner is a bundle.
+
+    Returns ``(created, updated)``: the new SKILL.md path and the owner
+    manifest path that was appended to (round-2 M5: the CLI report
+    distinguishes created files from updated ones — the owner manifest
+    already exists and is edited, not created).
     """
     resolved = resolve_root(root)
     _check_slug(slug)
@@ -910,7 +939,16 @@ def new_skill(root: Path | None, slug: str, into: str, description: str) -> list
                 )
 
     author_name, _, _, _ = _catalog_identity(resolved)
-    skill_text = _skill_text(slug, description, subject=slug, role=role, author_name=author_name)
+    skill_text = _skill_text(
+        slug,
+        description,
+        subject=slug,
+        role=role,
+        author_name=author_name,
+        owner_slug=owner.slug,
+        owner_manifest=owner.manifest_path.relative_to(resolved).as_posix(),
+        owner_kind=owner.kind,
+    )
 
     entry = f'\n[[skills]]\nname = "{slug}"\npath = "skills/{slug}"\nrole = "{role}"\n'
     manifest_path = owner.manifest_path
@@ -927,7 +965,7 @@ def new_skill(root: Path | None, slug: str, into: str, description: str) -> list
     _write_new_file(skill_path, skill_text.encode("utf-8"))
     _write_edit(manifest_path, updated)
     _sync_after_scaffold(resolved)
-    return [skill_path, manifest_path]
+    return [skill_path], [manifest_path]
 
 
 def new_bundle(root: Path | None, slug: str, display_name: str, description: str) -> list[Path]:

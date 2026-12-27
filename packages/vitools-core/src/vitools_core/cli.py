@@ -488,11 +488,16 @@ def _cmd_new(
 
 def _cmd_new_skill(root: Path | None, slug: str, into: str, description: str) -> int:
     try:
-        created = new_skill(root, slug, into, description)
+        created, updated = new_skill(root, slug, into, description)
     except CommandError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return exc.code
     _report_created(created)
+    for path in updated:
+        # The owner manifest already exists and is appended to, not created
+        # (round-2 M5 newcomer finding: "created <existing manifest>" read as
+        # a possible overwrite).
+        print(f"updated {path}")
     return 0
 
 

@@ -260,6 +260,91 @@ def test_new_skill_rejects_second_person_description(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Round-2 M5 newcomer findings: the scaffolded SKILL.md body must reference
+# the OWNER's manifest and the OWNER's slug in its commands (with the skill's
+# own slug they fail with "unknown slug" / point at a nonexistent file).
+# ---------------------------------------------------------------------------
+
+
+def test_new_skill_into_bundle_body_references_owner_manifest_and_commands(
+    tmp_path: Path,
+) -> None:
+    make_scaffold_repo(tmp_path)
+    new_bundle(tmp_path, "demo-bundle", "Demo Bundle", DESCRIPTION)
+    new_skill(tmp_path, "extra-skill", "demo-bundle", SKILL_DESCRIPTION)
+    body = (tmp_path / "skills" / "extra-skill" / "SKILL.md").read_text(encoding="utf-8")
+    assert "bundles/demo-bundle/bundle.toml" in body
+    assert "smoke demo-bundle" in body
+    assert "bump demo-bundle" in body
+    # The skill's own slug must not appear in the manifest path or commands.
+    assert "bundles/extra-skill" not in body
+    assert "packages/extra-skill" not in body
+    assert "smoke extra-skill" not in body
+    assert "bump extra-skill" not in body
+    _assert_strict_and_drift_clean(tmp_path)
+
+
+def test_new_skill_into_tool_body_references_tool_manifest_and_commands(
+    tmp_path: Path,
+) -> None:
+    make_scaffold_repo(tmp_path)
+    new_tool(tmp_path, "demo-tool", "Demo Tool", DESCRIPTION)
+    new_skill(tmp_path, "extra-skill", "demo-tool", SKILL_DESCRIPTION)
+    body = (tmp_path / "skills" / "extra-skill" / "SKILL.md").read_text(encoding="utf-8")
+    assert "packages/demo-tool/vitool.toml" in body
+    assert "smoke demo-tool" in body
+    assert "bump demo-tool" in body
+    assert "smoke extra-skill" not in body
+    assert "bump extra-skill" not in body
+    _assert_strict_and_drift_clean(tmp_path)
+
+
+def test_new_tool_companion_skill_body_references_only_the_tool_manifest(
+    tmp_path: Path,
+) -> None:
+    make_scaffold_repo(tmp_path)
+    new_tool(tmp_path, "demo-tool", "Demo Tool", DESCRIPTION)
+    body = (tmp_path / "skills" / "demo-tool" / "SKILL.md").read_text(encoding="utf-8")
+    assert "packages/demo-tool/vitool.toml" in body
+    # The old template also listed a bundles/<slug>/bundle.toml alternative
+    # that never exists for a tool's companion skill.
+    assert "bundles/demo-tool" not in body
+    assert "smoke demo-tool" in body
+    _assert_strict_and_drift_clean(tmp_path)
+
+
+def test_new_skill_returns_created_and_updated_paths_separately(tmp_path: Path) -> None:
+    make_scaffold_repo(tmp_path)
+    new_bundle(tmp_path, "demo-bundle", "Demo Bundle", DESCRIPTION)
+    created, updated = new_skill(tmp_path, "extra-skill", "demo-bundle", SKILL_DESCRIPTION)
+    assert created == [tmp_path / "skills" / "extra-skill" / "SKILL.md"]
+    assert updated == [tmp_path / "bundles" / "demo-bundle" / "bundle.toml"]
+
+
+def test_new_skill_cli_reports_created_skill_and_updated_manifest(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_scaffold_repo(tmp_path)
+    new_bundle(tmp_path, "demo-bundle", "Demo Bundle", DESCRIPTION)
+    capsys.readouterr()
+    argv = [
+        "new-skill",
+        "extra-skill",
+        "--into",
+        "demo-bundle",
+        "--description",
+        SKILL_DESCRIPTION,
+        "--root",
+        str(tmp_path),
+    ]
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert f"created {tmp_path / 'skills' / 'extra-skill' / 'SKILL.md'}" in out
+    assert f"updated {tmp_path / 'bundles' / 'demo-bundle' / 'bundle.toml'}" in out
+    assert f"created {tmp_path / 'bundles' / 'demo-bundle' / 'bundle.toml'}" not in out
+
+
+# ---------------------------------------------------------------------------
 # vitools new-bundle
 # ---------------------------------------------------------------------------
 

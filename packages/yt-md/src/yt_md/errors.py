@@ -7,7 +7,6 @@ Exit codes: 0 success, 1 unexpected internal error, 2-7 per the taxonomy.
 
 from __future__ import annotations
 
-EXIT_CODE_OK = 0
 EXIT_CODE_INTERNAL = 1
 
 #: Deterministic mapping of every error code to its CLI exit code.

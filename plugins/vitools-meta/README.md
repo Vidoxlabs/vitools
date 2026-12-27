@@ -1,6 +1,6 @@
 # ViTools Meta
 
-Skills-only bundle packaging the three ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool) for every harness.
+Skills-only bundle packaging the four ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool, tool-visuals) for every harness.
 
 - Version: 0.1.0
 - Kind: bundle
@@ -11,6 +11,7 @@ Skills-only bundle packaging the three ViTools meta-authoring skills (create-vit
 - `create-vitool` (meta-authoring)
 - `sync-adapters` (meta-authoring)
 - `validate-vitool` (meta-authoring)
+- `tool-visuals` (meta-authoring)
 
 ## Install
 

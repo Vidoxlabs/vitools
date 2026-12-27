@@ -10,7 +10,7 @@ Multi-harness agent plugins, MCP servers, and portable Agent Skills built from o
 - Kind: bundle
 - Adapters: claude-code, codex, cursor, mistral-vibe, antigravity, opencode, agent-plugins, skills-sh
 
-Skills-only bundle packaging the three ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool) for every harness.
+Skills-only bundle packaging the four ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool, tool-visuals) for every harness.
 
 ## YouTube to Markdown (`yt-md`)
 

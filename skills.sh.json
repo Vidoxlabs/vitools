@@ -3,11 +3,12 @@
   "groupings": [
     {
       "title": "ViTools Meta",
-      "description": "Skills-only bundle packaging the three ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool) for every harness.",
+      "description": "Skills-only bundle packaging the four ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool, tool-visuals) for every harness.",
       "skills": [
         "create-vitool",
         "sync-adapters",
-        "validate-vitool"
+        "validate-vitool",
+        "tool-visuals"
       ]
     },
     {

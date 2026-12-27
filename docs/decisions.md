@@ -1019,3 +1019,167 @@ the decision, the reason, and a one-line reverse path.
   private and untagged — correction 21; verified against `git+file://`
   instead); harness clients loading the `--extra` configs (no client run,
   same standing caveat as M2-round-1).
+
+## 2026-12-27 (Round 2 M3, branch `r2/m3-clients`)
+
+Real harness-client checks (task VITOOLS-02 milestone M3). Every client was
+downloaded from its official registry at the owner-pinned version and run
+against the REAL generated files on the build machine (macOS arm64,
+2026-12-27) inside a fresh temporary home — no sign-in, no API key, no token;
+the user's real config folders were snapshotted before and diffed after (no
+changes). Each entry records the decision, the evidence, and a reverse path.
+
+- **Pinned versions live in ONE file: repo-root `clients.toml`** (chosen over
+  a constants module because CI and docs must read the same place without
+  importing Python). Shape: `[clients.<id>]` with `package`, `version`,
+  `registry` ("npm" | "pypi"), `binary`. Invocation derives from the registry:
+  npm -> `npx -y <pkg>@<version>`, pypi -> `uvx --from <pkg>==<version>
+  <binary>`. All four owner reference versions EXIST in their registries
+  (verified 2026-12-27 via `npm view` / the PyPI JSON API): Claude Code
+  2.1.358, Codex 0.180.0, OpenCode 1.19.6, Mistral Vibe 3.2.9 — no
+  nearest-available substitution was needed. A guard test pins the four ids +
+  versions so a bump must edit `clients.toml` deliberately. Reverse: move the
+  table into a Python module and delete the file.
+- **`vitools clients [--client <id>]` is separate from `vitools check`
+  because `check` is fully offline and `clients` needs network** (it downloads
+  the pinned clients). The command help and `docs/install.md` state this;
+  CI runs it in a separate `clients` job so the `verify` matrix never starts
+  clients. Exit codes: 0 no available client failed, 1 any available client
+  failed, 2 bad usage (unknown `--client` id; missing/invalid `clients.toml`
+  exits 1 like every other manifest error in this repo). Result values:
+  pass / fail / not available (client cannot run here — NOT a failure) /
+  not verified (ran, but the target property is unprovable without sign-in —
+  also NOT a failure; only `fail` affects the exit code, otherwise the
+  command could never exit 0 while Vibe is pinned). Reverse: merge into
+  `check` (would make the offline gate network-dependent).
+- **Isolation implementation:** one `tempfile.TemporaryDirectory` per run;
+  per-client subdirs for HOME/CLAUDE_CONFIG_DIR/CODEX_HOME/XDG_CONFIG_HOME/
+  XDG_DATA_HOME/XDG_CACHE_HOME; per-run shared npm/uv caches
+  (`npm_config_cache`, `UV_CACHE_DIR`); credential-like env vars (name
+  contains KEY/TOKEN/SECRET/PASS/AUTH/CREDENTIAL/COOKIE, case-insensitive)
+  are STRIPPED from the inherited environment so no key can reach a client.
+  Subprocesses: argument lists, `stdin=DEVNULL`, always a timeout, own
+  process group on POSIX with group kill on timeout (smoke.py pattern;
+  reuses `_kill_process`). Verified: all client writes landed inside the temp
+  tree; real `~/.claude`, `~/.codex`, `~/.cursor`, `~/.vibe`, `~/.gemini`,
+  `~/.config/opencode` byte-identical before/after (find+stat snapshot diff).
+  Reverse: none (safety rule).
+- **Claude Code 2.1.358 findings (all encoded as assertions):** `plugin
+  validate --strict` passes on the root marketplace AND on each plugin;
+  `plugin marketplace add <local-path>` + `plugin install <slug>@vitools`
+  work credential-free; `plugin list --json` reports id/version/enabled and
+  the MCP server (`mcpServers.<name>` with command uvx, args, timeout 600000);
+  `plugin details` reports the skill inventory (all 5 skills asserted).
+  **Icon finding:** the validator accepts `assets/logo.png` as "a similar
+  path" (proven by deleting it from a copy -> ICON_MISSING appears), but the
+  owner requirement is an explicit `.claude-plugin/icon.png`, which the
+  generator now emits; after regeneration the real validator reports NO icon
+  warning and NO README advice. **README finding:** the client's own advice
+  text confirms the exact install-line format `/plugin install <name>
+  --marketplace <owner>/<repo>` (works on 2.1.275+). Reverse: drop the
+  encoded steps.
+- **Codex 0.180.0 findings (encoded):** local `plugin marketplace add` +
+  `plugin add <slug>@vitools` work credential-free; `plugin list --json`
+  reports pluginId/version/enabled AND echoes the generated marketplace
+  policies (installPolicy AVAILABLE / authPolicy ON_INSTALL — our
+  `.agents/plugins/marketplace.json` values are accepted as-is);
+  `mcp list --json` reports the plugin's server (name, enabled, transport
+  command uvx + args) from the generated `.mcp.json`. Reverse: drop the steps.
+- **OpenCode 1.19.6 findings (encoded):** the V2 shape `mcp.servers.<id>` is
+  ACCEPTED (server registered in `mcp list`; the connection itself fails
+  pre-release by design — correction 21, private repo + no tag — so the
+  encoded assertion is on REGISTRATION, not connection, for the committed
+  config). With the `vitools configs --local` command in a temp project
+  config, `mcp list` reports the server **connected** — a real MCP handshake
+  through the client (encoded as the connection test). Additional findings:
+  the flat V1 shape (`mcp.<name>` + `enabled`) is ALSO still accepted by
+  1.19.6 (documented as the older-users snippet in `docs/install.md`); a V2
+  server entry missing `command` is SILENTLY DROPPED ("No MCP servers
+  configured", exit 0) — which is why the acceptance assertion checks the
+  server name in the output, not the exit code. **Version boundary:** only
+  the pinned 1.19.6 was executed (hard limit: pinned versions only); the
+  "1.18.25 or later" boundary is owner-provided context, stated as such in
+  `docs/install.md`. Reverse: assert on exit codes (would miss silent drops).
+- **Mistral Vibe 3.2.9 findings (encoded):** runs credential-free
+  (`vibe --version` exit 0); the supported no-account surface is
+  `vibe config schema` (prints Vibe's own config JSON schema) — there is NO
+  supported plugin list/validate/inspect command in 3.2.9 (`mcp add/remove`
+  write config; nothing reads plugins). The generated
+  `mistral-vibe.config.toml` VALIDATES against that schema (jsonschema
+  Draft202012Validator over the tomllib-parsed file; every `[[mcp_servers]]`
+  name asserted against the manifests). Because plugin loading is unprovable
+  without sign-in, the table row is **not verified** with the schema evidence
+  in the detail, and `docs/manual-checks.md` carries the five-line manual
+  plugin check. Note: Vibe's schema wants `env` (object) for server env —
+  the vibe adapter emits no env keys (unlike the codex adapter's
+  `env_vars`), so the generated config is conformant. Reverse: mark the row
+  pass (would overclaim plugin loading).
+- **Icon + README install line are generator-core outputs, not adapter
+  outputs.** The adapters are pure (no disk); the icon needs the logo asset
+  bytes and the README line needs catalog values, so `generator.py` emits
+  `plugins/<slug>/.claude-plugin/icon.png` (`icon_files`) and the README
+  install line (`bundle_readme`, now taking the catalog) — the same pattern
+  as the existing per-bundle README. Targeting follows claude-code (same
+  condition as `.claude-plugin/plugin.json`). **Logo policy:** a declared
+  logo is copied BYTE-IDENTICAL when it already satisfies the client rule
+  (square PNG, 512-2048 px per side, under 2 MB — verified by parsing the
+  IHDR; the generator never re-encodes pixels it cannot decode); a missing,
+  unreadable, non-PNG, non-square, wrong-size, or oversized logo raises
+  GenerationError naming the file and the rule (the author fixes the asset;
+  no silent substitution). Units without a logo get a deterministic brand
+  tile in their brand color (default #1A73E8). Reverse: emit from the
+  adapter (breaks purity) or silently re-encode (loses the author's art).
+- **The pure-stdlib PNG writer moved from `scaffold.py` to a new
+  `vitools_core/png.py`.** Reason: scaffold.py imports generator.py (sync
+  after scaffold), so generator.py cannot import scaffold.py at module level
+  (circular); the writer plus new helpers (`png_dimensions`,
+  `parse_brand_color`, `brand_tile_png_bytes`, icon size constants) now live
+  in `png.py` and scaffold imports from there. Behavior unchanged (scaffold
+  tests green). Reverse: move back and use a lazy function-level import.
+- **`marketplace_repo_slug(catalog)` derives `<owner>/<repo>`** for the README
+  install line from `catalog.marketplace.repository`: last two path segments
+  of an HTTP(S) URL (`.git` stripped), the `owner/repo` part of a
+  `git@host:owner/repo` SSH URL, host + single segment for one-segment URLs,
+  else `<owner.name>/<marketplace.name>`. Total and deterministic (never
+  raises on a schema-valid catalog). Reverse: hardcode the slug (loses the
+  catalog as source of truth).
+- **`local_override_commands` was refactored into `local_override_entries`**
+  (structured `LocalOverride` dataclass: server_name, argv, timeouts) with
+  the printed command list now joining the argv — byte-identical output
+  (verified by the configs tests), and `vitools clients` builds the OpenCode
+  connection config from the same source of truth instead of re-parsing
+  printed strings. Reverse: inline the entries back into the printer.
+- **Golden fixture logos are now REAL deterministic PNGs** (was fake text
+  `"GOLDEN-LOGO-PNG\n"`): the icon rule validates the declared logo, so the
+  fixture must supply a compliant PNG (`brand_tile_png_bytes(512,
+  "#1A2B3C")`). Goldens regenerated via `tests/regenerate_golden.py`.
+  Reverse: none (fake logos cannot satisfy the icon rule).
+- **`test_no_symlinks_and_lf_only` now exempts binary media suffixes**
+  (`.png` etc. per `.gitattributes`) from the CRLF check: PNG bytes
+  legitimately contain `\r\n` (the magic itself). This aligns the test with
+  the repo's own binary policy and the sibling `test_no_timestamps_in_output`
+  (which already skipped `.png`); the LF assertion still covers every text
+  file. Not a weakening — the real repo has vendored real PNG logos since M4.
+  Reverse: restrict the exemption to the PNG magic bytes.
+- **CI:** the `clients` job lives in `.github/workflows/ci.yml` (ubuntu-latest
+  only, 45-min timeout, checkout + setup-uv 0.14.0 + setup-python 3.12 +
+  setup-node 22 + `uv run vitools clients`); the workflow gained a weekly
+  `schedule:` (Mondays 06:00 UTC) with a comment documenting that GitHub only
+  starts scheduled runs once the workflow is on the default branch (`main`).
+  `actions/setup-node` pinned to v7.2.0 = `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce`
+  (tag -> commit verified via `gh api` on 2026-12-27; lightweight tag, the ref
+  SHA is the commit). The `verify` matrix is unchanged and never runs clients.
+  Reverse: drop the job/schedule.
+- **Timeouts:** 600 s for version probes and client steps (cold `npx -y`/
+  `uvx` downloads dominate), 900 s for the OpenCode connection test (it syncs
+  the workspace venv and starts a real server). Reverse: tune per observed CI
+  durations.
+- **Not verified in M3:** Cursor and Antigravity (no automated
+  credential-free client — manual procedures in `docs/manual-checks.md`);
+  Vibe plugin loading (needs sign-in); actual server connections through the
+  COMMITTED configs (fail pre-release by design, correction 21 — the OpenCode
+  connection test uses the local-workspace command instead); OpenCode versions
+  other than the pinned 1.19.6 (hard limit: pinned versions only; the 1.18.25+
+  boundary is owner-provided); the CI `clients` job itself (local macOS run
+  green only; orchestrator observes CI); Windows/macos runners for the new
+  job (ubuntu-only by design).

@@ -765,3 +765,31 @@ decision and a one-line reverse path.
   satisfied the request. Reverse: drop the field validation and the
   per-note `except Exception` wrap in `_check_cache`/`_read_cached_note`
   (re-opens the crash and the invalid-value hits).
+- **A2: the audio download deadline is enforced with a yt-dlp progress hook
+  (choice b), plus a socket timeout and bounded retries.**
+  `DOWNLOAD_TIMEOUT_SECONDS` (600 s) was defined but never referenced, so a
+  yt-dlp download could hang forever; an unset `retries` param also means
+  UNLIMITED retries in yt-dlp's RetryManager. Chosen over a killable child
+  process (choice a) because the download stays in-process: error mapping
+  (`DownloadError` -> taxonomy) keeps working unchanged, no second Python
+  environment has to be spawned, and no stderr parsing is needed. Verified
+  empirically against yt-dlp 2026.12.12 on 2026-12-27 (loopback HTTP
+  server): a progress-hook exception propagates out of
+  `YoutubeDL.download()` uncaught, so the transfer IS interrupted.
+  **Accepted limitation:** hooks only fire during transfer, so the overall
+  deadline is enforced at progress-event granularity — a stuck connection
+  setup or a stuck non-transfer operation (JS challenge solving,
+  postprocessing) is bounded per operation by `socket_timeout` (30 s), not
+  by the overall deadline. Only `downloading` statuses are enforced so a
+  completed transfer is never discarded. New constants:
+  `DOWNLOAD_SOCKET_TIMEOUT_SECONDS = 30`, `DOWNLOAD_MAX_RETRIES = 3`.
+  **Error code choice:** deadline exceeded maps to `YT_ASR_FAILED`
+  (exit 7), the same mapping as the ffmpeg normalization failure — Tier 2
+  exists only to feed ASR, so "audio acquisition failed" is the ASR fallback
+  failing; no new taxonomy code was added (correction 27 keeps the RFC 4.4
+  taxonomy fixed). Partial files are removed by the existing
+  `TemporaryDirectory` cleanup (asserted by test). Behavior of future
+  yt-dlp versions (minimum-only dependency, correction 17) is not verified.
+  `fetch_metadata` intentionally retains yt-dlp defaults (no socket_timeout)
+  — see the Task-2 entry below. Reverse: remove the hook/params and the
+  `_DownloadDeadlineExceeded` mapping (re-opens the infinite hang).

@@ -16,10 +16,11 @@ from __future__ import annotations
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from yt_md.errors import YtMdError
 from yt_md.models import Chapter, VideoMetadata, normalize_upload_date
@@ -34,7 +35,19 @@ JS_RUNTIME_BINARIES: tuple[tuple[str, str], ...] = (
 )
 
 FFMPEG_TIMEOUT_SECONDS = 300
+#: Overall deadline (seconds) for one audio download, enforced by a progress
+#: hook that raises once the deadline passes (review finding A2).
 DOWNLOAD_TIMEOUT_SECONDS = 600
+#: Per-socket-operation timeout (seconds) for yt-dlp networking; bounds stuck
+#: connection setup that progress hooks never fire during.
+DOWNLOAD_SOCKET_TIMEOUT_SECONDS = 30
+#: Bounded yt-dlp retry count (an unset ``retries`` param means UNLIMITED
+#: retries in yt-dlp's RetryManager).
+DOWNLOAD_MAX_RETRIES = 3
+
+
+class _DownloadDeadlineExceeded(Exception):
+    """Raised inside a yt-dlp progress hook when the overall deadline passes."""
 
 
 class MediaExtractor(Protocol):
@@ -151,6 +164,26 @@ class YtDlpMediaExtractor:
         from yt_dlp.utils import DownloadError
 
         runtimes = _js_runtimes_param()
+        deadline = time.monotonic() + DOWNLOAD_TIMEOUT_SECONDS
+
+        def _enforce_deadline(status: dict[str, Any]) -> None:
+            # Review finding A2, choice (b): a yt-dlp progress hook that raises
+            # when the overall deadline passes, instead of running the download
+            # in a killable child process. Verified against yt-dlp 2026.12.12
+            # (loopback HTTP server, 2026-12-27): a hook exception propagates
+            # out of YoutubeDL.download() uncaught, so the transfer IS
+            # interrupted in-process. Accepted limitation (recorded in
+            # docs/decisions.md): hooks only fire during transfer, so the
+            # deadline is enforced at progress-event granularity — a stuck
+            # connection setup or a stuck non-transfer operation (JS challenge
+            # solving, postprocessing) is bounded per operation by
+            # socket_timeout, not by this deadline. Only "downloading" statuses
+            # are enforced so a transfer that completes is never discarded.
+            if status.get("status") == "downloading" and time.monotonic() > deadline:
+                raise _DownloadDeadlineExceeded(
+                    f"audio download exceeded the {DOWNLOAD_TIMEOUT_SECONDS}s deadline"
+                )
+
         options: dict[str, object] = {
             "quiet": True,
             "no_warnings": True,
@@ -158,10 +191,20 @@ class YtDlpMediaExtractor:
             "format": "bestaudio/best",
             "outtmpl": str(work_dir / "source.%(ext)s"),
             "js_runtimes": runtimes,
+            "socket_timeout": DOWNLOAD_SOCKET_TIMEOUT_SECONDS,
+            "retries": DOWNLOAD_MAX_RETRIES,
+            "progress_hooks": [_enforce_deadline],
         }
         try:
             with YoutubeDL(options) as ydl:
                 ydl.download([canonical_url(video_id)])
+        except _DownloadDeadlineExceeded as exc:
+            # Tier 2 exists only to feed ASR; a download that cannot finish in
+            # time means the ASR fallback cannot proceed (same mapping as the
+            # ffmpeg normalization failure; recorded in docs/decisions.md).
+            raise YtMdError.asr_failed(
+                f"audio download did not finish within {DOWNLOAD_TIMEOUT_SECONDS} seconds"
+            ) from exc
         except DownloadError as exc:
             raise _map_download_error(exc, bool(runtimes)) from exc
         except Exception as exc:

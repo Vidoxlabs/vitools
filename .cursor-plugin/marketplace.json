@@ -3,5 +3,14 @@
   "owner": {
     "name": "Vioxniv"
   },
-  "plugins": []
+  "plugins": [
+    {
+      "name": "vitools-meta",
+      "source": "./plugins/vitools-meta",
+      "metadata": {
+        "description": "Meta-authoring skills for the ViTools repository",
+        "version": "0.1.0"
+      }
+    }
+  ]
 }

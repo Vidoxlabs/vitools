@@ -1,0 +1,4 @@
+interface:
+  display_name: "Validate ViTool"
+  short_description: "Run strict validation, drift detection, and live CLI/MCP smoke checks for a ViTools unit"
+  default_prompt: "Run vitools check and fix every FAIL row before committing."

@@ -7,5 +7,18 @@
     "name": "Vioxniv",
     "url": "https://github.com/Vioxniv"
   },
-  "plugins": []
+  "plugins": [
+    {
+      "name": "vitools-meta",
+      "source": "./plugins/vitools-meta",
+      "description": "Meta-authoring skills for the ViTools repository",
+      "category": "Meta",
+      "tags": [
+        "vitools",
+        "meta-authoring",
+        "skills"
+      ],
+      "strict": true
+    }
+  ]
 }

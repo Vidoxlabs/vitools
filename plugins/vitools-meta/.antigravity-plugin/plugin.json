@@ -1,0 +1,11 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "vitools-meta",
+  "displayName": "ViTools Meta",
+  "version": "0.1.0",
+  "description": "Skills-only bundle packaging the three ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool) for every harness.",
+  "author": {
+    "name": "Vioxniv",
+    "url": "https://github.com/Vioxniv"
+  }
+}

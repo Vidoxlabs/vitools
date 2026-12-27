@@ -1,0 +1,16 @@
+{
+  "name": "vitools-meta",
+  "version": "0.1.0",
+  "description": "Skills-only bundle packaging the three ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool) for every harness.",
+  "author": {
+    "name": "Vioxniv",
+    "url": "https://github.com/Vioxniv"
+  },
+  "license": "MIT",
+  "interface": {
+    "displayName": "ViTools Meta",
+    "shortDescription": "Meta-authoring skills for the ViTools repository",
+    "category": "Meta",
+    "capabilities": []
+  }
+}

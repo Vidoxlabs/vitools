@@ -1,4 +1,23 @@
 {
   "$schema": "https://skills.sh/schemas/skills.sh.schema.json",
-  "groupings": []
+  "groupings": [
+    {
+      "title": "ViTools Meta",
+      "description": "Skills-only bundle packaging the three ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool) for every harness.",
+      "skills": [
+        {
+          "name": "create-vitool",
+          "path": "skills/create-vitool"
+        },
+        {
+          "name": "sync-adapters",
+          "path": "skills/sync-adapters"
+        },
+        {
+          "name": "validate-vitool",
+          "path": "skills/validate-vitool"
+        }
+      ]
+    }
+  ]
 }

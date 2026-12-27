@@ -1,0 +1,59 @@
+# mcp_server.py template mirrored by `vitools new --with-mcp` (MCP SDK v2).
+# Author-facing reference: the command renders its own embedded copy; keep in sync.
+"""MCP server for the ${display_name} tool (MCP Python SDK v2, stdio transport).
+
+All logging goes to stderr; stdout carries JSON-RPC frames only.
+"""
+
+from __future__ import annotations
+
+import logging
+import platform
+import sys
+
+from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
+
+from ${tool_snake} import __version__
+
+logging.basicConfig(stream=sys.stderr, level=logging.INFO)
+log = logging.getLogger("${tool_snake}")
+
+server = MCPServer(name="${tool_name}", version=__version__)
+
+_CHECKS = ("all", "runtime", "version")
+
+
+@server.tool(
+    name="${tool_snake}_doctor",
+    description="Report ${tool_name} readiness and runtime diagnostics.",
+    annotations=ToolAnnotations(
+        title="${display_name} Doctor",
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    ),
+)
+def ${tool_snake}_doctor(check: str = "all") -> dict[str, str]:
+    """Report readiness; raise ToolError on an unknown check name."""
+    if check not in _CHECKS:
+        expected = ", ".join(_CHECKS)
+        raise ToolError(f"unknown check {check!r}; expected one of: {expected}")
+    log.info("doctor called with check=%s", check)
+    return {
+        "status": "ok",
+        "version": __version__,
+        "python": platform.python_version(),
+        "check": check,
+    }
+
+
+def main() -> None:
+    """Run the stdio server; never print to stdout."""
+    server.run()
+
+
+if __name__ == "__main__":
+    main()

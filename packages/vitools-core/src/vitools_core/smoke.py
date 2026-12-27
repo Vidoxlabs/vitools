@@ -93,7 +93,7 @@ def default_command_builder(unit: Unit, binary: str) -> list[str]:
 def _spawn(command: Sequence[str], *, cwd: Path | None) -> subprocess.Popen[bytes]:
     """Spawn a child in its own process group (POSIX) with piped stdio."""
     kwargs: dict[str, Any] = {}
-    if os.name == "posix":
+    if sys.platform != "win32":  # mypy narrows sys.platform per target
         kwargs["start_new_session"] = True
     return subprocess.Popen(
         list(command),
@@ -108,7 +108,7 @@ def _spawn(command: Sequence[str], *, cwd: Path | None) -> subprocess.Popen[byte
 def _kill_process(proc: subprocess.Popen[bytes]) -> None:
     """Kill the process group (POSIX) or the process; reap it; no orphans."""
     with contextlib.suppress(OSError):
-        if os.name == "posix":
+        if sys.platform != "win32":  # POSIX-only attrs; mypy skips this on win32
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
         else:
             proc.kill()

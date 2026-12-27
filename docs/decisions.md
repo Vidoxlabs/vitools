@@ -723,3 +723,10 @@ entry records the decision and a one-line reverse path.
   the inline ignores in `asr.py` were removed. Verified locally on macOS
   (covers both the present-untyped and the missing-module paths). Reverse:
   re-add inline ignores if the backends ship py.typed markers.
+- **POSIX-only process APIs sit behind `sys.platform` guards, not `os.name`**
+  (second Actions failure, windows-latest: mypy-on-Windows flags
+  `os.killpg`/`os.getpgid`/`signal.SIGKILL` as attr-defined because mypy
+  narrows `sys.platform` per target but not `os.name`). `smoke.py` and
+  `check.py` now guard with `sys.platform != "win32"`; verified locally with
+  `mypy --platform win32` and `--platform linux` (both clean). Reverse:
+  none needed; the guards are semantically identical at runtime.

@@ -15,7 +15,6 @@ environment ``uv run vitools check`` provides, without nesting ``uv run``
 
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -71,7 +70,7 @@ class SubprocessGateRunner:
             # Own process group on POSIX so a timeout kills the whole tree (the
             # same process-group approach as smoke.py's _spawn/_kill_process);
             # a plain proc.kill() would orphan any grandchildren.
-            start_new_session=(os.name == "posix"),
+            start_new_session=(sys.platform != "win32"),
         )
         try:
             output, _ = proc.communicate(timeout=timeout)

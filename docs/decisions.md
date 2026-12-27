@@ -738,3 +738,30 @@ entry records the decision and a one-line reverse path.
   `write_bytes(content.encode("utf-8"))`. The generator itself already
   copies bytes verbatim. Verified locally (macOS) plus `mypy --platform
   win32`; the Windows pytest leg is re-run by Actions. Reverse: none.
+
+## 2026-12-27 (Round 2 M1, branch `r2/m1-findings`)
+
+Fixes for the three automated review findings on draft PR #1 (task
+VITOOLS-02, milestone M1 "Review findings"), plus the round-2 repo-wide
+pattern search and the empty-bundle generator fix. Each entry records the
+decision and a one-line reverse path.
+
+- **A1: any unreadable, invalid, or out-of-range cached note is a cache MISS
+  that produces a warning in the result — never a crash, never a hit with
+  invalid values.** The cache reader (`pipeline.py`) now validates every
+  field the result is built from against the same constraints the writer
+  (`formatter.write_note`) and `schemas/yt-md-note.schema.json` enforce:
+  `duration_seconds`/`word_count`/`estimated_tokens`/`chapter_count` must be
+  >= 0 ints (bools and floats rejected), `extraction_tier` must be a known
+  tier, `sha256` must match `^[0-9a-f]{64}$`, `title`/`channel`/`language`
+  non-empty strings, `asr_model` string-or-null, `video_id` matching the
+  request, and `chapter_count` equal to the parsed body headings. The whole
+  per-note read+validate+construct path is wrapped so NO exception from a
+  cached note escapes as an internal error. Legitimate misses stay silent:
+  schema-version mismatch, language mismatch, ASR-tier-vs-captions-only, and
+  sha256 mismatch (a user-edited note, correction 26) produce no warning.
+  Warning wording: `cached note invalid: <file>: <reason>; re-extracting` on
+  the re-extraction result; `...; ignored` when a different cached note
+  satisfied the request. Reverse: drop the field validation and the
+  per-note `except Exception` wrap in `_check_cache`/`_read_cached_note`
+  (re-opens the crash and the invalid-value hits).

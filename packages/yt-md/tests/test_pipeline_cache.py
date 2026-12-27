@@ -175,6 +175,162 @@ def test_malformed_yaml_note_is_a_cache_miss(workspace: Path) -> None:
     assert len(captions.fetch_calls) == calls_before + 1  # re-extracted, no crash
 
 
+def set_frontmatter_field(note_path: Path, field: str, raw_value: str) -> None:
+    """Replace one frontmatter line's raw value; the body stays byte-identical.
+
+    The sha256 covers only the body (correction 26), so the note still passes
+    the hash check and the cache reader reaches field validation.
+    """
+    lines = note_path.read_text(encoding="utf-8").splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if line.startswith(f"{field}:"):
+            lines[index] = f"{field}: {raw_value}\n"
+            break
+    else:
+        raise AssertionError(f"frontmatter field {field!r} not found in {note_path}")
+    note_path.write_text("".join(lines), encoding="utf-8")
+
+
+def corrupt_cached_note(
+    workspace: Path, transcriber: Transcriber, field: str, raw_value: str
+) -> tuple[TranscribeOptions, Path]:
+    """Create a valid note via the Protocol seams, then corrupt one field."""
+    options = TranscribeOptions(url_or_id=VIDEO_ID, output_dir="notes")
+    first = transcriber.transcribe(options)
+    note_path = Path(first.output_path)
+    set_frontmatter_field(note_path, field, raw_value)
+    return options, note_path
+
+
+def test_cached_note_with_non_integer_duration_seconds_is_a_miss(workspace: Path) -> None:
+    """A parseable note with a bad duration_seconds must not crash the run (A1).
+
+    Regression: the cache reader called int() on the raw frontmatter value, so
+    a non-integer string raised ValueError and crashed the run (exit 1)
+    instead of re-extracting.
+    """
+    transcriber, captions, _ = make_transcriber(workspace)
+    options, _ = corrupt_cached_note(workspace, transcriber, "duration_seconds", "not-a-number")
+
+    calls_before = len(captions.fetch_calls)
+    result = transcriber.transcribe(options)
+    assert result.cache_hit is False
+    assert len(captions.fetch_calls) == calls_before + 1  # re-extracted, no crash
+    assert any("cached note invalid" in warning for warning in result.warnings)
+
+
+def test_cached_note_with_negative_duration_seconds_is_a_miss(workspace: Path) -> None:
+    """A negative duration_seconds is out of range: MISS, not a hit (A1)."""
+    transcriber, captions, _ = make_transcriber(workspace)
+    options, _ = corrupt_cached_note(workspace, transcriber, "duration_seconds", "-5")
+
+    calls_before = len(captions.fetch_calls)
+    result = transcriber.transcribe(options)
+    assert result.cache_hit is False
+    assert len(captions.fetch_calls) == calls_before + 1
+    assert any("cached note invalid" in warning for warning in result.warnings)
+
+
+def test_cached_note_with_negative_word_count_is_a_miss(workspace: Path) -> None:
+    """A negative word_count is out of range: MISS, not a hit (A1)."""
+    transcriber, captions, _ = make_transcriber(workspace)
+    options, _ = corrupt_cached_note(workspace, transcriber, "word_count", "-3")
+
+    calls_before = len(captions.fetch_calls)
+    result = transcriber.transcribe(options)
+    assert result.cache_hit is False
+    assert len(captions.fetch_calls) == calls_before + 1
+    assert any("cached note invalid" in warning for warning in result.warnings)
+
+
+def test_cached_note_with_float_word_count_is_a_miss(workspace: Path) -> None:
+    """A non-integer word_count must not be truncated into a hit (A1)."""
+    transcriber, captions, _ = make_transcriber(workspace)
+    options, _ = corrupt_cached_note(workspace, transcriber, "word_count", "4.5")
+
+    calls_before = len(captions.fetch_calls)
+    result = transcriber.transcribe(options)
+    assert result.cache_hit is False
+    assert len(captions.fetch_calls) == calls_before + 1
+    assert any("cached note invalid" in warning for warning in result.warnings)
+
+
+def test_cached_note_with_unknown_extraction_tier_is_a_miss(workspace: Path) -> None:
+    """An unknown extraction_tier string is invalid: MISS + warning (A1)."""
+    transcriber, captions, _ = make_transcriber(workspace)
+    options, _ = corrupt_cached_note(workspace, transcriber, "extraction_tier", "bogus_tier")
+
+    calls_before = len(captions.fetch_calls)
+    result = transcriber.transcribe(options)
+    assert result.cache_hit is False
+    assert len(captions.fetch_calls) == calls_before + 1
+    assert any("cached note invalid" in warning for warning in result.warnings)
+
+
+def test_cached_note_with_corrupted_chapter_count_is_a_miss(workspace: Path) -> None:
+    """A chapter_count that contradicts the body headings is invalid (A1)."""
+    transcriber, captions, _ = make_transcriber(workspace)
+    options, _ = corrupt_cached_note(workspace, transcriber, "chapter_count", "99")
+
+    calls_before = len(captions.fetch_calls)
+    result = transcriber.transcribe(options)
+    assert result.cache_hit is False
+    assert len(captions.fetch_calls) == calls_before + 1
+    assert any("cached note invalid" in warning for warning in result.warnings)
+
+
+def test_cached_note_with_wrong_typed_asr_model_is_a_miss(workspace: Path) -> None:
+    """NO exception from a cached note may escape as an internal error (A1).
+
+    Regression: asr_model was passed raw into the result model, so a non-string
+    value raised a pydantic ValidationError that crashed the run (exit 1).
+    """
+    transcriber, captions, _ = make_transcriber(workspace)
+    options, _ = corrupt_cached_note(workspace, transcriber, "asr_model", "123")
+
+    calls_before = len(captions.fetch_calls)
+    result = transcriber.transcribe(options)
+    assert result.cache_hit is False
+    assert len(captions.fetch_calls) == calls_before + 1
+    assert any("cached note invalid" in warning for warning in result.warnings)
+
+
+def test_edited_note_miss_stays_silent(workspace: Path) -> None:
+    """A user-edited note (sha mismatch) is a normal miss, NOT an invalid note.
+
+    Preservation case: correction 26 semantics must not turn every miss into a
+    warning — only unreadable/invalid/out-of-range notes warn.
+    """
+    transcriber, _, _ = make_transcriber(workspace)
+    options = TranscribeOptions(url_or_id=VIDEO_ID, output_dir="notes")
+    first = transcriber.transcribe(options)
+    note_path = Path(first.output_path)
+    note_path.write_text(
+        note_path.read_text(encoding="utf-8") + "\nuser edited this note\n",
+        encoding="utf-8",
+    )
+
+    result = transcriber.transcribe(options)
+    assert result.cache_hit is False
+    assert not any("cached note invalid" in warning for warning in result.warnings)
+
+
+def test_reextracted_note_is_a_clean_hit_after_invalid_cache(workspace: Path) -> None:
+    """Re-extraction overwrites the invalid note; the next run is a clean hit."""
+    transcriber, captions, _ = make_transcriber(workspace)
+    options, _ = corrupt_cached_note(workspace, transcriber, "duration_seconds", "-5")
+
+    second = transcriber.transcribe(options)
+    assert second.cache_hit is False
+    assert any("cached note invalid" in warning for warning in second.warnings)
+
+    calls_before = len(captions.fetch_calls)
+    third = transcriber.transcribe(options)
+    assert third.cache_hit is True
+    assert third.warnings == []
+    assert len(captions.fetch_calls) == calls_before  # no re-extraction
+
+
 @pytest.fixture()
 def workspace(tmp_path: Path) -> Path:
     """A temporary workspace directory (never the home folder or a root)."""

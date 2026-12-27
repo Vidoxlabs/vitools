@@ -12,12 +12,12 @@ injected as constructor params so tests run fully offline.
 from __future__ import annotations
 
 import os
+import re
 import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-import yaml
 from pydantic import BaseModel, Field
 
 from yt_md.asr import LocalWhisperBackend, WhisperBackend
@@ -67,6 +67,22 @@ def _fold_folder_name(name: str) -> str:
 _BLOCKED_FOLDER_NAMES_FOLDED: frozenset[str] = frozenset(
     _fold_folder_name(name) for name in BLOCKED_FOLDER_NAMES
 )
+
+#: sha256 frontmatter format (schemas/yt-md-note.schema.json pattern).
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _cached_nonneg_int(frontmatter: dict[str, Any], key: str) -> int | None:
+    """Return ``frontmatter[key]`` when it is a >= 0 int (bools excluded), else None.
+
+    Mirrors the writer's constraints (schemas/yt-md-note.schema.json:
+    ``"type": "integer", "minimum": 0``). YAML parses ``12.5`` as a float and
+    ``true`` as a bool; both are invalid here even though bool subclasses int.
+    """
+    value = frontmatter.get(key)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
 
 
 class TranscribeOptions(BaseModel):
@@ -238,11 +254,11 @@ class Transcriber:
         output_dir = resolve_output_dir(
             workspace, options.output_dir, options.allow_external_output
         )
-        cached = self._check_cache(output_dir, video_id, options)
+        cached, cache_warnings = self._check_cache(output_dir, video_id, options)
         if cached is not None:
             return cached
 
-        warnings: list[str] = []
+        warnings: list[str] = [*cache_warnings]
 
         # Stage 1: non-downloading metadata (non-fatal; RFC 4.2 Stage 1).
         try:
@@ -355,47 +371,113 @@ class Transcriber:
 
     def _check_cache(
         self, output_dir: Path, video_id: str, options: TranscribeOptions
-    ) -> TranscribeResult | None:
-        """Stage 0 cache check; a sha256 mismatch is a cache MISS (correction 26)."""
+    ) -> tuple[TranscribeResult | None, list[str]]:
+        """Stage 0 cache check; a sha256 mismatch is a cache MISS (correction 26).
+
+        Returns ``(cached result or None, warnings)``. Any unreadable, invalid,
+        or out-of-range cached note is a MISS and produces a warning in the
+        result (round-2 review finding A1): previously only YAML parse errors
+        counted as misses, so a parseable note with a bad ``duration_seconds``,
+        ``word_count``, or ``extraction_tier`` either crashed the run or was
+        served as a hit with invalid values. NO exception from a cached note
+        may escape as an internal error.
+        """
+        invalid: list[str] = []
         if options.force_refresh or not output_dir.is_dir():
-            return None
+            return None, []
         for path in sorted(output_dir.glob(f"{video_id}-*.md")):
             try:
-                frontmatter, body = split_note(path.read_bytes().decode("utf-8"))
-            except (ValueError, OSError, yaml.YAMLError):
-                # A malformed note (bad structure, unreadable file, or invalid
-                # YAML frontmatter) is a cache MISS, never a crash.
+                result, reason = self._read_cached_note(path, video_id, options)
+            except Exception as exc:  # a cached note must never crash the run
+                result, reason = None, f"unreadable note ({type(exc).__name__})"
+            if reason is not None:
+                invalid.append(f"{path.name}: {reason}")
                 continue
-            if frontmatter.get("schema_version") != FRONTMATTER_SCHEMA_VERSION:
-                continue
-            language = frontmatter.get("language")
-            if options.languages and language not in options.languages:
-                continue
-            tier = frontmatter.get("extraction_tier")
-            if options.max_tier == "captions" and isinstance(tier, str) and tier in ASR_TIERS:
-                continue
-            stored_sha = frontmatter.get("sha256")
-            if not isinstance(stored_sha, str) or body_sha256(body) != stored_sha:
-                # Edited note: hash mismatch -> cache MISS.
-                continue
-            if tier not in CAPTION_TIERS + ASR_TIERS:
-                continue
-            headings = parse_chapter_headings(path.read_bytes().decode("utf-8"))
-            return TranscribeResult(
+            if result is not None:
+                # Earlier invalid notes are reported on the hit too, worded for
+                # a hit (a different cached note satisfied the request).
+                result.warnings[:0] = [
+                    f"cached note invalid: {entry}; ignored" for entry in invalid
+                ]
+                return result, []
+        return None, [f"cached note invalid: {entry}; re-extracting" for entry in invalid]
+
+    def _read_cached_note(
+        self, path: Path, video_id: str, options: TranscribeOptions
+    ) -> tuple[TranscribeResult | None, str | None]:
+        """Read and validate one cached note against the writer's constraints.
+
+        Returns ``(result, None)`` on a valid hit, ``(None, None)`` on a
+        legitimate miss (schema-version, language, tier-vs-max_tier, or sha256
+        mismatch — e.g. a user-edited note per correction 26), and
+        ``(None, reason)`` when the note is unreadable, invalid, or out of
+        range. Every field the result is built from is validated against the
+        same constraints ``formatter.write_note`` and
+        ``schemas/yt-md-note.schema.json`` enforce at write time.
+        """
+        text = path.read_bytes().decode("utf-8")
+        frontmatter, body = split_note(text)
+        if frontmatter.get("schema_version") != FRONTMATTER_SCHEMA_VERSION:
+            return None, None  # a different note version: legitimate miss
+        if frontmatter.get("video_id") != video_id:
+            return None, "video_id does not match the requested video"
+        language = frontmatter.get("language")
+        if not isinstance(language, str) or not language:
+            return None, "language is not a non-empty string"
+        if options.languages and language not in options.languages:
+            return None, None  # a different language: legitimate miss
+        tier = frontmatter.get("extraction_tier")
+        if not isinstance(tier, str) or tier not in CAPTION_TIERS + ASR_TIERS:
+            return None, f"extraction_tier {tier!r} is not a known tier"
+        if options.max_tier == "captions" and tier in ASR_TIERS:
+            return None, None  # an ASR note never satisfies a captions-only request
+        stored_sha = frontmatter.get("sha256")
+        if not isinstance(stored_sha, str) or not _SHA256_RE.fullmatch(stored_sha):
+            return None, "sha256 is not a 64-char lowercase hex string"
+        if body_sha256(body) != stored_sha:
+            return None, None  # edited note: hash mismatch -> MISS (correction 26)
+        duration_seconds = _cached_nonneg_int(frontmatter, "duration_seconds")
+        if duration_seconds is None:
+            return None, "duration_seconds is not a >= 0 integer"
+        word_count = _cached_nonneg_int(frontmatter, "word_count")
+        if word_count is None:
+            return None, "word_count is not a >= 0 integer"
+        estimated_tokens = _cached_nonneg_int(frontmatter, "estimated_tokens")
+        if estimated_tokens is None:
+            return None, "estimated_tokens is not a >= 0 integer"
+        title = frontmatter.get("title")
+        if not isinstance(title, str) or not title:
+            return None, "title is not a non-empty string"
+        channel = frontmatter.get("channel")
+        if not isinstance(channel, str) or not channel:
+            return None, "channel is not a non-empty string"
+        asr_model = frontmatter.get("asr_model")
+        if asr_model is not None and not isinstance(asr_model, str):
+            return None, "asr_model is neither a string nor null"
+        headings = parse_chapter_headings(text)
+        chapter_count = _cached_nonneg_int(frontmatter, "chapter_count")
+        if chapter_count is None or chapter_count != len(headings):
+            # The writer emits one ``## HH:MM:SS — title`` heading per chapter
+            # with chapter_count = len(chapters); a contradiction means the
+            # note was corrupted or hand-edited.
+            return None, "chapter_count does not match the note's chapter headings"
+        return (
+            TranscribeResult(
                 video_id=video_id,
-                title=str(frontmatter.get("title") or f"YouTube Video {video_id}"),
-                channel=str(frontmatter.get("channel") or "Unknown channel"),
+                title=title,
+                channel=channel,
                 output_path=str(path),
                 cache_hit=True,
                 extraction_tier=tier,
-                asr_model=frontmatter.get("asr_model"),
-                language=str(language),
-                duration_seconds=int(frontmatter.get("duration_seconds") or 0),
-                word_count=int(frontmatter.get("word_count") or 0),
-                estimated_tokens=int(frontmatter.get("estimated_tokens") or 0),
+                asr_model=asr_model,
+                language=language,
+                duration_seconds=duration_seconds,
+                word_count=word_count,
+                estimated_tokens=estimated_tokens,
                 sha256=stored_sha,
                 chapters=_chapter_entries(headings),
                 inline_preview=None,
                 warnings=[],
-            )
-        return None
+            ),
+            None,
+        )

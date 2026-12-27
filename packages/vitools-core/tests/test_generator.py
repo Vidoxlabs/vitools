@@ -15,6 +15,7 @@ import pytest
 from conftest import (
     collect_golden_files,
     make_base,
+    make_bundle,
     make_golden_repo,
     make_skill,
     make_tool,
@@ -599,3 +600,106 @@ def test_sync_refreshes_bundled_schemas(tmp_path: Path) -> None:
     sync(root)
     root_schema = (root / "schemas/vitool.schema.json").read_bytes()
     assert bundled.read_bytes() == root_schema
+
+
+# ---------------------------------------------------------------------------
+# Round-2 M1 Task 3: an empty bundle must not ship
+# ---------------------------------------------------------------------------
+
+
+def _empty_bundle_repo(root: Path) -> Path:
+    """A valid repo with one tool (with skill) and one EMPTY bundle."""
+    make_valid_repo(root)  # catalog + schemas + demo-tool + demo-skill
+    make_bundle(root, "empty-bundle", skills=[])  # no [[skills]] entries
+    return root
+
+
+def _generated_text(files: dict[PurePosixPath, bytes], prefix: str) -> str:
+    """Concatenated text of every generated file under ``prefix``."""
+    return "\n".join(
+        data.decode("utf-8") for path, data in files.items() if path.as_posix().startswith(prefix)
+    )
+
+
+def test_empty_bundle_produces_zero_generated_files(tmp_path: Path) -> None:
+    """A skill-less bundle ships nothing: no plugin dir, no catalog entries."""
+    root = _empty_bundle_repo(tmp_path)
+    files = compute_all_files(root)
+    paths = {p.as_posix() for p in files}
+
+    assert not any(p.startswith("plugins/empty-bundle/") for p in paths), (
+        "an empty bundle must not produce a plugin directory"
+    )
+    # No marketplace entry, no skills.sh grouping, no standalone config entry,
+    # no docs/catalog.md listing may name the empty bundle.
+    for prefix in (
+        ".claude-plugin/",
+        ".cursor-plugin/",
+        ".agents/plugins/",
+        "adapters/configs/",
+    ):
+        assert "empty-bundle" not in _generated_text(files, prefix), prefix
+    assert "empty-bundle" not in _generated_text(files, "skills.sh.json")
+    assert "empty-bundle" not in files[PurePosixPath("docs/catalog.md")].decode("utf-8")
+    # The tool (which has a skill) still ships everything.
+    assert "plugins/demo-tool/plugin.json" in paths
+
+
+def test_sync_writes_nothing_for_empty_bundle(tmp_path: Path) -> None:
+    """sync() writes zero files for the empty bundle and creates no directory."""
+    root = _empty_bundle_repo(tmp_path)
+    result = sync(root)
+    written = {p.as_posix() for p in result.written}
+    assert not any(p.startswith("plugins/empty-bundle") for p in written)
+    assert not (root / "plugins/empty-bundle").exists()
+    assert (root / "plugins/demo-tool/plugin.json").is_file()
+
+
+def test_list_still_shows_the_authored_empty_bundle(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`vitools list` still shows the bundle: it exists as an authored unit.
+
+    Recorded choice (docs/decisions.md): only GENERATED output skips
+    skill-less bundles; the authored unit remains visible in `list`.
+    """
+    root = _empty_bundle_repo(tmp_path)
+    assert cli_main(["list", "--root", str(root)]) == 0
+    assert "empty-bundle" in capsys.readouterr().out
+
+
+def test_adding_a_skill_makes_the_bundle_ship(tmp_path: Path) -> None:
+    """Adding a skill via the manifest makes the bundle appear again."""
+    root = _empty_bundle_repo(tmp_path)
+    sync(root)
+    assert not (root / "plugins/empty-bundle").exists()
+
+    make_skill(root, "bundle-skill")
+    make_bundle(
+        root, "empty-bundle", skills=[("bundle-skill", "skills/bundle-skill", "meta-authoring")]
+    )
+    result = sync(root)
+    written = {p.as_posix() for p in result.written}
+    assert any(p.startswith("plugins/empty-bundle/") for p in written)
+    assert (root / "plugins/empty-bundle/plugin.json").is_file()
+    marketplace = (root / ".claude-plugin/marketplace.json").read_text(encoding="utf-8")
+    assert "empty-bundle" in marketplace
+
+
+def test_removing_all_skills_unships_the_bundle(tmp_path: Path) -> None:
+    """Dropping every skill removes the previously generated files (stale)."""
+    root = _empty_bundle_repo(tmp_path)
+    make_skill(root, "bundle-skill")
+    make_bundle(
+        root, "empty-bundle", skills=[("bundle-skill", "skills/bundle-skill", "meta-authoring")]
+    )
+    sync(root)
+    assert (root / "plugins/empty-bundle/plugin.json").is_file()
+
+    make_bundle(root, "empty-bundle", skills=[])
+    result = sync(root)
+    removed = {p.as_posix() for p in result.removed}
+    assert "plugins/empty-bundle/plugin.json" in removed
+    assert not (root / "plugins/empty-bundle").exists(), "bundle dir should be removed"
+    # The tool's files are untouched.
+    assert (root / "plugins/demo-tool/plugin.json").is_file()

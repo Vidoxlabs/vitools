@@ -838,3 +838,21 @@ decision and a one-line reverse path.
   fire during metadata-only extraction (accepted limitation). All 10 new
   Task-2 regression tests were shown failing before their fixes. Reverse
   per fix: drop the respective guard/kwarg (re-opens the documented escape).
+- **Task 3: a bundle with NO skills must not ship.** Round 1 made `skills`
+  optional in `bundle.schema.json` so `vitools new-bundle` can scaffold an
+  empty bundle (fine for authoring), but the generator then emitted a full
+  plugin directory + marketplace entries for it. The generator now filters
+  units through `shippable_units()` in `compute_all_files` (covering sync,
+  drift, all adapters, vendored copies, per-bundle README/.generated.sha256,
+  and `docs/catalog.md`) and in `standalone_configs`: skill-less BUNDLES
+  produce zero generated files and zero catalog entries; tools always ship
+  (their envelope carries code entrypoints). **Recorded choice:** `vitools
+  list` still shows the skill-less bundle — it exists as an authored unit;
+  only GENERATED output skips it. Dropping all skills from a previously
+  shipping bundle un-ships it via the existing stale-file mechanism
+  (correction 28). Verified on the real repo: `uv run vitools sync` ->
+  `0 written, 54 unchanged, 0 removed` (vitools-meta has skills; yt-md is a
+  tool). 5 tests (zero files/entries, sync writes nothing, list still shows
+  it, adding a skill re-ships, removing all skills un-ships), 4 shown
+  failing before the fix. Reverse: drop the `shippable_units` filter calls
+  (re-opens empty-bundle shipping).

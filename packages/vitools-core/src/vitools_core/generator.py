@@ -114,6 +114,19 @@ def _merge(
         into[path] = data
 
 
+def shippable_units(units: Sequence[Unit]) -> list[Unit]:
+    """Units allowed to produce generated output.
+
+    Round-2 M1 (Task 3): a bundle with NO skills ships nothing — no
+    ``plugins/<slug>/`` directory, no marketplace entry, no skills.sh
+    grouping, no standalone config entry, no ``docs/catalog.md`` listing.
+    The authored bundle still exists and ``vitools list`` still shows it
+    (recorded in docs/decisions.md). Tools always ship: their plugin
+    envelope carries code entrypoints, not only skills.
+    """
+    return [unit for unit in units if unit.kind != "bundle" or unit.skills]
+
+
 def compute_adapter_files(
     units: Sequence[Unit], catalog: CatalogManifest
 ) -> dict[PurePosixPath, bytes]:
@@ -281,6 +294,8 @@ def compute_all_files(root: Path) -> dict[PurePosixPath, bytes]:
     if errors:
         messages = "; ".join(str(error) for error in errors)
         raise GenerationError(f"unit manifest(s) do not validate: {messages}")
+    # Task 3: skill-less bundles produce no generated output at all.
+    units = shippable_units(units)
 
     files = compute_adapter_files(units, catalog)
     for unit in units:
@@ -502,6 +517,8 @@ def standalone_configs(root: Path | None = None) -> dict[PurePosixPath, bytes]:
     if errors:
         messages = "; ".join(str(error) for error in errors)
         raise GenerationError(f"unit manifest(s) do not validate: {messages}")
+    # Task 3: skill-less bundles produce no standalone config entries.
+    units = shippable_units(units)
     files: dict[PurePosixPath, bytes] = {}
     for harness_id, adapter in ADAPTERS.items():
         _merge(

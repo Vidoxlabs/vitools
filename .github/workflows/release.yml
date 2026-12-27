@@ -1,0 +1,69 @@
+# ViTools per-tool release workflow.
+#
+# Triggers ONLY on tags matching <tool>-v<version> (for example yt-md-v0.1.0).
+# Verifies the tag against the tool's vitool.toml, builds the wheel, exports a
+# CycloneDX 1.5 SBOM, and writes SHA-256 digests. All actions are pinned to
+# full-length commit SHAs (verified via the GitHub API on 2026-12-26; see
+# docs/decisions.md). Read-only permissions, no secrets.
+#
+# NOTE: not exercised until the owner creates the first per-tool tag.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "*-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    name: release (${{ github.ref_name }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+
+      - name: Install Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify tag matches a tool manifest
+        id: tag
+        # The script prints tool=/package=/version= lines on stdout; appending
+        # them to GITHUB_OUTPUT exposes them as step outputs. It exits 1 on any
+        # mismatch, failing the job before anything is built.
+        run: uv run python scripts/verify_release_tag.py "${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+
+      - name: Build the wheel
+        run: uv build --package "${{ steps.tag.outputs.package }}" --out-dir dist
+
+      - name: Export CycloneDX 1.5 SBOM
+        run: >-
+          uv export --package "${{ steps.tag.outputs.package }}"
+          --format cyclonedx1.5 --frozen
+          --output "dist/${{ steps.tag.outputs.tool }}.sbom.cdx.json"
+
+      - name: Write SHA-256 digests
+        run: |
+          cd dist
+          sha256sum -- *.whl *.sbom.cdx.json > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.tag.outputs.tool }}-${{ steps.tag.outputs.version }}
+          path: dist/

@@ -1,7 +1,7 @@
 # ViTools build status
 
-Last updated: 2026-12-26 (M4 complete)
-Current branch: `m4/yt-md` (M4 worktree; orchestrator integrates into `build/foundation`)
+Last updated: 2026-12-27 (Round 2 M1)
+Current branch: `build/foundation` (round-1 head `9d17246` at round-2 start; round-2 milestone work lands on worktree branches such as `r2/m1-findings`, merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
 ## Environment (recorded 2026-12-26)
@@ -16,6 +16,37 @@ Repository: https://github.com/Vioxniv/vitools (private)
 | gh | 2.108.0 | Authenticated as Vioxniv, scopes: gist, read:org, repo, workflow |
 | ffmpeg | MISSING | Recorded per limit 6; yt-md tests run offline, doctor reports it |
 | deno | MISSING | Recorded per limit 6; doctor reports it |
+
+## Round 2 (VITOOLS-02)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| M1 Review findings | in progress (local gate green; CI pending) | `0eca344` (this STATUS update committed on top) | orchestrator merge + push; CI green on all 3 OSes per the round-2 done-rule |
+| M2 | not started | — | scope per the orchestrator's round-2 plan |
+| M3 | not started | — | scope per the orchestrator's round-2 plan |
+| M4 | not started | — | scope per the orchestrator's round-2 plan |
+| M5 | not started | — | scope per the orchestrator's round-2 plan |
+| M6 | not started | — | scope per the orchestrator's round-2 plan |
+
+M1 delivered on branch `r2/m1-findings` (separate worktree): fixes for the
+three automated review findings on draft PR #1 — A1 (invalid cached notes
+are cache misses with warnings, never crashes), A2 (audio download
+deadline + socket timeout + bounded retries), A3 (ffmpeg TimeoutExpired →
+YT_ASR_FAILED, stdin=DEVNULL) — each with regression tests shown failing
+before the fix; the repo-wide pattern search (Task 2: unreferenced
+constants, subprocess stdin/timeout hygiene, parsing that escapes as
+internal error — fixed with tests or documented with reasons); the
+empty-bundle generator fix (Task 3: skill-less bundles ship nothing);
+and the VITOOLS-01 CI-history correction (Task 4). Local gate green:
+ruff check, ruff format --check, mypy strict on both packages, 393 tests,
+`validate --strict --check-drift`, `vitools check` 7/7, `sync` idempotent.
+Round-2 done-rule (adopted with the Task-4 correction): a milestone is
+done only when its local gate passes AND CI is green on all three OSes
+for its pushed commit — M1 stays in progress until the orchestrator's
+push is observed green. Candidate scope for M2-M6 (not yet scheduled):
+the "Suggested next round" items in docs/reports/VITOOLS-01.md.
+
+The round-1 (VITOOLS-01) milestone table follows below, unchanged.
 
 ## Milestones
 

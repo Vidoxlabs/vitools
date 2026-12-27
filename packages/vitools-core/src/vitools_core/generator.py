@@ -1,0 +1,536 @@
+"""Deterministic generator for every harness file (``vitools sync``).
+
+The generator is the ONLY component that touches the filesystem. It loads the
+authored units + catalog, calls the registered pure adapters
+(:mod:`vitools_core.adapters`), adds generator-core files (vendored skill/asset
+copies, per-bundle ``README.md`` and ``.generated.sha256``, ``docs/catalog.md``,
+and the bundled schema copies), detects write conflicts, and writes the result.
+
+Determinism (correction 19): UTF-8, LF line endings, sorted paths, stable JSON
+key order, no timestamps. Running ``sync`` twice changes nothing.
+
+Stale-file safety (correction 28): ``sync`` removes generated files for units
+that no longer exist, but ONLY files that a previous ``.generated.sha256`` or
+the generator itself lists. An UNKNOWN file inside a generated folder stops the
+run (named, exit 1); unknown files are never deleted.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+from vitools_core.adapters import (
+    ADAPTERS,
+    CATALOG_LEVEL_PATHS,
+    STANDALONE_LEVEL_PATHS,
+)
+from vitools_core.manifest import (
+    SCHEMA_NAMES,
+    CatalogManifest,
+    ManifestError,
+    Unit,
+    load_catalog,
+    load_units,
+    resolve_root,
+)
+
+# Directories whose entire contents are generator-owned (correction 28).
+GENERATED_DIRS: tuple[str, ...] = (
+    "plugins",
+    "adapters/configs",
+    ".claude-plugin",
+    ".cursor-plugin",
+    ".agents/plugins",
+)
+
+# Root-level generated files (not inside a generated directory).
+GENERATED_ROOT_FILES: tuple[str, ...] = ("skills.sh.json",)
+
+# Generator-core output paths beyond the adapters' declared paths.
+CORE_PATHS: tuple[PurePosixPath, ...] = (PurePosixPath("docs/catalog.md"),)
+
+_BUNDLED_SCHEMA_DIR = PurePosixPath("packages/vitools-core/src/vitools_core/schemas")
+
+_MANIFEST_NAME = ".generated.sha256"
+
+
+class GenerationError(Exception):
+    """Generation cannot proceed (conflict, unknown file, or broken manifest)."""
+
+
+@dataclass(frozen=True)
+class SyncResult:
+    """The outcome of one ``sync`` run."""
+
+    root: Path
+    written: tuple[PurePosixPath, ...]
+    unchanged: tuple[PurePosixPath, ...]
+    removed: tuple[PurePosixPath, ...]
+    dry_run: bool
+
+
+@dataclass(frozen=True)
+class DriftResult:
+    """The outcome of a ``--check-drift`` comparison."""
+
+    root: Path
+    drifted: tuple[PurePosixPath, ...]
+    """Desired files whose on-disk bytes differ or that are missing."""
+
+    unexpected: tuple[PurePosixPath, ...]
+    """On-disk files in generated folders that the generator does not produce."""
+
+    @property
+    def ok(self) -> bool:
+        return not self.drifted and not self.unexpected
+
+
+# ---------------------------------------------------------------------------
+# Pure computation
+# ---------------------------------------------------------------------------
+
+
+def _merge(
+    into: dict[PurePosixPath, bytes],
+    new: dict[PurePosixPath, bytes],
+    owner: str,
+) -> None:
+    """Merge ``new`` into ``into``, rejecting conflicting bytes for one path.
+
+    Identical bytes from two owners are allowed; different bytes for the same
+    path raise :class:`GenerationError` (one owner per path by design).
+    """
+    for path, data in new.items():
+        existing = into.get(path)
+        if existing is not None and existing != data:
+            raise GenerationError(
+                f"conflict at {path}: {owner} produces different bytes than the "
+                "previous owner; each generated path must have exactly one owner"
+            )
+        into[path] = data
+
+
+def compute_adapter_files(
+    units: Sequence[Unit], catalog: CatalogManifest
+) -> dict[PurePosixPath, bytes]:
+    """Call every registered adapter and merge their output (pure, no disk).
+
+    Raises :class:`GenerationError` if two adapters write different bytes to one
+    path.
+    """
+    files: dict[PurePosixPath, bytes] = {}
+    for harness_id, adapter in ADAPTERS.items():
+        for unit in units:
+            _merge(
+                files,
+                adapter.plugin_files(unit, catalog),
+                f"{harness_id}.plugin_files[{unit.slug}]",
+            )
+        _merge(files, adapter.catalog_files(units, catalog), f"{harness_id}.catalog_files")
+        _merge(
+            files,
+            adapter.standalone_files(units, catalog),
+            f"{harness_id}.standalone_files",
+        )
+    return files
+
+
+def bundle_readme(unit: Unit) -> bytes:
+    """Human-readable per-bundle ``README.md`` (deterministic, no timestamps)."""
+    lines = [
+        f"# {unit.display_name}",
+        "",
+        unit.description,
+        "",
+        f"- Version: {unit.version}",
+        f"- Kind: {unit.kind}",
+        f"- Slug: `{unit.slug}`",
+        "",
+        "## Skills",
+        "",
+    ]
+    if unit.skills:
+        for ref in unit.skills:
+            lines.append(f"- `{ref.name}` ({ref.role})")
+    else:
+        lines.append("(none)")
+    lines += [
+        "",
+        "## Install",
+        "",
+        "See `docs/install.md` in the repository root for per-harness install steps.",
+        "",
+        "<!-- GENERATED by `uv run vitools sync` - do not edit by hand. -->",
+        "",
+    ]
+    return "\n".join(lines).encode("utf-8")
+
+
+def catalog_markdown(units: Sequence[Unit], catalog: CatalogManifest) -> bytes:
+    """Human-readable ``docs/catalog.md`` listing every unit (deterministic)."""
+    lines = [
+        f"# {catalog.marketplace.display_name} catalog",
+        "",
+        catalog.marketplace.description,
+        "",
+        "<!-- GENERATED by `uv run vitools sync` - do not edit by hand. -->",
+        "",
+    ]
+    if not units:
+        lines += ["(no units yet)", ""]
+    for unit in units:
+        lines += [
+            f"## {unit.display_name} (`{unit.slug}`)",
+            "",
+            f"- Version: {unit.version}",
+            f"- Kind: {unit.kind}",
+            f"- Adapters: {', '.join(unit.adapter_targets)}",
+            "",
+            unit.description,
+            "",
+        ]
+    return "\n".join(lines).encode("utf-8")
+
+
+def generated_sha256(
+    bundle_files: dict[PurePosixPath, bytes], bundle_prefix: PurePosixPath
+) -> bytes:
+    """Compute one bundle's ``.generated.sha256`` content.
+
+    Lists every generated file in the bundle EXCEPT ``.generated.sha256``
+    itself, as ``<sha256>  <relative-path>`` lines (paths relative to the bundle
+    directory), sorted by path, LF endings, trailing newline.
+    """
+    entries: list[str] = []
+    for path in sorted(bundle_files):
+        if path.name == _MANIFEST_NAME:
+            continue
+        try:
+            rel = path.relative_to(bundle_prefix)
+        except ValueError:
+            continue
+        digest = hashlib.sha256(bundle_files[path]).hexdigest()
+        entries.append(f"{digest}  {rel.as_posix()}")
+    return ("\n".join(entries) + "\n").encode("utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Disk-reading computation (vendored copies + bundled schemas)
+# ---------------------------------------------------------------------------
+
+
+def vendored_files(root: Path, unit: Unit) -> dict[PurePosixPath, bytes]:
+    """Byte-identical copies of the unit's skills and assets (zero symlinks).
+
+    Skills are copied from ``root/<ref.path>`` into
+    ``plugins/<slug>/skills/<ref.name>/``; assets from the unit package's
+    ``assets/`` directory into ``plugins/<slug>/assets/``. Symlinks are skipped
+    (the validator flags them; the generator never follows or emits them).
+    """
+    files: dict[PurePosixPath, bytes] = {}
+    for ref in unit.skills:
+        src_dir = root / ref.path
+        if not src_dir.is_dir():
+            continue
+        for src in sorted(src_dir.rglob("*")):
+            if src.is_symlink() or not src.is_file():
+                continue
+            rel = src.relative_to(src_dir)
+            dest = PurePosixPath("plugins", unit.slug, "skills", ref.name, *rel.parts)
+            files[dest] = src.read_bytes()
+    if unit.package_dir is not None:
+        assets_dir = unit.package_dir / "assets"
+        if assets_dir.is_dir():
+            for src in sorted(assets_dir.rglob("*")):
+                if src.is_symlink() or not src.is_file():
+                    continue
+                rel = src.relative_to(assets_dir)
+                dest = PurePosixPath("plugins", unit.slug, "assets", *rel.parts)
+                files[dest] = src.read_bytes()
+    return files
+
+
+def _bundled_schema_files(root: Path) -> dict[PurePosixPath, bytes]:
+    """Map each bundled schema-copy path to the root ``schemas/`` bytes."""
+    files: dict[PurePosixPath, bytes] = {}
+    for name in SCHEMA_NAMES:
+        src = root / "schemas" / name
+        if not src.is_file():
+            continue
+        files[_BUNDLED_SCHEMA_DIR / name] = src.read_bytes()
+    return files
+
+
+def compute_all_files(root: Path) -> dict[PurePosixPath, bytes]:
+    """Compute the complete desired generated-file set (root-relative paths).
+
+    Reads the authored manifests, calls the pure adapters, and adds
+    generator-core files. Raises :class:`GenerationError` on broken manifests or
+    write conflicts.
+    """
+    resolved = resolve_root(root)
+    try:
+        catalog = load_catalog(resolved)
+    except ManifestError as exc:
+        raise GenerationError(f"catalog.toml does not validate: {exc}") from exc
+    units, errors = load_units(resolved)
+    if errors:
+        messages = "; ".join(str(error) for error in errors)
+        raise GenerationError(f"unit manifest(s) do not validate: {messages}")
+
+    files = compute_adapter_files(units, catalog)
+    for unit in units:
+        _merge(files, vendored_files(resolved, unit), f"core.vendored[{unit.slug}]")
+        _merge(
+            files,
+            {PurePosixPath("plugins", unit.slug, "README.md"): bundle_readme(unit)},
+            f"core.readme[{unit.slug}]",
+        )
+    _merge(
+        files,
+        {PurePosixPath("docs/catalog.md"): catalog_markdown(units, catalog)},
+        "core.catalog_markdown",
+    )
+    _merge(files, _bundled_schema_files(resolved), "core.bundled_schemas")
+
+    # Per-bundle .generated.sha256, computed after every other bundle file exists.
+    for unit in units:
+        prefix = PurePosixPath("plugins", unit.slug)
+        bundle_files = {
+            path: data
+            for path, data in files.items()
+            if path.is_relative_to(prefix) and path.name != _MANIFEST_NAME
+        }
+        files[prefix / _MANIFEST_NAME] = generated_sha256(bundle_files, prefix)
+    return files
+
+
+# ---------------------------------------------------------------------------
+# Disk scanning (stale / unknown detection)
+# ---------------------------------------------------------------------------
+
+
+def _scan_existing(root: Path) -> set[PurePosixPath]:
+    """Return every on-disk file inside the generated folders + root files."""
+    existing: set[PurePosixPath] = set()
+    for folder in GENERATED_DIRS:
+        folder_path = root / folder
+        if not folder_path.is_dir():
+            continue
+        for entry in sorted(folder_path.rglob("*")):
+            if entry.is_symlink() or not entry.is_file():
+                continue
+            existing.add(PurePosixPath(entry.relative_to(root).as_posix()))
+    for name in GENERATED_ROOT_FILES:
+        candidate = root / name
+        if candidate.is_file() and not candidate.is_symlink():
+            existing.add(PurePosixPath(name))
+    return existing
+
+
+def _read_previous_manifests(root: Path) -> set[PurePosixPath]:
+    """Return root-relative paths listed by existing ``.generated.sha256` files.
+
+    Each manifest lists paths relative to its bundle directory; they are
+    resolved back to root-relative paths. The manifest files themselves are
+    included (they are generator-owned).
+    """
+    previous: set[PurePosixPath] = set()
+    plugins = root / "plugins"
+    if not plugins.is_dir():
+        return previous
+    for manifest in sorted(plugins.glob(f"*/{_MANIFEST_NAME}")):
+        if not manifest.is_file() or manifest.is_symlink():
+            continue
+        bundle_name = manifest.parent.name
+        previous.add(PurePosixPath("plugins", bundle_name, _MANIFEST_NAME))
+        try:
+            text = manifest.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            parts = stripped.split(None, 1)
+            if len(parts) != 2:
+                continue
+            rel = parts[1].strip()
+            previous.add(PurePosixPath("plugins", bundle_name, rel))
+    return previous
+
+
+def _recognized_paths() -> set[PurePosixPath]:
+    """Paths the generator itself lists (catalog-level, standalone, core)."""
+    recognized = set(CATALOG_LEVEL_PATHS) | set(STANDALONE_LEVEL_PATHS) | set(CORE_PATHS)
+    recognized.update(PurePosixPath(name) for name in GENERATED_ROOT_FILES)
+    return recognized
+
+
+def _is_manifest_path(path: PurePosixPath) -> bool:
+    return path.name == _MANIFEST_NAME
+
+
+# ---------------------------------------------------------------------------
+# sync / drift
+# ---------------------------------------------------------------------------
+
+
+def _classify_existing(
+    existing: set[PurePosixPath],
+    desired: set[PurePosixPath],
+    previous: set[PurePosixPath],
+) -> tuple[list[PurePosixPath], list[PurePosixPath]]:
+    """Split existing-not-desired files into (stale, unknown)."""
+    recognized = _recognized_paths()
+    stale: list[PurePosixPath] = []
+    unknown: list[PurePosixPath] = []
+    for path in sorted(existing):
+        if path in desired:
+            continue
+        if path in previous or path in recognized or _is_manifest_path(path):
+            stale.append(path)
+        else:
+            unknown.append(path)
+    return stale, unknown
+
+
+def sync(root: Path | None = None, *, dry_run: bool = False) -> SyncResult:
+    """Generate every harness file and write it to disk (or report, if dry_run).
+
+    Removes stale generated files listed by a previous ``.generated.sha256`` or
+    the generator itself. Raises :class:`GenerationError` (naming the file)
+    if an UNKNOWN file is found inside a generated folder; nothing unknown is
+    deleted.
+    """
+    resolved = resolve_root(root)
+    files = compute_all_files(resolved)
+    desired = set(files)
+    existing = _scan_existing(resolved)
+    previous = _read_previous_manifests(resolved)
+    stale, unknown = _classify_existing(existing, desired, previous)
+    if unknown:
+        names = ", ".join(str(path) for path in unknown)
+        raise GenerationError(
+            f"unknown file(s) inside generated folders (refusing to delete): {names}"
+        )
+
+    written: list[PurePosixPath] = []
+    unchanged: list[PurePosixPath] = []
+    for path in sorted(desired):
+        disk = resolved / path
+        data = files[path]
+        if disk.is_file() and not disk.is_symlink() and disk.read_bytes() == data:
+            unchanged.append(path)
+            continue
+        written.append(path)
+        if not dry_run:
+            disk.parent.mkdir(parents=True, exist_ok=True)
+            disk.write_bytes(data)
+
+    removed: list[PurePosixPath] = []
+    for path in stale:
+        removed.append(path)
+        if not dry_run:
+            disk = resolved / path
+            if disk.is_file() and not disk.is_symlink():
+                disk.unlink()
+    if not dry_run:
+        _remove_empty_dirs(resolved)
+
+    return SyncResult(
+        root=resolved,
+        written=tuple(written),
+        unchanged=tuple(unchanged),
+        removed=tuple(removed),
+        dry_run=dry_run,
+    )
+
+
+def check_drift(root: Path | None = None) -> DriftResult:
+    """Recompute all generated output in memory and compare to disk.
+
+    Returns a :class:`DriftResult` naming every drifted file (desired file whose
+    bytes differ or that is missing) and every unexpected on-disk file in a
+    generated folder.
+    """
+    resolved = resolve_root(root)
+    files = compute_all_files(resolved)
+    desired = set(files)
+    drifted: list[PurePosixPath] = []
+    for path in sorted(desired):
+        disk = resolved / path
+        if not disk.is_file() or disk.is_symlink() or disk.read_bytes() != files[path]:
+            drifted.append(path)
+    existing = _scan_existing(resolved)
+    unexpected = sorted(path for path in existing if path not in desired)
+    return DriftResult(root=resolved, drifted=tuple(drifted), unexpected=tuple(unexpected))
+
+
+def _remove_empty_dirs(root: Path) -> None:
+    """Remove now-empty generated directories left behind by stale removal."""
+    for folder in sorted(GENERATED_DIRS, key=len, reverse=True):
+        folder_path = root / folder
+        if not folder_path.is_dir():
+            continue
+        # Bottom-up: remove empty subdirectories, then the folder if empty.
+        for dirpath in sorted(
+            (p for p in folder_path.rglob("*") if p.is_dir()),
+            key=lambda p: len(p.parts),
+            reverse=True,
+        ):
+            with contextlib.suppress(OSError):
+                dirpath.rmdir()
+        with contextlib.suppress(OSError):
+            folder_path.rmdir()
+
+
+# ---------------------------------------------------------------------------
+# configs command support
+# ---------------------------------------------------------------------------
+
+
+def standalone_configs(root: Path | None = None) -> dict[PurePosixPath, bytes]:
+    """Return every adapter's standalone config files (for ``vitools configs``)."""
+    resolved = resolve_root(root)
+    catalog = load_catalog(resolved)
+    units, errors = load_units(resolved)
+    if errors:
+        messages = "; ".join(str(error) for error in errors)
+        raise GenerationError(f"unit manifest(s) do not validate: {messages}")
+    files: dict[PurePosixPath, bytes] = {}
+    for harness_id, adapter in ADAPTERS.items():
+        _merge(
+            files,
+            adapter.standalone_files(units, catalog),
+            f"{harness_id}.standalone_files",
+        )
+    return files
+
+
+def local_override_commands(root: Path | None = None) -> list[str]:
+    """Return ``uv run --directory <abs-repo> --package <pkg> <binary>`` per tool.
+
+    These run UNCOMMITTED local code (RFC 1.3). Printed only; never written to
+    user config folders. Only tools with an MCP entrypoint produce a command.
+    """
+    resolved = resolve_root(root)
+    units, errors = load_units(resolved)
+    if errors:
+        messages = "; ".join(str(error) for error in errors)
+        raise GenerationError(f"unit manifest(s) do not validate: {messages}")
+    commands: list[str] = []
+    for unit in units:
+        if unit.kind != "tool" or unit.runtime is None:
+            continue
+        mcp = unit.entrypoints.mcp if unit.entrypoints is not None else None
+        if mcp is None:
+            continue
+        commands.append(
+            f"uv run --directory {resolved} --package {unit.runtime.package_name} {mcp.binary}"
+        )
+    return commands

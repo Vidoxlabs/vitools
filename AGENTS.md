@@ -44,7 +44,8 @@ file: fix the authored source and re-run `uv run vitools sync`.
 4. Distributable packages (`packages/*` except `vitools-core`) declare only
    PyPI-resolvable dependencies — no `[tool.uv.sources]` workspace entries.
 5. `tool.version` in `vitool.toml` must equal `project.version` in the same
-   package's `pyproject.toml`; `runtime.git_ref` must be `<tool>-v<version>`.
+   package's `pyproject.toml`; for `uvx-git` tools `runtime.git_ref` must be
+   `<tool>-v<version>`.
 6. No symlinks anywhere in the tree; no secrets in any file (env vars only).
 7. Reserved values (`node`, `rust`, `uvx-pypi`, `npx`, `streamable-http`) are
    schema-valid but not implemented yet — do not use them in new manifests.

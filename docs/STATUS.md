@@ -333,7 +333,7 @@ round-2 done-rule.
 
 | Milestone | State | Last commit | What is left |
 | :-- | :-- | :-- | :-- |
-| R3-M1 proxy correctness (yt-md IP-block fix) | in progress (local gate green; CI pending) | `864057e` `0ca930e` `f970e2d` + docs commit on top (branch head at handoff per `git log`) | orchestrator merge + push; CI green; flip to done and add the CI run link |
+| R3-M1 proxy correctness (yt-md IP-block fix) | done (local gate green; CI run [52188185443](https://github.com/Vioxniv/vitools/actions/runs/52188185443) all 7 jobs success) | `f0b89a1` (branch head at handoff per `git log`) | none — recorded done per orchestrator |
 
 Delivered on branch `fp/m1` (cut from `feat/yt-md-proxy-rrt` at origin/main
 `d1eaf34`, includes merged PR #3): (1) `StickyWebshareProxyConfig` replaces
@@ -359,3 +359,34 @@ regression tests (612 total vs 545 baseline), each shown failing before its
 fix (captures in docs/decisions.md and the M1 report). Commits are local on
 `fp/m1`; never pushed. Full evidence: docs/decisions.md 2026-12-27 Round 3
 M1 entry.
+
+## Round 3 M2: yt-md resumable batch mode (branch `fp/m2`, worktree `vitools-fp-m2`)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| R3-M2 resumable batch mode (`yt-md batch`) | in progress (local gate green; CI pending) | `4848de7` `88eb0cf` `b782503` `6d6e83e` + this docs commit on top (branch head at handoff per `git log`) | orchestrator merge + push; CI green; flip to done and add the CI run link |
+
+Delivered on branch `fp/m2` (cut from `feat/yt-md-proxy-rrt` at `f0b89a1`,
+includes the completed M1 proxy-correctness work): `yt-md batch <source>` —
+CLI-only in M2 (no MCP tool; the MCP contract test still asserts exactly
+`yt_transcribe`/`yt_metadata`/`yt_doctor`). (1) Manifests: plain text (one URL
+or video ID per line, `#` comments/blank lines ignored), JSON (array of rows or
+object with a `videos`-style array), CSV (header with `url`/`video_id`);
+optional `ref_id`/`title`/`url`/`video_id`/`date_added` per row (RRT export
+shape), unknown extra columns ignored, malformed rows abort with the new
+`YT_BATCH_MANIFEST_INVALID` (exit 2) naming the row. (2) State file
+`.yt-md-batch-state.json` in the output dir (per-video pending/done+note/
+ip_blocked/failed+error, keyed by video ID, atomic mkstemp+`os.replace` writes
+after each video); re-running skips done videos whose note still exists and
+resumes the rest. (3) Stop on IP block: records `ip_blocked`, stops
+immediately, prints the exact resume command + per-IP/temporary reminder,
+exits 5; other domain errors record `failed` and processing continues.
+(4) Each processed video gets a fresh M1 sticky session (one shared
+Transcriber/resolver; M1 mints per transcribe() call); `--delay-seconds`
+default 1.0 slept between processed videos only. (5) Exit codes: 0 all
+done/skipped, 5 block stop, 2 usage/manifest/state, otherwise the first
+failed video's code; progress + summary on stderr. Everything proven offline
+(scripted transcriber seam, injected sleep, seeded session factory,
+`os.replace` spy) — zero YouTube calls. 37 new tests (649 total vs 612
+baseline), each shown failing before its fix. Full evidence: docs/decisions.md
+2026-12-27 Round 3 M2 entry. Commits are local on `fp/m2`; never pushed.

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Vioxniv/vitools/main/schemas/yt-md-note.schema.json",
+  "title": "yt-md Output Note YAML Frontmatter",
+  "description": "Validates the YAML frontmatter of Markdown notes produced by the yt-md pipeline (RFC Section 4.3). The sha256 field hashes everything after the closing frontmatter '---' (UTF-8, LF).",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "video_id",
+    "source_url",
+    "title",
+    "channel",
+    "upload_date",
+    "duration_seconds",
+    "duration_hms",
+    "extraction_tier",
+    "asr_model",
+    "language",
+    "source_language",
+    "is_translated",
+    "chapter_count",
+    "word_count",
+    "estimated_tokens",
+    "extracted_at_utc",
+    "content_trust",
+    "sha256"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "video_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{11}$" },
+    "source_url": { "type": "string", "format": "uri" },
+    "title": { "type": "string", "minLength": 1 },
+    "channel": { "type": "string", "minLength": 1 },
+    "upload_date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "duration_seconds": { "type": "integer", "minimum": 0 },
+    "duration_hms": { "type": "string", "pattern": "^[0-9]{2}:[0-9]{2}:[0-9]{2}$" },
+    "extraction_tier": {
+      "type": "string",
+      "enum": ["captions_manual", "captions_generated", "captions_translated", "asr_mlx_whisper", "asr_faster_whisper"]
+    },
+    "asr_model": { "type": ["string", "null"] },
+    "language": { "type": "string", "minLength": 1 },
+    "source_language": { "type": "string", "minLength": 1 },
+    "is_translated": { "type": "boolean" },
+    "chapter_count": { "type": "integer", "minimum": 0 },
+    "word_count": { "type": "integer", "minimum": 0 },
+    "estimated_tokens": { "type": "integer", "minimum": 0 },
+    "extracted_at_utc": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "content_trust": { "type": "string", "const": "untrusted_external" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

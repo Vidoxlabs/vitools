@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Vioxniv/vitools/main/schemas/vitool.schema.json",
+  "title": "ViTools Canonical Tool Manifest (vitool.toml)",
+  "type": "object",
+  "required": ["schema_version", "tool", "author", "runtime", "entrypoints", "permissions", "adapters"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "tool": {
+      "type": "object",
+      "required": ["name", "display_name", "version", "description", "license", "category"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 64 },
+        "display_name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "not": { "pattern": "^(Antigravity|Gemini|Claude|Cursor)\\b|\\b(Plugin|MCP)$" }
+        },
+        "version": { "type": "string", "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$" },
+        "short_description": { "type": "string", "maxLength": 125 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 1024 },
+        "license": { "type": "string", "const": "MIT" },
+        "category": { "type": "string" },
+        "keywords": { "type": "array", "items": { "type": "string" }, "maxItems": 16 },
+        "homepage": { "type": "string", "format": "uri" },
+        "repository": { "type": "string", "format": "uri" },
+        "logo": { "type": "string" },
+        "antigravity_logo": { "type": "string" },
+        "brand_color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "suggested_prompts": { "type": "array", "items": { "type": "string" }, "maxItems": 3 }
+      }
+    },
+    "author": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "url": { "type": "string", "format": "uri" }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "required": ["language", "package_name", "package_dir", "launch_strategy"],
+      "additionalProperties": false,
+      "properties": {
+        "language": { "type": "string", "enum": ["python", "node", "rust", "skills-only"] },
+        "requires_python": { "type": "string" },
+        "requires_node": { "type": "string" },
+        "package_name": { "type": "string" },
+        "package_dir": { "type": "string" },
+        "launch_strategy": { "type": "string", "enum": ["uvx-git", "uvx-pypi", "npx", "local-uv", "none"] },
+        "git_repo": { "type": "string", "format": "uri" },
+        "git_ref": { "type": "string" },
+        "system_dependencies": { "type": "object" },
+        "platforms": { "type": "object" }
+      }
+    },
+    "entrypoints": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cli": {
+          "type": "object",
+          "required": ["binary", "module"],
+          "additionalProperties": false,
+          "properties": {
+            "binary": { "type": "string" },
+            "module": { "type": "string" }
+          }
+        },
+        "mcp": {
+          "type": "object",
+          "required": ["server_name", "binary", "module", "transport"],
+          "additionalProperties": false,
+          "properties": {
+            "server_name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+            "binary": { "type": "string" },
+            "module": { "type": "string" },
+            "transport": { "type": "string", "enum": ["stdio", "streamable-http"] },
+            "startup_timeout_seconds": { "type": "integer", "minimum": 5, "default": 60 },
+            "timeout_seconds": { "type": "integer", "minimum": 10, "default": 300 },
+            "tools": { "type": "array", "items": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,44}$" } }
+          }
+        }
+      }
+    },
+    "permissions": {
+      "type": "object",
+      "required": ["network_outbound", "filesystem_read", "filesystem_write", "executes_subprocesses", "untrusted_output", "capabilities"],
+      "additionalProperties": false,
+      "properties": {
+        "network_outbound": { "type": "array", "items": { "type": "string" } },
+        "filesystem_read": { "type": "array", "items": { "type": "string" } },
+        "filesystem_write": { "type": "array", "items": { "type": "string" } },
+        "executes_subprocesses": { "type": "array", "items": { "type": "string" } },
+        "secrets_required": { "type": "array", "items": { "type": "string" } },
+        "secrets_optional": { "type": "array", "items": { "type": "string" } },
+        "env_optional": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Non-secret environment variables the tool reads (correction 23), e.g. YT_MD_WORKSPACE."
+        },
+        "untrusted_output": { "type": "boolean" },
+        "capabilities": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["Read", "Write", "Interactive"] }
+        }
+      }
+    },
+    "skills": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "path", "role"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 64 },
+          "path": { "type": "string" },
+          "role": { "type": "string", "enum": ["tool-usage", "domain-workflow", "meta-authoring"] }
+        }
+      }
+    },
+    "adapters": {
+      "type": "object",
+      "required": ["targets"],
+      "additionalProperties": false,
+      "properties": {
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["claude-code", "codex", "cursor", "mistral-vibe", "antigravity", "opencode", "agent-plugins", "skills-sh"]
+          }
+        }
+      }
+    }
+  }
+}

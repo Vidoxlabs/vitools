@@ -114,6 +114,12 @@ class YtDlpMediaExtractor:
             "no_warnings": True,
             "noplaylist": True,
             "js_runtimes": _js_runtimes_param(),
+            # Same hang class as the download (A2): bound each socket operation
+            # and the retry count. No overall deadline here — progress hooks do
+            # not fire during metadata-only extraction (recorded in
+            # docs/decisions.md).
+            "socket_timeout": DOWNLOAD_SOCKET_TIMEOUT_SECONDS,
+            "retries": DOWNLOAD_MAX_RETRIES,
         }
         try:
             with YoutubeDL(options) as ydl:

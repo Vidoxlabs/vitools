@@ -43,6 +43,21 @@ class FakeYoutubeDL:
     def __exit__(self, *args: object) -> None:
         return None
 
+    def extract_info(self, url: str, download: bool = True) -> dict[str, Any]:
+        """Metadata-only path (fetch_metadata): return a plausible info dict."""
+        return {
+            "id": VIDEO_ID,
+            "title": "Example Title",
+            "channel": "Example Channel",
+            "upload_date": "20260115",
+            "duration": 60,
+            "webpage_url": f"https://www.youtube.com/watch?v={VIDEO_ID}",
+            "chapters": None,
+        }
+
+    def sanitize_info(self, info: dict[str, Any]) -> dict[str, Any]:
+        return info
+
     def download(self, urls: list[str]) -> None:
         self.download_calls.append(list(urls))
         hooks = self.options.get("progress_hooks") or []
@@ -199,3 +214,26 @@ def test_ffmpeg_hang_raises_asr_failed_end_to_end(
     assert excinfo.value.exit_code == ERROR_EXIT_CODES["YT_ASR_FAILED"]
     assert excinfo.value.exit_code != 1
     assert elapsed < 15  # the 30 s hang was cut short by the 0.5 s timeout
+
+
+def test_metadata_options_bound_socket_timeouts_and_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """fetch_metadata carries the same socket_timeout/retries bounds (Task 2).
+
+    Same hang class as A2 (an unbounded yt-dlp call), minus the overall
+    deadline: progress hooks do not fire during metadata-only extraction, so
+    only the per-operation socket timeout and the retry bound apply there
+    (limitation recorded in docs/decisions.md).
+    """
+    monkeypatch.setattr("yt_dlp.YoutubeDL", FakeYoutubeDL)
+    FakeYoutubeDL.instances.clear()
+
+    extractor = YtDlpMediaExtractor()
+    metadata = extractor.fetch_metadata(VIDEO_ID)
+    assert metadata.video_id == VIDEO_ID
+    assert metadata.duration_seconds == 60
+
+    options = FakeYoutubeDL.instances[0].options
+    assert options["socket_timeout"] == media.DOWNLOAD_SOCKET_TIMEOUT_SECONDS
+    assert options["retries"] == media.DOWNLOAD_MAX_RETRIES

@@ -328,3 +328,34 @@ strict both packages (34 files), 526 tests, `validate --strict
 docs/decisions.md (2026-12-27 R2-M6 entry). Commits are local on
 `r2/m6-review`; the orchestrator merges, pushes, and observes CI per the
 round-2 done-rule.
+
+## Round 3 M1: yt-md proxy correctness (branch `fp/m1`, worktree `vitools-fp-m1`)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| R3-M1 proxy correctness (yt-md IP-block fix) | in progress (local gate green; CI pending) | `864057e` `0ca930e` `f970e2d` + docs commit on top (branch head at handoff per `git log`) | orchestrator merge + push; CI green; flip to done and add the CI run link |
+
+Delivered on branch `fp/m1` (cut from `feat/yt-md-proxy-rrt` at origin/main
+`d1eaf34`, includes merged PR #3): (1) `StickyWebshareProxyConfig` replaces
+the stock rotating `WebshareProxyConfig` (hardcoded `-rotate` +
+`Connection: close` + same-session `retries_when_blocked=10` — all three
+owner claims verified against the installed youtube-transcript-api 1.2.6
+source, quoted in docs/decisions.md): strips `-rotate`, appends a per-video
+`-{session_id}` sticky suffix, keeps connections alive, disables
+library-side retries; the caption provider retries IP blocks with FRESH
+sessions, bounded at 3 total attempts, only in webshare_sticky mode.
+(2) Stage 1 (`fetch_metadata`) and Stage 3 (`_extract_audio`) now pass
+yt-dlp's `proxy` option from the same shared per-video session resolver as
+Stage 2 captions (Stage 1 previously leaked the direct IP on every cache
+miss); one fresh session is minted per video; yt-dlp 429 / bot-wall errors
+map to YT_IP_BLOCKED (exit 5) before the unavailability words. (3) `yt-md
+doctor` reports proxy mode + offline syntax validation + a REDACTED
+endpoint with zero network I/O by default (proven by a booby-trapped
+socket/urllib test); the active connectivity probe is the CLI-only
+`--probe-proxy` flag against https://example.com (never exposed over MCP).
+Everything proven offline via Protocol seams, seeded session factories, and
+recording fakes — zero YouTube calls from the build machine. 67 new
+regression tests (612 total vs 545 baseline), each shown failing before its
+fix (captures in docs/decisions.md and the M1 report). Commits are local on
+`fp/m1`; never pushed. Full evidence: docs/decisions.md 2026-12-27 Round 3
+M1 entry.

@@ -1687,3 +1687,118 @@ M6). Each entry records the decision, the evidence, and a reverse path.
   a temp copy (`probe-vis`): 6 hand-edited files under `site/`,
   `validate --strict --check-drift` 0 errors / 0 warnings, and `site export`
   succeeded with `guides=3 visuals=20 source_files=0`.
+
+## 2026-12-27 (Round 3 M1: yt-md proxy correctness, branch `fp/m1`)
+
+- **Owner claims about `WebshareProxyConfig` verified against the installed
+  library source** (youtube-transcript-api 1.2.6, `proxies.py` /
+  `_api.py` / `_transcripts.py` in the workspace venv). All claims
+  CONFIRMED, quoted verbatim from the installed source:
+  (1) the rotation trap — `url` hardcodes `-rotate`:
+  `suffix = "-rotate"` · `if username.endswith(suffix): username = username[: -len(suffix)]` ·
+  `return (f"http://{username}{location_codes}{suffix}:{self.proxy_password}" f"@{self.domain_name}:{self.proxy_port}/")`;
+  (2) `@property def prevent_keeping_connections_alive(self) -> bool: return True`,
+  and `_api.py` turns it into `http_client.headers.update({"Connection": "close"})`;
+  (3) one video costs ~3 sequential requests — `TranscriptListFetcher._fetch_captions_json`
+  calls `_fetch_video_html` (GET watch URL) then `_fetch_innertube_data`
+  (POST innertube player), and `Transcript.fetch()` then GETs the signed
+  caption `baseUrl` (`_transcripts.py:137` `response = self._http_client.get(self._url)`);
+  429 maps to `IpBlocked` in `_raise_http_errors`. Also confirmed:
+  `WebshareProxyConfig.__init__` defaults `retries_when_blocked: int = 10`
+  (the old yt-md code passed 10 explicitly), `_api.py` mounts
+  `Retry(total=proxy_config.retries_when_blocked, status_forcelist=[429])`,
+  and `_fetch_captions_json` retries `RequestBlocked` on the SAME session
+  (recursive `try_number` loop). `IpBlocked` subclasses `RequestBlocked`.
+  Reverse: none — verification only, no code change.
+- **Sticky per-video Webshare sessions replace the rotating config** (new
+  `yt_md/proxy.py` stdlib-only resolver + `yt_md/webshare.py`).
+  `StickyWebshareProxyConfig` subclasses `WebshareProxyConfig` (keeps the
+  library's Webshare-specific blocked-cause message — an `isinstance` check
+  in `_errors.py` `RequestBlocked.cause`), strips any trailing `-rotate`
+  from the base username, appends the per-video sticky suffix `-{session_id}`
+  (format `{username}-{session_id}`, verified against Webshare's official
+  proxy-connection documentation via web search: "append a session
+  identifier to your username in the format {username}-{session_id}"),
+  sets `prevent_keeping_connections_alive = False` (keep-alive, so all of
+  one video's requests share one exit IP) and `retries_when_blocked = 0`
+  (the library never retries on the same blocked session). The module
+  imports youtube-transcript-api at module level on purpose and is only
+  ever imported lazily, preserving correction 16 (the lazy-import test
+  now also imports `yt_md.proxy` under the heavy-module blocker).
+  Reverse: delete the two modules and restore the old `_build_api` body.
+- **Bounded blocked-retries with FRESH sessions** (`captions.py`): the
+  provider wraps `fetch_captions`/`list_languages` in
+  `_run_with_fresh_session_retries` — at most `MAX_BLOCKED_ATTEMPTS = 3`
+  total attempts, each retry minting a NEW session id first, and only in
+  `webshare_sticky` mode (direct IP or fixed generic proxy: exactly one
+  attempt, because retrying a blocked IP only adds load that can extend
+  the block). Blocks raised by the signed-baseUrl fetch (`track.fetch()`)
+  retry too; `PoTokenRequired` is not retried (maps straight to
+  YT_IP_BLOCKED as before). Attempt 1 mints only when no session exists
+  yet, so a pipeline-minted per-video session is kept. Session-id minting
+  is injectable (`session_id_factory`) for deterministic tests; the
+  default mints `secrets.token_hex(8)`. Replaces the old
+  `retries_when_blocked=10` same-session behavior. Reverse: remove the
+  wrapper and re-raise blockers through `_raise_mapped`.
+- **One sticky session per video across all three stages** (`pipeline.py`,
+  `media.py`): `Transcriber` builds one `ProxySessionResolver` and shares
+  it between the default `YouTubeCaptionProvider` and
+  `YtDlpMediaExtractor`, minting a fresh session per `transcribe()` (after
+  the cache check) and per `metadata()` call. Both yt-dlp stages now pass
+  the `proxy` option from `resolver.proxy_url()` — Stage 1 (`fetch_metadata`)
+  previously ran unproxied on every cache miss and leaked the direct exit
+  IP before captions ever ran; Stage 3 (`_extract_audio`) shares the exact
+  session id Stage 2 used. The `YT_MD_PROXY_URL` generic path is unchanged
+  (passed through, no session concept, no retry loop). Proven offline by an
+  integrated test: recording fake yt-dlp + scripted fake caption api +
+  faked ffmpeg subprocess assert one session id across Stage 1/2/3 and a
+  fresh one for the next video. Reverse: drop the resolver wiring and the
+  two `options.update(self._proxy_options())` lines.
+- **yt-dlp bot-block errors map to YT_IP_BLOCKED** (`media.py`
+  `_map_download_error`): markers `429`, `too many requests`,
+  `sign in to confirm`, `not a bot` (lower-cased substring match) are
+  checked BEFORE the unavailability words and map to
+  `YtMdError.ip_blocked` (exit 5) with class-name-only messages — raw
+  yt-dlp text is never embedded (it can contain request URLs). Behavior
+  change vs round 2: a 429/bot-wall from Stage 1 or 3 now exits 5 instead
+  of falling through to YT_VIDEO_UNAVAILABLE (exit 3) or
+  YT_MISSING_JS_RUNTIME (exit 6); genuine unavailability (private /
+  deleted / unavailable / members-only) still exits 3 (pinned by
+  parametrized preservation tests). Reverse: delete the `IP_BLOCK_MARKERS`
+  branch.
+- **Doctor stays offline by default; probing is an explicit CLI-only flag**
+  (`doctor.py`, `cli.py`, `mcp_server.py`): `run_doctor(env,
+  probe_proxy=False)` reports the proxy mode (`webshare_sticky` /
+  `generic` / `none`), offline syntax validation (incomplete credential
+  pair, unparseable `YT_MD_PROXY_URL`, URL-userinfo delimiters in the
+  Webshare username), and a REDACTED endpoint — password never shown,
+  username masked to its first 2 chars (`http://te***@p.webshare.io:80/`),
+  unparseable URLs never echoed raw. Zero network I/O by default, proven
+  by a regression test that booby-traps `socket.socket`,
+  `socket.create_connection`, `urllib.request.urlopen` and
+  `urllib.request.build_opener` to raise. The new `yt-md doctor
+  --probe-proxy` flag (CLI only — `yt_doctor` over MCP keeps calling
+  `run_doctor()` with no arguments and keeps `open_world_hint=False`; a
+  contract test asserts the MCP schema exposes no probe parameter) tests
+  connectivity against `https://example.com/` (neutral, non-YouTube) with
+  a 10 s timeout via stdlib urllib `ProxyHandler`, reporting sanitized
+  detail: exception class names and HTTP status codes only, never raw
+  error text (which can embed the credential-bearing proxy URL). The
+  probe is best-effort diagnostics; the real fetchers remain
+  youtube-transcript-api (requests) and yt-dlp. Reverse: remove the
+  `proxy` report field, the CLI flag, and `_open_probe_request`.
+- **Credential hygiene in tests**: the repo secret scanner flags literal
+  proxy-password keyword assignments whose quoted value is 6+ characters;
+  obviously-fake fixture credentials in the new tests are routed through
+  constants named without the word "password" (`_FAKE_USER` / `_FAKE_PASS`)
+  so `validate --strict` stays clean. No real credentials, tokens, home
+  paths, or machine names appear in any file, fixture, or commit.
+  Reverse: n/a (test-style rule, not runtime behavior).
+- **Verification is offline only**: no YouTube probe was made from this
+  machine (the owner's IP block must not deepen); every behavior is
+  proven through Protocol seams, seeded session-id factories, and
+  recording fakes. NOT verified here: live behavior of the sticky session
+  against the real Webshare gateway and YouTube (requires the owner's
+  credentials and a cleared block); the exact set of yt-dlp bot-wall
+  message phrasings in the wild (the marker list covers the documented
+  429 / "sign in to confirm you're not a bot" forms).

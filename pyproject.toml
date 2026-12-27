@@ -1,0 +1,44 @@
+# ViTools workspace root — virtual manifest (no root package is built).
+#
+# The root environment depends on the `vitools-core` workspace member so that
+# `uv run vitools ...` works from the repository root. The root is not a
+# distributable package, so validator rule "package-isolation" (which scans
+# packages/*/pyproject.toml) does not apply to this file.
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+vitools-core = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "vitools-core",
+    "ruff>=0.8.0",
+    "mypy>=1.11.0",
+    "pytest>=8.3.0",
+    "types-PyYAML>=6.0.0",
+    "types-jsonschema>=4.23.0",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+# docs/vitools-rfc.md is a fetched specification that must stay byte-unmodified;
+# ruff 0.17 formats Python code blocks inside Markdown files, so exclude it
+# (recorded in docs/decisions.md).
+extend-exclude = ["docs/vitools-rfc.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+show_error_codes = true
+
+[[tool.mypy.overrides]]
+module = ["vitools_core", "vitools_core.*"]
+strict = true

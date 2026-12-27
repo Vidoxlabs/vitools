@@ -1,0 +1,25 @@
+# ViTools marketplace catalog — AUTHORED source of truth.
+# `vitools sync` (M2) reads these values to generate every marketplace
+# catalog and client config; never hardcode them in templates.
+schema_version = "1.0"
+
+[marketplace]
+name = "vitools"
+display_name = "ViTools"
+description = "Multi-harness agent plugins, MCP servers, and portable Agent Skills built from one authored core."
+version = "0.1.0"
+repository = "https://github.com/Vioxniv/vitools"
+enabled_harnesses = [
+  "claude-code",
+  "codex",
+  "cursor",
+  "mistral-vibe",
+  "antigravity",
+  "opencode",
+  "agent-plugins",
+  "skills-sh",
+]
+
+[owner]
+name = "Vioxniv"
+url = "https://github.com/Vioxniv"

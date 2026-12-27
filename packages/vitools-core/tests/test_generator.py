@@ -21,7 +21,9 @@ from conftest import (
     make_skill,
     make_tool,
     make_valid_repo,
+    skill_markdown,
     tool_toml,
+    write_file,
 )
 from vitools_core.adapters import ADAPTERS
 from vitools_core.adapters.cursor import deeplink_config_json
@@ -34,6 +36,7 @@ from vitools_core.generator import (
     sync,
 )
 from vitools_core.manifest import load_catalog, load_units
+from vitools_core.png import brand_tile_png_bytes, parse_brand_color
 
 GOLDEN_ROOT = Path(__file__).parent / "fixtures" / "golden"
 
@@ -730,3 +733,42 @@ def test_removing_all_skills_unships_the_bundle(tmp_path: Path) -> None:
     assert not (root / "plugins/empty-bundle").exists(), "bundle dir should be removed"
     # The tool's files are untouched.
     assert (root / "plugins/demo-tool/plugin.json").is_file()
+
+
+# ---------------------------------------------------------------------------
+# Round-2 M6 review finding: manifest-declared read paths must be contained
+# ---------------------------------------------------------------------------
+
+
+def test_sync_refuses_skill_path_outside_the_repo(tmp_path: Path) -> None:
+    """Round-2 M6 review finding: a resolvable '../outside' [[skills]] path
+    passed validate green while sync vendored files from OUTSIDE the repository
+    into committed generated output (demonstrated live in the M6 session).
+    sync must refuse it (fail closed), not vendor it."""
+    root = tmp_path / "repo"
+    make_valid_repo(root)
+    make_tool(root, "demo-tool", skills=[("demo-skill", "../outside/demo-skill", "tool-usage")])
+    write_file(tmp_path / "outside" / "demo-skill" / "SKILL.md", skill_markdown("demo-skill"))
+    with pytest.raises(GenerationError, match="escapes"):
+        sync(root)
+
+
+def test_icon_logo_outside_the_package_dir_is_refused(tmp_path: Path) -> None:
+    """Round-2 M6 review finding: a declared logo is read from
+    ``package_dir / logo`` with no containment check, so '../x.png' read outside
+    the package. The generator must refuse it (fail closed)."""
+    root = make_golden_repo(tmp_path)
+    # A compliant PNG one level above the package dir (inside the repo, but
+    # outside the package the manifest belongs to).
+    (root / "packages" / "outside-logo.png").write_bytes(
+        brand_tile_png_bytes(512, parse_brand_color("#1A2B3C"))
+    )
+    manifest = root / "packages" / "demo-tool" / "vitool.toml"
+    text = manifest.read_text(encoding="utf-8")
+    assert 'logo = "assets/logo.png"' in text
+    manifest.write_text(
+        text.replace('logo = "assets/logo.png"', 'logo = "../outside-logo.png"'),
+        encoding="utf-8",
+    )
+    with pytest.raises(GenerationError, match="escapes"):
+        sync(root)

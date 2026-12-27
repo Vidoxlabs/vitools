@@ -327,6 +327,27 @@ def resolve_root(root: Path | None = None) -> Path:
     return (root if root is not None else Path.cwd()).resolve()
 
 
+def path_stays_inside(base: Path, rel_path: str) -> bool:
+    """True when a manifest-declared path is relative, has no ``..`` part, and
+    resolves inside ``base`` (symlinks resolved).
+
+    Round-2 M6 review finding: manifest-declared READ paths (the [[skills]]
+    ``path`` and the tool ``logo``) were not containment-checked, so a
+    resolvable ``../outside`` path passed ``vitools validate`` green while
+    ``vitools sync`` vendored files from outside the repository into committed
+    generated output (demonstrated live in the M6 session). The rule mirrors
+    the yt-md output-path rule (correction 24): relative, no ``..``, contained.
+    """
+    candidate = Path(rel_path)
+    if candidate.is_absolute() or ".." in candidate.parts:
+        return False
+    try:
+        (base / candidate).resolve().relative_to(base.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def _load_toml(path: Path) -> dict[str, Any]:
     """Parse one TOML file; any read/parse failure is a ManifestError.
 
@@ -510,16 +531,38 @@ def _parse_skill_doc(dir_name: str, path: Path) -> SkillDoc:
 
 
 def discover_skills(root: Path | None = None) -> list[SkillDoc]:
-    """Discover every ``skills/*/SKILL.md`` under ``root``, sorted by folder name."""
+    """Discover every ``skills/*/SKILL.md`` under ``root``, sorted by folder name.
+
+    Round-2 M6 review finding: an unreadable skill file or directory (chmod
+    000) previously raised a raw ``PermissionError`` out of ``run_validation``,
+    crashing ``vitools validate`` with a traceback. Each child is now read
+    under an OSError guard: an unreadable entry becomes a SkillDoc whose
+    ``error`` field names the problem, which the validator reports as a
+    finding like every other structurally unusable skill doc.
+    """
     resolved = resolve_root(root)
     skills_dir = resolved / "skills"
     if not skills_dir.is_dir():
         return []
     docs: list[SkillDoc] = []
     for child in sorted(skills_dir.iterdir()):
-        if not child.is_dir() or child.is_symlink():
-            continue
-        skill_file = child / "SKILL.md"
-        if skill_file.is_file():
-            docs.append(_parse_skill_doc(child.name, skill_file))
+        try:
+            if not child.is_dir() or child.is_symlink():
+                continue
+            skill_file = child / "SKILL.md"
+            if skill_file.is_file():
+                docs.append(_parse_skill_doc(child.name, skill_file))
+        except OSError as exc:
+            docs.append(
+                SkillDoc(
+                    child.name,
+                    child / "SKILL.md",
+                    b"",
+                    "",
+                    None,
+                    "",
+                    0,
+                    f"unreadable skill entry: {exc}",
+                )
+            )
     return docs

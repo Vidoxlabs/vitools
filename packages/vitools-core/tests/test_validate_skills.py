@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from conftest import (
     make_base,
     make_bundle,
@@ -11,6 +12,7 @@ from conftest import (
     make_tool,
     make_valid_repo,
     skill_markdown,
+    write_file,
 )
 from vitools_core.validator import ValidationReport, run_validation
 
@@ -183,3 +185,64 @@ def test_claimed_path_that_does_not_exist(tmp_path: Path) -> None:
     assert _rules(report) == ["ownership"]
     assert "ghost-skill" in report.findings[0].message
     assert "does not exist" in report.findings[0].message
+
+
+def test_unreadable_skill_file_is_a_finding_not_a_crash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round-2 M6 review finding: an unreadable SKILL.md must surface as a
+    finding, never as a raw PermissionError traceback out of validate
+    (demonstrated live with chmod 000 in the M6 review session)."""
+    make_valid_repo(tmp_path)
+    target = (tmp_path / "skills" / "demo-skill" / "SKILL.md").resolve()
+    real_read_bytes = Path.read_bytes
+
+    def fake_read_bytes(self: Path) -> bytes:
+        if self.resolve() == target:
+            raise PermissionError("simulated unreadable SKILL.md")
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", fake_read_bytes)
+    report = run_validation(tmp_path)  # must not raise
+    assert _rules(report) == ["skill-frontmatter"]
+    assert "unreadable" in report.findings[0].message
+
+
+def test_unreadable_skill_dir_is_a_finding_not_a_crash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round-2 M6 review finding: a skill path that cannot be stat'ed must not
+    crash validate — discover_skills, the ownership existence check, and the
+    secret scan all stat it (demonstrated live with chmod 000 on the dir)."""
+    make_valid_repo(tmp_path)
+    skill_dir = (tmp_path / "skills" / "demo-skill").resolve()
+    real_is_file = Path.is_file
+
+    def fake_is_file(self: Path) -> bool:
+        if self.name == "SKILL.md" and self.parent.resolve() == skill_dir:
+            raise PermissionError("simulated unreadable skill dir")
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", fake_is_file)
+    report = run_validation(tmp_path)  # must not raise
+    assert report.findings
+    assert any(
+        "unreadable" in finding.message or "could not complete" in finding.message
+        for finding in report.findings
+    )
+
+
+def test_claimed_path_escaping_the_repo_is_rejected(tmp_path: Path) -> None:
+    """Round-2 M6 review finding: a [[skills]] path must stay inside the repo.
+    Before the fix a resolvable '../outside/...' claim passed validate green
+    (exit 0) while sync vendored the outside files into committed output."""
+    root = tmp_path / "repo"
+    make_base(root)
+    make_tool(root, "demo-tool", skills=[("demo-skill", "../outside/demo-skill", "tool-usage")])
+    write_file(tmp_path / "outside" / "demo-skill" / "SKILL.md", skill_markdown("demo-skill"))
+    report = run_validation(root)  # must not raise
+    assert _rules(report) == ["ownership"]
+    finding = report.findings[0]
+    assert finding.path == "packages/demo-tool/vitool.toml"
+    assert finding.severity == "error"
+    assert "escapes" in finding.message

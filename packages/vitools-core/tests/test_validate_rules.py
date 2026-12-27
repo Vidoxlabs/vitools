@@ -93,6 +93,23 @@ def test_missing_pyproject(tmp_path: Path) -> None:
     assert "no pyproject.toml" in report.findings[0].message
 
 
+def test_malformed_pyproject_is_a_finding_not_a_crash(tmp_path: Path) -> None:
+    """Round-2 M6 review finding: a malformed pyproject.toml must surface as a
+    clean finding, never as a raw TOMLDecodeError traceback out of validate
+    (the same class round-2 Task 2 fixed for manifest loading, pattern c)."""
+    make_valid_repo(tmp_path)
+    write_file(
+        tmp_path / "packages" / "demo-tool" / "pyproject.toml",
+        "this is not valid TOML [[[\n",
+    )
+    report = run_validation(tmp_path)  # must not raise
+    assert "version-agreement" in _rules(report)
+    finding = next(f for f in report.findings if f.rule == "version-agreement")
+    assert finding.path == "packages/demo-tool/pyproject.toml"
+    assert finding.severity == "error"
+    assert "parse" in finding.message
+
+
 # --- rule: package-isolation ------------------------------------------------
 
 
@@ -124,6 +141,24 @@ def test_vitools_core_is_exempt_from_isolation(tmp_path: Path) -> None:
     )
     report = run_validation(tmp_path)
     assert "package-isolation" not in _rules(report)
+
+
+def test_malformed_pyproject_in_scanned_package_is_a_finding_not_a_crash(
+    tmp_path: Path,
+) -> None:
+    """Round-2 M6 review finding: the package-isolation scan reads every
+    packages/*/pyproject.toml; a malformed one must be a finding, not a crash."""
+    make_valid_repo(tmp_path)
+    write_file(
+        tmp_path / "packages" / "extra-pkg" / "pyproject.toml",
+        "this is not valid TOML [[[\n",
+    )
+    report = run_validation(tmp_path)  # must not raise
+    assert _rules(report) == ["package-isolation"]
+    finding = report.findings[0]
+    assert finding.path == "packages/extra-pkg/pyproject.toml"
+    assert finding.severity == "error"
+    assert "parse" in finding.message
 
 
 # --- rule: symlink ----------------------------------------------------------

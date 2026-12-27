@@ -22,10 +22,10 @@ from __future__ import annotations
 
 import re
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from vitools_core.manifest import (
     SCHEMA_NAMES,
@@ -36,6 +36,7 @@ from vitools_core.manifest import (
     discover_skills,
     load_catalog,
     load_units,
+    path_stays_inside,
     resolve_root,
 )
 
@@ -165,6 +166,44 @@ def _rel(root: Path, path: Path) -> str:
         return path.as_posix()
 
 
+def _load_pyproject(
+    pyproject: Path, rel: str, rule: str, report: ValidationReport
+) -> dict[str, Any] | None:
+    """Parse one pyproject.toml; a read/parse failure is a FINDING, never a crash.
+
+    Round-2 M6 review finding: the direct ``tomllib.load`` calls in
+    ``_check_versions``/``_check_package_isolation`` previously let a raw
+    ``TOMLDecodeError`` (or ``OSError``) escape ``run_validation``, crashing
+    ``vitools validate`` with a traceback instead of a clean finding — the same
+    class round-2 Task 2 (pattern c) fixed for manifest loading in
+    ``manifest._load_toml``. Each check reports the failure under its own rule.
+    """
+    try:
+        with pyproject.open("rb") as handle:
+            return tomllib.load(handle)
+    except tomllib.TOMLDecodeError as exc:
+        report.findings.append(
+            Finding(
+                "error",
+                rule,
+                rel,
+                f"pyproject.toml does not parse: {exc}",
+                "fix the TOML syntax so the file parses, then re-run validate",
+            )
+        )
+    except OSError as exc:
+        report.findings.append(
+            Finding(
+                "error",
+                rule,
+                rel,
+                f"pyproject.toml is unreadable: {exc}",
+                "fix the file permissions so the file can be read",
+            )
+        )
+    return None
+
+
 def _walk(root: Path) -> Iterator[Path]:
     """Yield every entry under ``root`` without following symlinks.
 
@@ -195,11 +234,46 @@ def _is_allowlisted(rel_path: str, pattern_name: str) -> bool:
 
 
 def run_validation(root: Path | None = None, *, strict: bool = False) -> ValidationReport:
-    """Run every M1 validation rule against ``root`` and return the report."""
+    """Run every M1 validation rule against ``root`` and return the report.
+
+    Round-2 M6 review finding: an I/O error inside any check (an unreadable
+    SKILL.md, an unlistable directory, a malformed pyproject.toml) previously
+    escaped as a raw traceback, crashing ``vitools validate`` and ``vitools
+    check`` with a stack trace instead of a finding. Every check now runs
+    under an OSError guard that converts the failure into an error finding
+    naming the rule, so validate reports findings instead of crashing. Point
+    guards inside the checks (``_load_pyproject``, the skill-doc read, the
+    ownership existence check) still give the precise per-file finding when
+    they can; this guard is the safety net for every other stat/read.
+    """
     resolved = resolve_root(root)
     report = ValidationReport(root=resolved, strict=strict)
-    _check_catalog(resolved, report)
-    units, load_errors = load_units(resolved)
+
+    def guarded(rule: str, check: Callable[[], None]) -> None:
+        """Run one check; an I/O error becomes a finding, never a crash."""
+        try:
+            check()
+        except OSError as exc:
+            report.findings.append(
+                Finding(
+                    "error",
+                    rule,
+                    "<root>",
+                    f"check could not complete (unreadable file or directory): {exc}",
+                    "fix the file permissions or path, then re-run validate",
+                )
+            )
+
+    guarded("schema", lambda: _check_catalog(resolved, report))
+
+    units: list[Unit] = []
+    load_errors: list[ManifestError] = []
+
+    def load() -> None:
+        nonlocal units, load_errors
+        units, load_errors = load_units(resolved)
+
+    guarded("schema", load)
     report.units = units
     for error in load_errors:
         report.findings.append(
@@ -211,16 +285,25 @@ def run_validation(root: Path | None = None, *, strict: bool = False) -> Validat
                 "fix the manifest so it validates against its JSON Schema",
             )
         )
-    report.skills = discover_skills(resolved)
-    _check_versions(resolved, report)
-    _check_package_isolation(resolved, report)
-    _check_skills(resolved, report, strict)
-    _check_ownership(resolved, report)
-    _check_symlinks(resolved, report)
-    _check_secrets(resolved, report)
-    _check_git_refs(resolved, report)
-    _check_reserved(resolved, report, strict)
-    _check_schema_drift(resolved, report)
+
+    skills: list[SkillDoc] = []
+
+    def discover() -> None:
+        nonlocal skills
+        skills = discover_skills(resolved)
+
+    guarded("skill-frontmatter", discover)
+    report.skills = skills
+
+    guarded("version-agreement", lambda: _check_versions(resolved, report))
+    guarded("package-isolation", lambda: _check_package_isolation(resolved, report))
+    guarded("skill-frontmatter", lambda: _check_skills(resolved, report, strict))
+    guarded("ownership", lambda: _check_ownership(resolved, report))
+    guarded("symlink", lambda: _check_symlinks(resolved, report))
+    guarded("secret", lambda: _check_secrets(resolved, report))
+    guarded("git-ref", lambda: _check_git_refs(resolved, report))
+    guarded("reserved", lambda: _check_reserved(resolved, report, strict))
+    guarded("schema-drift", lambda: _check_schema_drift(resolved, report))
     return report
 
 
@@ -268,8 +351,9 @@ def _check_versions(root: Path, report: ValidationReport) -> None:
                 )
             )
             continue
-        with pyproject.open("rb") as handle:
-            data = tomllib.load(handle)
+        data = _load_pyproject(pyproject, rel, "version-agreement", report)
+        if data is None:
+            continue
         project = data.get("project")
         version = project.get("version") if isinstance(project, dict) else None
         if not isinstance(version, str):
@@ -305,8 +389,9 @@ def _check_package_isolation(root: Path, report: ValidationReport) -> None:
             # The maintainer CLI is a workspace member and may use workspace
             # sources; every other package must stay PyPI-resolvable.
             continue
-        with pyproject.open("rb") as handle:
-            data = tomllib.load(handle)
+        data = _load_pyproject(pyproject, _rel(root, pyproject), "package-isolation", report)
+        if data is None:
+            continue
         tool_table = data.get("tool")
         uv_table = tool_table.get("uv") if isinstance(tool_table, dict) else None
         sources = uv_table.get("sources") if isinstance(uv_table, dict) else None
@@ -330,14 +415,21 @@ def _check_skills(root: Path, report: ValidationReport, strict: bool) -> None:
     for doc in report.skills:
         rel = _rel(root, doc.path)
         if doc.error is not None:
+            # Round-2 M6: an unreadable file needs a permissions fix, not the
+            # frontmatter-shape hint (which fits structural errors only).
+            fix = (
+                "fix the file permissions so the skill doc can be read"
+                if doc.error.startswith("unreadable")
+                else "open the file with '---' on line 1 and close the frontmatter "
+                "with a second '---' line containing a YAML mapping"
+            )
             report.findings.append(
                 Finding(
                     "error",
                     "skill-frontmatter",
                     rel,
                     doc.error,
-                    "open the file with '---' on line 1 and close the frontmatter "
-                    "with a second '---' line containing a YAML mapping",
+                    fix,
                 )
             )
             continue
@@ -459,8 +551,39 @@ def _check_ownership(root: Path, report: ValidationReport) -> None:
             seen_slugs[unit.slug] = unit.kind
         for ref in unit.skills:
             claims.setdefault(ref.name, []).append((unit.slug, unit.kind))
+            if not path_stays_inside(root, ref.path):
+                # Round-2 M6 review finding: a resolvable '../outside' claim
+                # passed validate green while sync vendored outside files.
+                report.findings.append(
+                    Finding(
+                        "error",
+                        "ownership",
+                        rel,
+                        f"skill {ref.name!r} claims path {ref.path!r} which escapes the "
+                        "repository (skill paths must be relative, contain no '..', "
+                        "and stay inside the repo)",
+                        "fix the [[skills]] path to a skill folder inside the repository",
+                    )
+                )
+                continue
             skill_dir = root / ref.path
-            if not skill_dir.is_dir() or not (skill_dir / "SKILL.md").is_file():
+            try:
+                claim_exists = skill_dir.is_dir() and (skill_dir / "SKILL.md").is_file()
+            except OSError as exc:
+                # Round-2 M6: an unstat-able claimed path is a finding, not a
+                # crash (the per-check guard in run_validation is the net).
+                report.findings.append(
+                    Finding(
+                        "error",
+                        "ownership",
+                        rel,
+                        f"skill {ref.name!r} claims path {ref.path!r} which cannot be "
+                        f"checked (unreadable): {exc}",
+                        "fix the permissions or the [[skills]] path",
+                    )
+                )
+                continue
+            if not claim_exists:
                 report.findings.append(
                     Finding(
                         "error",

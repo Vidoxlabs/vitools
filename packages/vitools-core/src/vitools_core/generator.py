@@ -37,6 +37,7 @@ from vitools_core.manifest import (
     Unit,
     load_catalog,
     load_units,
+    path_stays_inside,
     resolve_root,
 )
 from vitools_core.png import (
@@ -238,6 +239,15 @@ def _unit_icon_bytes(unit: Unit, logo: str | None, brand_color: str | None) -> b
         raise GenerationError(
             f"unit {unit.slug!r} declares logo {logo!r} but has no package directory"
         )
+    if not path_stays_inside(unit.package_dir, logo):
+        # Round-2 M6 review finding: fail closed — the logo is read from
+        # package_dir / logo, so an escaping path would read outside the package.
+        raise GenerationError(
+            f"unit {unit.slug!r} logo {logo!r} escapes the package directory "
+            f"{unit.package_dir}; refusing to read it (fix: correct the manifest's "
+            "logo path — it must be relative, contain no '..', and stay inside the "
+            "package)"
+        )
     source = unit.package_dir / logo
     try:
         data = source.read_bytes()
@@ -334,6 +344,15 @@ def vendored_files(root: Path, unit: Unit) -> dict[PurePosixPath, bytes]:
     """
     files: dict[PurePosixPath, bytes] = {}
     for ref in unit.skills:
+        if not path_stays_inside(root, ref.path):
+            # Round-2 M6 review finding: fail closed — never vendor files from
+            # outside the repository, even when validate was not run first.
+            raise GenerationError(
+                f"unit {unit.slug!r} skill {ref.name!r} claims path {ref.path!r} which "
+                "escapes the repository; refusing to vendor files from outside the "
+                "repo (fix: correct the [[skills]] path in the manifest — paths must "
+                "be relative, contain no '..', and stay inside the repo)"
+            )
         src_dir = root / ref.path
         if not src_dir.is_dir():
             continue

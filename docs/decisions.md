@@ -234,3 +234,99 @@ build prompt, checked by the owner on 2026-12-26 unless noted):
   300 s timeout, exiting with the same code; its docstring notes the M2 drift
   and M3 smoke gates. `scripts/verify_release_tag.py` resolves the repo root
   from its own location, not the cwd.
+
+## 2026-12-26 (M2, branch `m2/generator`)
+
+- **Adapter architecture (binding protocol implemented).** Each harness is one
+  module under `packages/vitools-core/src/vitools_core/adapters/` exposing a
+  module-level `id: str` and three pure functions (`plugin_files`,
+  `catalog_files`, `standalone_files`) returning
+  `dict[PurePosixPath, bytes]` of repo-root-relative paths. The registry
+  `ADAPTERS: dict[str, HarnessAdapter]` maps id -> module. This matches the
+  build-prompt intent ("registry dict mapping adapter id -> module", "adapters
+  are pure functions") and is verified under `mypy --strict`: mypy checks
+  module-attribute access against the `HarnessAdapter` Protocol (modules do not
+  bind `self`, so the functions take the explicit arguments). Two
+  infrastructure modules exist beyond the eight harness modules: `common.py`
+  (shared pure helpers: launch command, timeout mappings, target resolution,
+  deterministic JSON/TOML serialization) and `__init__.py` (Protocol +
+  registry). Reverse: collapse `common.py` into the adapter that needs it most.
+- **JSON key order = fixed insertion order, not `sort_keys`.** Adapters build
+  dicts in a deliberate key order (e.g. `$schema` first); `json.dumps(indent=2,
+  ensure_ascii=False)` preserves it. Chosen over `sort_keys` so output matches
+  the RFC §2.3 examples' key order. Determinism is tested (sync twice =
+  identical bytes). Reverse: switch `json_bytes` to `sort_keys=True` and
+  regenerate golden files.
+- **Author `email` is never copied into generated files.** Only `name` and
+  optional `url` are emitted, so no personal email address is written into
+  committed artifacts (hard limit 2). Reverse: add `email` to
+  `author_object()` if the owner wants it published.
+- **Root-envelope extensions are included only when the harness is targeted.**
+  `ai.mistral.vibe` (mistral-vibe), `com.openai` (codex), and
+  `com.google.antigravity` (antigravity) appear in the root `plugin.json` only
+  when that harness is in the unit's effective targets, respecting the targets
+  rule uniformly. The root envelope itself is emitted when `agent-plugins` OR
+  `mistral-vibe` is targeted (RFC 1.3). Reverse: emit all extensions always.
+- **`com.google.antigravity` root extension is an empty object**, matching the
+  RFC §2.3 example; Antigravity reads `.antigravity-plugin/plugin.json` first,
+  so the root extension carries no fields. Reverse: populate it.
+- **Vibe standalone `[[mcp_servers]]` `name` uses the manifest `server_name`.**
+  The RFC §2.3 example showed an underscored name (`yt_md`); we use the
+  manifest's `server_name` (the single source of truth, consistent with every
+  other harness's server key). The exact Vibe server-naming expectation is
+  **not verified** against a live client. Reverse: switch to
+  `slug.replace("-", "_")`.
+- **OpenCode timeout mapping (correction 3):** `startup` and `catalog` both =
+  `startup_timeout_seconds * 1000`; `execution` = `timeout_seconds * 1000`.
+  Reverse: change `opencode_timeout()`.
+- **Antigravity `mcp_config.json` sits at the plugin root**
+  (`plugins/<slug>/mcp_config.json`), per the RFC §2.1 file tree and §1.2
+  ("Bundled Plugin MCP File: mcp_config.json"), not inside
+  `.antigravity-plugin/`. Reverse: move it under `.antigravity-plugin/`.
+- **Per-plugin dot-file manifests are inferences, not verified schemas.** The
+  exact field sets of `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`,
+  and `.cursor-plugin/plugin.json` are reasonable inferences from the RFC
+  (which gives no exact example for them); they are **not validated** against
+  the live client schemas. The Agent Plugins root `plugin.json`/`mcp.json`,
+  Antigravity `plugin.json`/`mcp_config.json`, marketplaces, standalone configs,
+  `skills.sh.json`, and the Cursor deeplink follow RFC §2.3 examples as adjusted
+  by corrections 1-10. Reverse: validate against live client schemas when
+  available and adjust.
+- **Bundled schema refresh is part of the generated set.** `sync` writes
+  `packages/vitools-core/src/vitools_core/schemas/*.json` from the root
+  `schemas/` (M1 decision: root is authored, bundled copies are generated).
+  These paths are included in the generator's desired-file set so
+  `--check-drift` covers them; the M1 `schema-drift` validator rule (which reads
+  the installed package via `importlib.resources`) independently guards the same
+  invariant. Bundled schema copies are EXCLUDED from the golden-file comparison
+  (they duplicate the committed root schemas and are guarded by
+  `schema-drift`). Reverse: drop them from `compute_all_files`.
+- **Stale-file model (correction 28).** Generated folders scanned for
+  unknown/stale files: `plugins/`, `adapters/configs/`, `.claude-plugin/`,
+  `.cursor-plugin/`, `.agents/plugins/`, plus the root file `skills.sh.json`.
+  A file on disk that is not in the current desired set is STALE (removed) if it
+  is listed in a previous `plugins/*/.generated.sha256`, is a
+  `.generated.sha256` itself, or matches a generator-listed path (the union of
+  each adapter's declared `CATALOG_PATHS`/`STANDALONE_PATHS` plus core paths
+  such as `docs/catalog.md`); otherwise it is UNKNOWN and `sync` stops, naming
+  the file, exiting 1, and deleting nothing. `docs/catalog.md` lives in the
+  authored `docs/` tree and is always regenerated, so `docs/` is not scanned for
+  unknown files. Reverse: tighten/loosen the recognized-path set.
+- **Golden files are organized by owner.** `tests/fixtures/golden/<owner>/`
+  where `<owner>` is a harness id or `core` (generator-core files: vendored
+  skills/assets, per-bundle `README.md` and `.generated.sha256`,
+  `docs/catalog.md`). `conftest.collect_golden_files()` is shared by the
+  regeneration script (`tests/regenerate_golden.py`) and the comparison test so
+  they cannot disagree about layout. Reverse: reorganize by top-level directory.
+- **Correction 22 landed:** `validate --check-drift` recomputes all generated
+  output in memory and exits 1 naming each drifted/unexpected file; added to
+  `.github/workflows/ci.yml`.
+- **Correction 19 landed:** deterministic output (UTF-8, LF, sorted paths, fixed
+  JSON key order, no timestamps); `.generated.sha256` lists every bundle file
+  except itself as `<sha256>  <relative-path>` sorted by path.
+- **`docs/install.md` added** with a tested-locally vs. not-verified legend; no
+  harness client was run on the build machine.
+- **Tooling note (not a project decision):** one `write_file` call for
+  `cli.py` reported success but did not persist to disk; `cli.py` was rewritten
+  via a shell heredoc and verified. All other files were verified on disk after
+  writing.

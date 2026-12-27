@@ -1,7 +1,7 @@
 # ViTools build status
 
-Last updated: 2026-12-26 (M1 complete)
-Current branch: `m1/core` (M1 worktree; orchestrator integrates into `build/foundation`)
+Last updated: 2026-12-26 (M2 complete)
+Current branch: `m2/generator` (M2 worktree; orchestrator integrates into `build/foundation`)
 Repository: https://github.com/Vioxniv/vitools (private)
 
 ## Environment (recorded 2026-12-26)
@@ -23,7 +23,7 @@ Repository: https://github.com/Vioxniv/vitools (private)
 | :-- | :-- | :-- | :-- |
 | M0 Setup | done | baa63d1 | — |
 | M1 Core and validation | done | (see log; docs commit is HEAD) | — (gate green: lock, sync, ruff, mypy strict, 77 tests, validate --strict) |
-| M2 Generator and adapters | not started | — | sync, configs, drift check, 8 adapters, golden tests, docs/install.md; refresh bundled schema copies |
+| M2 Generator and adapters | done | c0e885f (code complete; docs commit is HEAD) | — (gate green: lock, sync, ruff, format, mypy strict, 109 tests, validate --strict --check-drift; sync idempotent; drift negative test passes) |
 | M3 Scaffolders, smoke, meta-skills | not started | — | new/new-skill/new-bundle/bump/smoke/check, vitools-meta bundle, 3 meta-skills |
 | M4 yt-md | not started | — | pipeline, CLI, MCP server, doctor, yt-md + roblox-video-miner skills |
 | M5 Integration | not started | — | full sync + check, Inspector, git+file install, SBOM, schema validation |
@@ -40,10 +40,24 @@ Repository: https://github.com/Vioxniv/vitools (private)
    vitools-core (manifest/validator/CLI + bundled schema copies), 77-test
    pytest suite, AGENTS.md, CLAUDE.md, docs/security.md, ci.yml (3 OS,
    pinned SHAs), release.yml (per-tool tags, not yet exercised), scripts.
-3. M2–M4 implemented in order, each behind its gate command set; sub-sessions
+3. M2: done on branch `m2/generator` (2026-12-26). Gate green:
+   `uv lock --check`, `uv sync --all-packages`, `ruff check`,
+   `ruff format --check`, `mypy packages/vitools-core/src` (strict),
+   `pytest packages/vitools-core` (109 passed), `vitools validate --strict
+   --check-drift`. `uv run vitools sync` is idempotent (second run writes
+   nothing) and the drift negative test (edit one byte -> exit 1 naming the
+   file -> restore via sync) passes. Delivered: eight harness adapters +
+   shared helpers + registry (`adapters/`), deterministic generator
+   (`generator.py`) with conflict rejection, stale-file safety (correction 28),
+   drift detection (correction 22), and bundled-schema refresh; `sync`,
+   `configs [--local]`, and `validate --check-drift` CLI subcommands; ci.yml
+   drift gate; 32-test generator suite with per-harness golden fixtures;
+   docs/install.md; committed generated catalog files (empty unit lists until
+   M3/M4). See docs/decisions.md (2026-12-26 M2 entry) for every judgment call.
+4. M3–M4 implemented in order, each behind its gate command set; sub-sessions
    used with disjoint file ownership, work checked by the orchestrator before
    merge.
-4. M5 integration, M6 review + draft PR + handoff report.
+5. M5 integration, M6 review + draft PR + handoff report.
 
 ## Resume instructions for a fresh session
 
@@ -52,4 +66,5 @@ corrections recorded in `docs/decisions.md`. Run
 `uv run vitools check` (once M3 lands) or the per-milestone gate commands
 listed in the build prompt. Never edit generated files (`plugins/**`,
 marketplace catalogs, `adapters/configs/**`, `skills.sh.json`,
-`docs/catalog.md`) by hand; run `uv run vitools sync` instead.
+`docs/catalog.md`) by hand; run `uv run vitools sync` instead. Verify zero
+drift with `uv run vitools validate --strict --check-drift`.

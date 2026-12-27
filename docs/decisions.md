@@ -1651,3 +1651,39 @@ M6). Each entry records the decision, the evidence, and a reverse path.
   machine to avoid deepening the owner's IP block; all tests use the
   Protocol-seam fakes. Live re-verification is "not verified" until the owner
   retries after the block clears or a proxy is configured.
+
+## 2026-12-27 (Direction A · Option 3 brandkit alignment, guides, and repeatability, branch `feat/brandkit-assets`)
+
+- **Branch reconciliation.** PR #2 merged at `5c465d6` (`7567040`) and PR #3
+  (`fix/ip-blocked-guidance`) merged at `6b48dc8`. Follow-up Option 3 and
+  Bugbot-fix commits were cherry-picked onto `feat/brandkit-assets` branched
+  directly from `origin/main` (`6b48dc8`) so PR #3's `YT_IP_BLOCKED` fix stays
+  intact without force-pushing `feat/site-content`.
+- **Visual system locked to Direction A · Option 3.** Replaced the superseded
+  M1 3D "night museum exhibit" renders with flat geometric dual-theme SVGs
+  combining `vioxniv.com` identity (Nocturne / Editorial Daylight tokens,
+  cat-ear `V` monogram, `Familjen Grotesk`) with `Vidoxlabs/videsign`
+  editorial rules (uniform-stroke monoline glyphs, VWXYZ five-bar stripe on a
+  `#121214` chip on light surfaces, zero glow/3D/glass/counters/eyebrows,
+  WCAG 1.4.3/1.4.11 contrast, `@media (forced-colors: active)`). Extended to
+  16 `site/visuals/` assets (`yt-md/how-it-works-{dark,light}.svg` and
+  `{vitools,yt-md}/social-dark.png`).
+- **Flipped package and bundle PNG icons.** Replaced `packages/yt-md/assets/`
+  red diamond placeholders (`logo.png` opaque `512×512`, `logo-antigravity.png`
+  `512×512` with ~10% transparent padding via 4× supersampled alpha mask) and
+  added `bundles/vitools-meta/assets/logo.png` so `plugins/vitools-meta/`
+  replaces the default `#1A73E8` blue tile; set `brand_color = "#7F49EC"` in
+  both manifests. Left `png.py` and `scaffold.py` default `#1A73E8` fallback
+  unchanged so existing golden fixtures stay intact.
+- **Guides and live `yt-md` probe.** Authored `site/guides/vitools.md` and
+  `site/guides/yt-md.md`. Live run on 2026-12-27 against `jNQXAC9IVRw` ("Me at
+  the zoo"): `yt-md doctor --json` exit 0 (`ffmpeg` and `node` present, `deno`
+  absent, `mlx-whisper` `not_installed`), `yt-md metadata` exit 0, and
+  `yt-md transcribe --max-tier captions` exit 5 (`YT_IP_BLOCKED`, `IpBlocked`).
+  Stopped without retrying and recorded the real output honestly; no transcript
+  was fabricated and no Whisper model was downloaded.
+- **Repeatability proof.** Added `docs/adding-tool-visuals.md` and scaffolded
+  `tool-visuals` into `vitools-meta` (now 4 skills). Followed both guides in
+  a temp copy (`probe-vis`): 6 hand-edited files under `site/`,
+  `validate --strict --check-drift` 0 errors / 0 warnings, and `site export`
+  succeeded with `guides=3 visuals=20 source_files=0`.

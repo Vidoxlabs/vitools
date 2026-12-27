@@ -269,6 +269,39 @@ entry).
 
 | R2-M6 Final review + guide + report | in progress | `35e294e` + `c9284b0` (report/docs commits on top) | local gate green (526 tests = 519 + 7 new); CI pending orchestrator merge + push (last pushed head `11cb7a5` green: runs 52055892514 + 52055897246) |
 
+## Brandkit alignment, guides, and repeatability (branch `feat/brandkit-assets`)
+
+Reconciled onto `origin/main` (`6b48dc8`, keeping PR #3's `YT_IP_BLOCKED` fix
+intact) and brought all remaining ViTools assets onto **Direction A · Option 3
+(Vioxniv Personal Sister-Kit — Dual-Theme Parity)**:
+
+- **Site export hardening:** excluded gitignored files via `git ls-files -z` in
+  `site_export.py` (fixing the PR #2 automated review finding) and added
+  `banner` type + optional `theme` field to `site_index.schema.json`.
+- **Visuals (`site/visuals/`, 16 assets):** 14 standalone dual-theme SVGs
+  (ViTools banner, cover, spot, diagram; `yt-md` cover, spot, diagram) plus 2
+  composed `1200×630` dark Nocturne OpenGraph PNG cards, recorded in
+  `site/visuals/manifest.json` and documented in `site/STYLE.md`. Superseded
+  M1 3D WebP renders removed.
+- **Flipped package & bundle PNG icons:** replaced the `#FF0033` red diamonds
+  (`packages/yt-md/assets/logo.png`, `logo-antigravity.png` with ~10%
+  transparent margin) and `#1A73E8` blue tile
+  (`plugins/vitools-meta/.claude-plugin/icon.png` via new
+  `bundles/vitools-meta/assets/logo.png`), updated `brand_color = "#7F49EC"` in
+  both manifests, added the dual-theme `<picture>` header to
+  `packages/yt-md/README.md`, and regenerated `plugins/**` via `uv run vitools
+  sync`.
+- **Guides (`site/guides/`):** authored `vitools.md` (overview + harness
+  support tiers from `docs/reports/VITOOLS-02.md`) and `yt-md.md` (8-section
+  guide with real `yt-md doctor --json`, `yt-md metadata`, and live
+  `YT_IP_BLOCKED` exit-5 capture from 2026-12-27; no transcript fabricated).
+- **Repeatability:** added `docs/adding-tool-visuals.md` (linked from
+  `docs/adding-a-tool.md` and `README.md`) and scaffolded `tool-visuals` into
+  `vitools-meta` (now 4 skills). Verified in a temp copy (`probe-vis`): 6
+  visual/guide files edited by hand, `validate --strict --check-drift` 0
+  errors / 0 warnings, `site export` emitted `guides=3 visuals=20
+  source_files=0 total_files=25`.
+
 M6 delivered on branch `r2/m6-review` (this worktree): the strict review of
 the whole PR #1 diff found TWO new issues, both demonstrated live and fixed
 with regression tests shown failing before the fix (commit `35e294e`):

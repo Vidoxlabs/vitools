@@ -47,7 +47,7 @@ Running `uv run vitools validate --strict --check-drift` catches schema errors, 
 | Slug | Kind | Version | Display name | What it does | Skills included | Targets |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | `yt-md` | tool | `0.1.0` | YouTube to Markdown | Converts YouTube videos into Markdown notes on disk (captions-first via `youtube-transcript-api`, with optional local `yt-dlp` and MLX/Faster-Whisper fallback). | `yt-md`, `roblox-video-miner` | all 8 |
-| `vitools-meta` | bundle (skills-only) | `0.1.0` | ViTools Meta | Packages the repository's three meta-authoring skills for adding, syncing, and validating tools and bundles. | `create-vitool`, `sync-adapters`, `validate-vitool` | all 8 |
+| `vitools-meta` | bundle (skills-only) | `0.1.0` | ViTools Meta | Packages the repository's four meta-authoring skills for adding, syncing, validating, and illustrating tools and bundles. | `create-vitool`, `sync-adapters`, `validate-vitool`, `tool-visuals` | all 8 |
 
 Run `uv run vitools list` for the live table or read the generated [docs/catalog.md](docs/catalog.md).
 
@@ -137,13 +137,20 @@ Read the full specification in **[site/STYLE.md](site/STYLE.md)**. Every asset i
 | `vitools/spot-sync-{dark,light}.svg` | Spot | `512×512` | 2.2 KB | 2.2 KB | Monoline 64-unit glyph: `8-harness fan-out` |
 | `vitools/how-it-works-{dark,light}.svg` | Diagram | `1120×340` | 6.8 KB | 6.8 KB | Four-stage compiler pipeline and 8-target harness chip strip |
 | `yt-md/cover-{dark,light}.svg` | Cover | `1280×720` | 4.5 KB | 4.6 KB | Film strip folding across a violet bridge into layered Markdown note sheets |
+| `yt-md/how-it-works-{dark,light}.svg` | Diagram | `1120×340` | 6.6 KB | 6.6 KB | Four-stage `yt-md` pipeline (`Validate & cache`, `Captions first`, `Optional [asr]`, `Untrusted note`) and chip strip |
 | `yt-md/spot-boundary-{dark,light}.svg` | Spot | `512×512` | 2.0 KB | 2.0 KB | Monoline 64-unit glyph: `Untrusted transcript boundary` |
+| `vitools/social-dark.png` | Social card | `1200×630` | 27.4 KB | — | Composed dark Nocturne OpenGraph card for ViTools |
+| `yt-md/social-dark.png` | Social card | `1200×630` | 27.1 KB | — | Composed dark Nocturne OpenGraph card for `yt-md` |
 
-*All 12 assets in `site/visuals/` are hand-constructed standalone SVGs with real text, zero scripts, and zero external references. Diagrams and outputs reflect real repository behavior.*
+Package and bundle plugin icons follow the same Option 3 Nocturne style (replacing the earlier `#FF0033` red diamonds and `#1A73E8` blue tile): `packages/yt-md/assets/logo.png` (`512×512` opaque, `11.3 KB`), `packages/yt-md/assets/logo-antigravity.png` (`512×512` with ~10% transparent padding, `15.8 KB`), and `bundles/vitools-meta/assets/logo.png` (`512×512` opaque with the Vioxniv cat-ear `V` mark and five-bar stripe, `18.0 KB`). Generated plugin icons under `plugins/*/.claude-plugin/icon.png` are updated automatically by `uv run vitools sync`.
+
+*All 16 assets in `site/visuals/` are standalone SVGs or script-composed PNGs with real text, zero scripts, and zero external references. Diagrams and outputs reflect real repository behavior.*
 
 ## Contributing
 
 - **Add a tool:** [docs/adding-a-tool.md](docs/adding-a-tool.md)
+- **Add tool visuals and a site guide:** [docs/adding-tool-visuals.md](docs/adding-tool-visuals.md)
+- **Tool guides (site source):** [site/guides/vitools.md](site/guides/vitools.md), [site/guides/yt-md.md](site/guides/yt-md.md)
 - **Add a skill:** [docs/adding-a-skill.md](docs/adding-a-skill.md)
 - **Add a harness adapter:** [docs/adding-a-harness.md](docs/adding-a-harness.md)
 - **Cut a release:** [docs/releasing.md](docs/releasing.md)

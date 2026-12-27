@@ -13,7 +13,7 @@ tools and the yt-md CLI, matching the implementation in
 | `url_or_id` | string | required | 11-2048 chars; watch/shorts/live/youtu.be URL or bare 11-char ID; leading hyphens rejected |
 | `output_dir` | string | `"./notes/transcripts"` | Resolved against the workspace; blocked folders (`.git`, `.claude`, `.codex`, `.cursor`, `.agents`, `.vibe`, `.opencode`, `.ssh`, any case) always rejected; outside-workspace paths need the CLI's `--allow-external-output` (not exposed over MCP) |
 | `languages` | list[string] | `["en", "en-US", "en-GB"]` | BCP-47 codes in priority order; also used for cache matching |
-| `max_tier` | `"captions" \| "asr"` | `"asr"` | `"captions"` stops after Tier 1; `"asr"` allows the local Whisper fallback |
+| `max_tier` | `"captions" \| "asr"` | `"asr"` | `"captions"` stops after Tier 1; `"asr"` allows the local Whisper fallback, which requires the `[asr]` speech extra — without it, a captions-missing request fails fast with `YT_ASR_NOT_INSTALLED` (exit 6) before any audio download |
 | `allow_translation` | bool | `false` | Allows YouTube's translated caption tracks as a last caption resort |
 | `whisper_model` | string \| null | `null` | Overrides the platform default model (`mlx-community/whisper-large-v3-turbo` on macOS arm64, `large-v3-turbo` elsewhere) |
 | `force_refresh` | bool | `false` | Re-extracts even when a valid cached note exists |
@@ -42,10 +42,17 @@ Returns `MetadataResult`: `video_id`, `title`, `channel`, `duration_seconds`,
 
 No parameters. Returns `EnvironmentReport`: `tool`, `version`, `platform`,
 `machine`, `python_version`, `ffmpeg` (`present`/`path`), `js_runtimes`
-(deno/node/qjs/bun), `asr` (`backend`, `supported`, `available`,
+(deno/node/qjs/bun), `asr` (`backend`, `supported`, `status`, `fix_command`,
 `default_model`, `reason`), `captions` (`available`, `proxy_configured`,
 `notes`), `warnings`. Always exits 0 when the report was produced, even with
 optional dependencies missing.
+
+The `asr.status` tri-state (round-2 M2): `installed` (the platform backend
+library is importable; `fix_command` is empty), `not_installed` (the `[asr]`
+speech extra is absent; `fix_command` is the exact
+`uvx --from "vitools-yt-md[asr] @ git+…#subdirectory=packages/yt-md" yt-md-mcp`
+install command), or `unsupported_platform` (Intel macOS has no backend;
+`fix_command` is a platform note — captions remain available).
 
 ## CLI (binary `yt-md`)
 
@@ -63,7 +70,13 @@ yt-md --version
   outside the workspace (RFC 4.2 Stage 0). Blocked folder names are refused
   even with this flag.
 - Exit codes: 0 success, 1 internal error, 2-7 per the error table in
-  SKILL.md. Diagnostics go to stderr; `--json` payloads go to stdout.
+  SKILL.md. Exit 6 is the shared "missing prerequisite" class:
+  `YT_MISSING_FFMPEG`, `YT_MISSING_JS_RUNTIME`, and (round-2 M2)
+  `YT_ASR_NOT_INSTALLED` — the last is raised when captions are unavailable
+  AND `max_tier="asr"` AND the `[asr]` speech extra is absent, BEFORE any
+  audio download; its remediation gives the exact
+  `uvx --from "vitools-yt-md[asr] @ …"` install command. `YT_ASR_FAILED`
+  remains exit 7. Diagnostics go to stderr; `--json` payloads go to stdout.
 
 ## Environment variables
 
@@ -102,4 +115,7 @@ Browser cookies are never used for caption requests.
   mono WAV (deleted on exit even after a crash); ASR via mlx-whisper
   (macOS arm64) or faster-whisper (non-macOS; int8, beam_size 5, VAD with
   `min_silence_duration_ms=500`, `speech_pad_ms=400`). Intel macOS has no
-  local ASR backend; captions still work there.
+  local ASR backend; captions still work there. The speech libraries live in
+  the `[asr]` optional extra (round-2 M2): the base install is captions-only,
+  and an ASR fallback request without the extra fails fast with
+  `YT_ASR_NOT_INSTALLED` before any audio download.

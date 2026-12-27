@@ -37,9 +37,14 @@ metadata:
    CLI equivalent: `yt-md transcribe <url-or-id> --max-tier captions`
 3. **Fall back to ASR only when captions are missing.** Call `yt_transcribe`
    with `max_tier="asr"` (the default) only if step 2 failed with
-   `YT_CAPTIONS_UNAVAILABLE`. Warn that ASR is slow and downloads a Whisper
-   model (hundreds of MB) into the Hugging Face cache on first use.
-   CLI equivalent: `yt-md transcribe <url-or-id> --max-tier asr`
+   `YT_CAPTIONS_UNAVAILABLE`. The ASR fallback needs the `[asr]` speech extra:
+   without it the call fails fast with `YT_ASR_NOT_INSTALLED` (exit 6) BEFORE
+   any audio download, and the remediation names the exact install command
+   (the `uvx --from "vitools-yt-md[asr] @ …"` form). Check `yt_doctor` first:
+   its `asr.status` is `installed`, `not_installed`, or `unsupported_platform`
+   (Intel macOS), each with a `fix_command`. Warn that ASR is slow and
+   downloads a Whisper model (hundreds of MB) into the Hugging Face cache on
+   first use. CLI equivalent: `yt-md transcribe <url-or-id> --max-tier asr`
 4. **Read only the chapters needed.** Use the returned `chapters` list and
    each entry's `heading_line` (1-based) to read targeted line ranges from
    `output_path`. Never load the whole transcript by default; the
@@ -50,7 +55,10 @@ metadata:
 6. **Diagnose with yt_doctor.** When a system dependency is missing (ffmpeg,
    a JS runtime, the ASR backend), call `yt_doctor` and share the structured
    report. Doctor exits 0 even when optional dependencies are missing; it
-   reports, it does not fail.
+   reports, it does not fail. The `asr` object carries `status`
+   (`installed` / `not_installed` / `unsupported_platform`) and `fix_command`
+   (the `uvx --from "vitools-yt-md[asr] @ …"` install command, or a platform
+   note on Intel macOS).
    CLI equivalent: `yt-md doctor --json`
 
 ## Error codes
@@ -64,6 +72,7 @@ metadata:
 | `YT_IP_BLOCKED` | 5 | YouTube blocked the request IP | Set `YT_MD_WEBSHARE_USER/PASS` or `YT_MD_PROXY_URL`; never use account cookies |
 | `YT_MISSING_FFMPEG` | 6 | ffmpeg absent when audio extraction is needed | Install ffmpeg, then re-run |
 | `YT_MISSING_JS_RUNTIME` | 6 | No deno/node/qjs/bun for yt-dlp challenge solving | Install deno (recommended) or node |
+| `YT_ASR_NOT_INSTALLED` | 6 | Captions unavailable with `max_tier="asr"`, but the `[asr]` speech extra is absent; raised BEFORE any audio download | Install the extra with the exact command in the remediation (the `uvx --from "vitools-yt-md[asr] @ …"` form), then re-run; `yt_doctor` reports `asr.status` + `fix_command` |
 | `YT_ASR_FAILED` | 7 | Whisper inference or model load failed | Run `yt_doctor`; check disk space, `HF_TOKEN`, network |
 | (internal) | 1 | Unexpected internal error | Report the stderr message |
 

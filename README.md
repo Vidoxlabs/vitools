@@ -56,6 +56,18 @@ tested-locally vs. not-verified legend — live in
 - **Generic Agent Plugins clients / `npx skills`:** load `plugins/<slug>/`
   directly or install skills from the root `skills.sh.json` registry.
 
+**Base vs. `[asr]` (yt-md, round-2 M2):** every generated config installs the
+captions-only **base** by default (~57 MiB installed / ~18 MB download on
+macOS arm64, measured 2026-12-27). The local Whisper fallback lives in the
+optional `[asr]` extra (~1.1 GiB installed total); print configs that include
+it with `uv run vitools configs --extra yt-md:asr`, which emits the
+`uvx --from "vitools-yt-md[asr] @ git+…#subdirectory=packages/yt-md" yt-md-mcp`
+direct-reference form for every harness. Without the extra, an ASR fallback
+request fails fast with `YT_ASR_NOT_INSTALLED` (exit 6) before any audio
+download; `yt_doctor` reports `asr.status` + `fix_command`. See
+[docs/install.md](docs/install.md) for the full size table (installed vs
+download, macOS measured / Linux resolution-only).
+
 **None of these work yet** — see the pre-release banner above.
 
 ## Contributing

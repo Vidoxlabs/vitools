@@ -29,7 +29,10 @@ metadata:
 
 1. **Get the transcript through the yt-md skill.** Follow the yt-md skill
    procedure (metadata check, captions-first transcription, ASR fallback only
-   when captions are missing). Read only the chapters needed, using
+   when captions are missing). The ASR fallback requires the `[asr]` speech
+   extra; without it yt-md fails fast with `YT_ASR_NOT_INSTALLED` (exit 6)
+   before any audio download — check `yt_doctor`'s `asr.status` and share its
+   `fix_command` when that happens. Read only the chapters needed, using
    `heading_line`.
 2. **List the techniques taught.** Extract each technique the video teaches,
    each with its timestamp (`[HH:MM:SS]` paragraph prefixes in the note).

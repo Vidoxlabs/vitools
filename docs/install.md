@@ -33,6 +33,45 @@ Reference specs: Agent Skills <https://agentskills.io/specification>, Agent
 Plugins <https://agent-plugins.org/specification>, `npx skills`
 <https://github.com/vercel-labs/skills>.
 
+## Base install vs. the `[asr]` speech extra (yt-md, round-2 M2)
+
+`yt-md` ships two install forms. Every generated config installs the **base**
+by default; the speech libraries live in the optional `[asr]` extra.
+
+| Form | What it installs | Installed size | Compressed download size |
+| :-- | :-- | :-- | :-- |
+| Base (default) | captions, metadata, doctor, CLI, MCP server, `yt-dlp` | **57 MiB** (fresh venv `du`, macOS arm64, measured 2026-12-27) | **~18 MB** (sum of wheel Content-Lengths, same env) |
+| `[asr]` extra | base + `mlx-whisper` (macOS arm64) or `faster-whisper` (other platforms) | **~1.1 GiB total** — the extra adds **~1087 MiB** (du delta of the two fresh venvs) | **~314 MB total** (~296 MB for the extra) |
+
+Linux x86_64 was measured by **resolution dry-run only** (no Docker on the
+build machine, so no real Linux install): base resolves 42 packages / ~19 MB
+download; with `[asr]` 56 packages / ~134 MB download (adds `faster-whisper`
++ `onnxruntime`). Linux **installed** size is **not verified**.
+
+To print standalone configs that include the extra, thread it through:
+
+```sh
+uv run vitools configs --extra yt-md:asr
+```
+
+Every harness whose standalone config carries a server entry then emits the
+PEP 508 direct-reference install form (verified to resolve with `uvx` against
+a `git+file://` remote):
+
+```sh
+uvx --from "vitools-yt-md[asr] @ git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md" yt-md-mcp
+```
+
+Affected files: `adapters/configs/claude-code.mcp.json`,
+`cursor.mcp.json` (+ `cursor-deeplinks.md`), `codex.config.toml`,
+`mistral-vibe.config.toml`, `antigravity.mcp_config.json`, `opencode.jsonc`.
+Without the extra, an ASR fallback request (captions unavailable +
+`max_tier="asr"`) fails fast with `YT_ASR_NOT_INSTALLED` (exit 6) **before any
+audio download**; the error remediation and `yt_doctor`'s `asr.fix_command`
+give the exact command above. Captions-only use never needs the extra, and
+`yt_doctor` reports `asr.status` as `installed` / `not_installed` /
+`unsupported_platform` (Intel macOS) with its `fix_command`.
+
 ## Timeout behavior per harness
 
 | Harness | Where the timeout lives | Value emitted by `sync` | Client default if unset |

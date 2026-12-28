@@ -475,7 +475,7 @@ pushed.
 
 | Milestone | State | Last commit | What is left |
 | :-- | :-- | :-- | :-- |
-| R3-M6 final docs + report (`docs/reports/VITOOLS-03.md`) | in progress (this commit; CI link added after push) | this commit | orchestrator observes CI green, then flips this row |
+| R3-M6 final docs + report (`docs/reports/VITOOLS-03.md`) | done (local gate green; CI runs [52195459522](https://github.com/Vioxniv/vitools/actions/runs/52195459522) push + [52195477774](https://github.com/Vioxniv/vitools/actions/runs/52195477774) pull_request, all 7 jobs success each) | `7df5bef` (draft PR #5) | none — recorded done per orchestrator; this row-flip commit is docs-only |
 
 Integration facts: all round-3 milestone branches (`fp/m1` `fp/m2` `fp/m4`
 `fp/m5`) were merged `--ff-only` into `feat/yt-md-proxy-rrt`, pushed, and

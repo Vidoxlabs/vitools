@@ -1,22 +1,404 @@
-"""MCP server for visceral (MCP Python SDK v2, stdio transport).
+"""The ``visceral-mcp`` stdio MCP server (WO-V1b).
 
-WO-V0 stub: the entry point resolves so packaging and manifest checks pass.
-WO-V1 replaces this module with the real stdio server exposing the eight
-tools declared in packages/visceral/vitool.toml. All logging goes to
-stderr; stdout carries JSON-RPC frames only.
+Exposes EXACTLY the 8 tools declared in packages/visceral/vitool.toml
+(``visceral_doctor``, ``visceral_run``, ``visceral_recon``,
+``visceral_plan``, ``visceral_claim``, ``visceral_checkpoint``,
+``visceral_verify``, ``visceral_learn``) on
+``MCPServer(name="visceral", version=__version__)``, mirroring yt-md's
+mcp_server.py pattern: tools registered with ``ToolAnnotations``, pydantic-
+annotated inputs, domain failures raised as ``ToolError`` with the error
+code CONTAINED in the text, and ALL logging to ``sys.stderr`` (nothing but
+JSON-RPC frames on stdout).
+
+Seams: ``visceral_run``/``visceral_verify`` use the documented no-op
+WorkerFn/VerifierFn seams (no real subagents in this zero-daemon
+deterministic code); plug real seams via the Python API
+(:mod:`visceral.orchestrator`). ``visceral_doctor`` returns its report
+even when checks fail (a report tool, like yt-md's ``yt_doctor``); the
+CLI is where unhealthy maps to a non-zero exit.
+
+Every input and output schema stays <= :data:`MAX_SCHEMA_BYTES` (16 KiB,
+owner-mandated budget; asserted by tests/test_visceral_mcp_schemas.py and
+the stdio contract test).
 """
 
 from __future__ import annotations
 
+import logging
 import sys
+from pathlib import Path
+from typing import Annotated, Literal
+
+from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
+from pydantic import Field
+
+from visceral import __version__
+from visceral.doctor import DoctorReport, run_doctor
+from visceral.errors import VisceralError
+from visceral.orchestrator import (
+    ClaimResult,
+    ExecuteSummary,
+    LearnSummary,
+    ReconSummary,
+    TaskState,
+    VerifySummary,
+    checkpoint,
+    claim,
+    learn,
+    noop_verifier,
+    noop_worker,
+    plan,
+    recon,
+    run,
+    verify,
+)
+from visceral.paths import VisceralPathError, resolve_coordination_root
+from visceral.planner import PlanResult, TaskSpec
+
+#: Owner-mandated serialized schema-size budget per tool (input and output).
+MAX_SCHEMA_BYTES = 16384
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    stream=sys.stderr,
+)
+log = logging.getLogger("visceral")
+
+server = MCPServer(name="visceral", version=__version__)
+
+CheckpointStatus = Literal["pending", "claimed", "completed", "failed", "skipped", "verified"]
+
+
+def _tool_error(exc: VisceralError | VisceralPathError) -> ToolError:
+    """ToolError text CONTAINS the code (the SDK prefixes its own text)."""
+    if isinstance(exc, VisceralError):
+        return ToolError(f"[{exc.code}] {exc.message} Remediation: {exc.remediation}")
+    return ToolError(f"[{exc.code}] {exc.message}")
+
+
+def _resolve_root(root: str | None) -> Path:
+    """Explicit root path, else the coordination root resolved from the cwd."""
+    if root is not None:
+        return Path(root).expanduser().resolve()
+    return resolve_coordination_root(Path.cwd())
+
+
+@server.tool(
+    name="visceral_doctor",
+    description=(
+        "Run the offline environment checks (python >= 3.12, sqlite3 WAL, "
+        "writable .visceral state dir, schema version, mcp/pydantic "
+        "importable, git on PATH, resolvable coordination root) and return "
+        "the structured report. The report is returned even when checks "
+        "fail; read the per-check ok flags."
+    ),
+    annotations=ToolAnnotations(
+        title="Visceral Doctor",
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    ),
+)
+def visceral_doctor(
+    root: Annotated[
+        str | None,
+        Field(description="Coordination root path (default: resolved from the server cwd)."),
+    ] = None,
+) -> DoctorReport:
+    """Report environment readiness; raise ToolError on path failures."""
+    try:
+        return run_doctor(root=_resolve_root(root))
+    except (VisceralError, VisceralPathError) as exc:
+        log.info("visceral_doctor failed: %s", exc.code)
+        raise _tool_error(exc) from exc
+
+
+@server.tool(
+    name="visceral_recon",
+    description=(
+        "Stage 1 recon: scan the workspace root (blocked folders and "
+        "symlinks pruned), record recon_findings rows + events for the run, "
+        "and return the summary. Creates the run row when missing; re-running "
+        "replaces the run's findings."
+    ),
+    annotations=ToolAnnotations(
+        title="Visceral Recon",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    ),
+)
+def visceral_recon(
+    run_id: Annotated[str, Field(min_length=1, description="Run identifier (slug).")],
+    root: Annotated[
+        str | None,
+        Field(description="Coordination root path (default: resolved from the server cwd)."),
+    ] = None,
+    patterns: Annotated[
+        list[str] | None,
+        Field(description="Optional repo-relative globs restricting the scan."),
+    ] = None,
+) -> ReconSummary:
+    """Scan the workspace and record findings; raise ToolError on failure."""
+    try:
+        return recon(_resolve_root(root), run_id=run_id, patterns=patterns)
+    except (VisceralError, VisceralPathError) as exc:
+        log.info("visceral_recon failed: %s", exc.code)
+        raise _tool_error(exc) from exc
+
+
+@server.tool(
+    name="visceral_plan",
+    description=(
+        "Stage 2 plan: triage the four complexity inputs, create the wave "
+        "plan (tasks with patterns/depends_on/acceptance), and finalize it. "
+        "Fails closed with VISCERAL_UNRESOLVED_BLOCKERS while full_swarm "
+        "blocker critiques are unresolved. Upgrades a recon-created run."
+    ),
+    annotations=ToolAnnotations(
+        title="Visceral Plan",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    ),
+)
+def visceral_plan(
+    run_id: Annotated[str, Field(min_length=1, description="Run identifier (slug).")],
+    tasks: Annotated[
+        list[TaskSpec],
+        Field(description="Task specs: task_id, title, patterns, depends_on, acceptance."),
+    ],
+    estimated_files: Annotated[
+        int, Field(description="Triage input: estimated file count (>= 0).")
+    ] = 5,
+    cross_module: Annotated[int, Field(description="Triage input: cross-module level 0-3.")] = 1,
+    ambiguity_level: Annotated[int, Field(description="Triage input: ambiguity level 0-3.")] = 1,
+    risk_level: Annotated[int, Field(description="Triage input: risk level 0-3.")] = 1,
+    root: Annotated[
+        str | None,
+        Field(description="Coordination root path (default: resolved from the server cwd)."),
+    ] = None,
+) -> PlanResult:
+    """Triage, plan, and finalize a run; raise ToolError on failure."""
+    try:
+        return plan(
+            _resolve_root(root),
+            run_id=run_id,
+            tasks=tasks,
+            estimated_files=estimated_files,
+            cross_module=cross_module,
+            ambiguity_level=ambiguity_level,
+            risk_level=risk_level,
+        )
+    except (VisceralError, VisceralPathError) as exc:
+        log.info("visceral_plan failed: %s", exc.code)
+        raise _tool_error(exc) from exc
+
+
+@server.tool(
+    name="visceral_run",
+    description=(
+        "Stage 3 execute: walk the plan's waves claiming each pending task, "
+        "run the worker seam, and checkpoint the outcome (leases release at "
+        "task end). Uses the documented no-op worker seam (records completion "
+        "without side effects); plug a real WorkerFn via the Python API. "
+        "Requires a finalized (ready) run."
+    ),
+    annotations=ToolAnnotations(
+        title="Visceral Run",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    ),
+)
+def visceral_run(
+    run_id: Annotated[str, Field(min_length=1, description="Run identifier (slug).")],
+    root: Annotated[
+        str | None,
+        Field(description="Coordination root path (default: resolved from the server cwd)."),
+    ] = None,
+    holder_prefix: Annotated[
+        str, Field(description="Prefix for the worker holder ids (default 'worker').")
+    ] = "worker",
+) -> ExecuteSummary:
+    """Execute the run's waves with the no-op worker seam."""
+    try:
+        return run(
+            _resolve_root(root),
+            run_id=run_id,
+            worker=noop_worker,
+            holder_prefix=holder_prefix,
+        )
+    except (VisceralError, VisceralPathError) as exc:
+        log.info("visceral_run failed: %s", exc.code)
+        raise _tool_error(exc) from exc
+
+
+@server.tool(
+    name="visceral_claim",
+    description=(
+        "Stage 3 claim: acquire one file-pattern lease per task pattern for "
+        "the holder and mark the task claimed. Overlapping active leases "
+        "fail cleanly with VISCERAL_LEASE_CONFLICT (exit code 4 domain "
+        "error); concurrent claims serialize with exactly one winner."
+    ),
+    annotations=ToolAnnotations(
+        title="Visceral Claim",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=False,
+    ),
+)
+def visceral_claim(
+    run_id: Annotated[str, Field(min_length=1, description="Run identifier (slug).")],
+    task_id: Annotated[str, Field(min_length=1, description="Task identifier within the run.")],
+    holder: Annotated[str, Field(min_length=1, description="Worker id acquiring the lease.")],
+    ttl_seconds: Annotated[
+        float, Field(description="Lease time-to-live in seconds (default 300).")
+    ] = 300.0,
+    root: Annotated[
+        str | None,
+        Field(description="Coordination root path (default: resolved from the server cwd)."),
+    ] = None,
+) -> ClaimResult:
+    """Lease the task's patterns and mark it claimed; ToolError on conflict."""
+    try:
+        return claim(
+            _resolve_root(root),
+            run_id=run_id,
+            task_id=task_id,
+            holder=holder,
+            ttl_seconds=ttl_seconds,
+        )
+    except (VisceralError, VisceralPathError) as exc:
+        log.info("visceral_claim failed: %s", exc.code)
+        raise _tool_error(exc) from exc
+
+
+@server.tool(
+    name="visceral_checkpoint",
+    description=(
+        "Stage 3 checkpoint: apply a validated task status transition "
+        "(pending->skipped, claimed->completed/failed, completed->verified) "
+        "and record the event. Terminal statuses release the task's leases. "
+        "Only claim may set 'claimed'."
+    ),
+    annotations=ToolAnnotations(
+        title="Visceral Checkpoint",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=False,
+    ),
+)
+def visceral_checkpoint(
+    run_id: Annotated[str, Field(min_length=1, description="Run identifier (slug).")],
+    task_id: Annotated[str, Field(min_length=1, description="Task identifier within the run.")],
+    status: Annotated[
+        CheckpointStatus, Field(description="New task status (transition-validated).")
+    ],
+    summary: Annotated[str, Field(description="Free-form checkpoint note.")] = "",
+    root: Annotated[
+        str | None,
+        Field(description="Coordination root path (default: resolved from the server cwd)."),
+    ] = None,
+) -> TaskState:
+    """Record a task status transition; raise ToolError on invalid transitions."""
+    try:
+        return checkpoint(
+            _resolve_root(root),
+            run_id=run_id,
+            task_id=task_id,
+            status=status,
+            summary=summary,
+        )
+    except (VisceralError, VisceralPathError) as exc:
+        log.info("visceral_checkpoint failed: %s", exc.code)
+        raise _tool_error(exc) from exc
+
+
+@server.tool(
+    name="visceral_verify",
+    description=(
+        "Stage 4 verify: run the verifier seam over the run's completed "
+        "tasks, record verifications rows + events, and move passed tasks to "
+        "'verified'. Uses the documented no-op verifier seam (passes without "
+        "running checks); plug a real VerifierFn via the Python API."
+    ),
+    annotations=ToolAnnotations(
+        title="Visceral Verify",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    ),
+)
+def visceral_verify(
+    run_id: Annotated[str, Field(min_length=1, description="Run identifier (slug).")],
+    verifier_id: Annotated[
+        str, Field(description="Verifier id recorded on the verification rows.")
+    ] = "visceral-verifier",
+    root: Annotated[
+        str | None,
+        Field(description="Coordination root path (default: resolved from the server cwd)."),
+    ] = None,
+) -> VerifySummary:
+    """Verify completed tasks with the no-op verifier seam."""
+    try:
+        return verify(
+            _resolve_root(root),
+            run_id=run_id,
+            verifier=noop_verifier,
+            verifier_id=verifier_id,
+        )
+    except (VisceralError, VisceralPathError) as exc:
+        log.info("visceral_verify failed: %s", exc.code)
+        raise _tool_error(exc) from exc
+
+
+@server.tool(
+    name="visceral_learn",
+    description=(
+        "Stage 4 learn: derive per-pattern learnings from the run's task "
+        "outcomes (completed/verified = success, failed = failure), record "
+        "them via the learning store, and optionally export "
+        ".visceral/learnings.jsonl."
+    ),
+    annotations=ToolAnnotations(
+        title="Visceral Learn",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    ),
+)
+def visceral_learn(
+    run_id: Annotated[str, Field(min_length=1, description="Run identifier (slug).")],
+    export: Annotated[bool, Field(description="Also export .visceral/learnings.jsonl.")] = False,
+    root: Annotated[
+        str | None,
+        Field(description="Coordination root path (default: resolved from the server cwd)."),
+    ] = None,
+) -> LearnSummary:
+    """Record outcome-derived learnings; raise ToolError on failure."""
+    try:
+        return learn(_resolve_root(root), run_id=run_id, export=export)
+    except (VisceralError, VisceralPathError) as exc:
+        log.info("visceral_learn failed: %s", exc.code)
+        raise _tool_error(exc) from exc
 
 
 def main() -> None:
-    """Run the stdio server stub; never print to stdout."""
-    print(
-        "visceral-mcp: WO-V0 stub server; the real MCP server lands in WO-V1",
-        file=sys.stderr,
-    )
+    """Run the stdio server; never print anything to stdout."""
+    server.run()
 
 
 if __name__ == "__main__":

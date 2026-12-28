@@ -118,6 +118,14 @@ class SandboxBackend(Protocol):
         """A fresh sandbox seeded with a copy of this one's files (BFTS seam)."""
         ...
 
+    def write_file(self, relative: str, content: str) -> Path:
+        """Seed a file into the sandbox workdir (trial input seeding)."""
+        ...
+
+    def python_argv(self, script: str, *args: str) -> list[str]:
+        """The argument list for an isolated-mode Python child in this sandbox."""
+        ...
+
 
 def build_child_env(parent_env: Mapping[str, str], home: Path) -> dict[str, str]:
     """The minimal, secret-stripped environment for one trial child.
@@ -329,6 +337,22 @@ class _RemoteSandboxBase:
                 "BFTS branching needs a provider with sandbox forking"
             )
         return type(self)(client=fork_method())
+
+    def write_file(self, relative: str, content: str) -> Path:
+        """Seed a file via the provider client seam (``client.write_file``)."""
+        validate_relative_path(relative)
+        write_method = getattr(self._client, "write_file", None)
+        if not callable(write_method):
+            raise CrucibleError.not_implemented(
+                f"backend={self.provider!r} client does not expose write_file(); "
+                "trial input seeding needs a provider with file upload"
+            )
+        write_method(relative, content)
+        return Path(relative)
+
+    def python_argv(self, script: str, *args: str) -> list[str]:
+        """``python3 -I`` — remote images provide Python on PATH (documented)."""
+        return ["python3", "-I", script, *args]
 
 
 class E2BSandbox(_RemoteSandboxBase):

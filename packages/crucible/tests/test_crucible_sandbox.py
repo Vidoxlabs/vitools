@@ -388,3 +388,49 @@ def test_subprocess_hygiene_grep_proof() -> None:
     assert "stdin=subprocess.DEVNULL" in source
     assert "start_new_session" in source
     assert "docker.sock" not in source
+
+
+# --- Seam extension (M4 trial seeding): write_file / python_argv --------------
+
+
+def test_protocol_seam_exposes_write_file_and_python_argv(tmp_path: Path) -> None:
+    """SandboxBackend carriers provide write_file + python_argv for seeding."""
+    from crucible.sandbox import SandboxBackend
+
+    sandbox = LocalCleanEnvSandbox()
+    try:
+        assert isinstance(sandbox, SandboxBackend)
+        assert callable(sandbox.write_file)
+        assert callable(sandbox.python_argv)
+        argv = sandbox.python_argv("script.py", "a", "b")
+        assert argv[0] == sys.executable
+        assert argv[1] == "-I"
+        assert argv[2:] == ["script.py", "a", "b"]
+    finally:
+        sandbox.cleanup()
+
+
+class _FakeRemoteClientWithFiles(_FakeRemoteClient):
+    def __init__(self) -> None:
+        super().__init__()
+        self.files: dict[str, str] = {}
+
+    def write_file(self, relative: str, content: str) -> None:
+        self.files[relative] = content
+
+
+def test_remote_adapter_write_file_delegates_to_client_seam(tmp_path: Path) -> None:
+    fake = _FakeRemoteClientWithFiles()
+    sandbox = E2BSandbox(client=fake)
+    sandbox.write_file("items.json", "[]\n")
+    assert fake.files == {"items.json": "[]\n"}
+    argv = sandbox.python_argv("script.py", "item-0.json")
+    assert argv[1] == "-I"
+    assert argv[2:] == ["script.py", "item-0.json"]
+
+
+def test_remote_adapter_write_file_without_client_support_fails_clean(tmp_path: Path) -> None:
+    sandbox = E2BSandbox(client=_FakeRemoteClient())  # no write_file on the fake
+    with pytest.raises(CrucibleError) as excinfo:
+        sandbox.write_file("x.txt", "y")
+    assert excinfo.value.code == "CRUCIBLE_NOT_IMPLEMENTED"

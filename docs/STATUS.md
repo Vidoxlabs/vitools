@@ -54,6 +54,17 @@ classification, markdown injection). Local gate green; NOT pushed
 (orchestrator integrates and pushes `feat/crucible`). See docs/decisions.md
 "2026-12-28 (Crucible M2)" for every decision + reverse path.
 
+**CI status (orchestrator, 2026-12-28):** pushed as `ffb3bce`. The run
+(52221768856) and two reruns failed with ALL jobs never starting a single
+step (zero steps, no logs) while the workflow file was byte-identical to
+M1's green run 34 minutes earlier — an account-level GitHub Actions block
+(likely private-repo Actions minutes quota; Dependabot runs have also been
+queued on `main` for 24h+). Owner decision: continue local milestones and
+retry CI at each push. **M2 = local gate green; CI PENDING (account-level
+Actions block).** Local evidence: 1097 combined tests (257 crucible), ruff /
+mypy strict (65 files CI-shape) / validate 0-0 / check all gates / smoke
+crucible PASS / release dry-run verify-install PASS.
+
 
 ## Visceral tool (WO-V0..WO-V3c, branch `feat/visceral` — draft PR #6)
 

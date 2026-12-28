@@ -2357,3 +2357,153 @@ state — before the implementation). Commits: tests `e39e962`, fix `075ce64`.
   probed with a immediately-deleted temp file, otherwise only
   `os.access(root, W_OK)` is tested. First-use creation belongs to
   `db.connect_session`. Reverse: n/a (safety property).
+
+## 2026-12-28 (Crucible M2: bounded search, fetch waterfall, scholar/yt-md enrichment, branch `crucible/m2`)
+
+- **M2 error codes (taxonomy extended, docstring generalized).** Six new
+  codes: `CRUCIBLE_PROVIDER_NOT_CONFIGURED` -> exit 6 as a
+  `MissingPrerequisiteError` (a provider credential is an environment
+  prerequisite, same family as the not-installed extras; the class
+  docstring now covers both so one `except` still catches every
+  missing-prerequisite failure), `CRUCIBLE_PROVIDER_ERROR` and
+  `CRUCIBLE_FETCH_FAILED` -> exit 3 (domain blocked state generalized to
+  "milestone-gated OR retrieval blocked by external conditions"),
+  `CRUCIBLE_DUPLICATE_QUERY`, `CRUCIBLE_INPUT_INVALID`,
+  `CRUCIBLE_NOTE_INVALID` -> exit 2 (usage-class). Reverse: remove the
+  codes from `ERROR_EXIT_CODES`/`DEFAULT_REMEDIATIONS` and the
+  constructors in `crucible/errors.py`.
+- **Schema v2 (two new tables, no column changes).** `search_queries`
+  (query_id PK, session_id FK, normalized, raw, provider, created_at,
+  `UNIQUE(session_id, normalized)` — the race-safe backstop for duplicate
+  blocking) and `fetch_attempts` (attempt_id PK, session_id FK, source_id
+  plain TEXT — no FK because total failure has no source row — url, tier,
+  outcome, detail, created_at). `SCHEMA_VERSION` 1 -> 2 with
+  `MIGRATIONS[1]` (idempotent `CREATE IF NOT EXISTS`, one transaction at
+  connect; fresh DBs get both tables from `SCHEMA_STATEMENTS`). Reverse:
+  drop the tables, restore `SCHEMA_VERSION = 1` and `MIGRATIONS = {}`.
+- **Search provider set + order.** parallel, exa, brave (key-gated:
+  `PARALLEL_API_KEY`/`EXA_API_KEY`/`BRAVE_API_KEY`) + searxng
+  (self-hosted, `CRUCIBLE_SEARXNG_URL`, no auth header); auto = first
+  configured in that documented order; explicit unconfigured provider or
+  auto-with-none -> `CRUCIBLE_PROVIDER_NOT_CONFIGURED` (exit 6). Keys are
+  presence-checked, never logged/echoed (error text carries status codes
+  and exception class names only). Request shapes asserted offline:
+  parallel POST `api.parallel.ai/v1/search` (x-api-key, objective +
+  search_queries + advanced_settings.max_results), exa POST
+  `api.exa.ai/search` (x-api-key, query/numResults/contents.highlights),
+  brave GET `api.search.brave.com/res/v1/web/search` (q/count,
+  X-Subscription-Token), searxng GET `<base>/search` (q, format=json).
+  Reverse: edit `PROVIDER_ORDER`/`PROVIDER_ENV_KEYS` and the provider
+  classes in `crucible/search.py`.
+- **Token-count definition + budget.** Tokens = maximal `\w+` runs or
+  single `[^\w\s]` characters (whitespace free), counted on the CLEANED
+  title+snippet+url per hit; budget 8,192 per query enforced by walking
+  hits in provider order, truncating each snippet at a token boundary and
+  dropping hits whose title+url alone cannot fit — exactly-at-budget
+  passes unchanged, over-budget truncates to exactly 8,192 (boundary
+  tested both sides). Reverse: change `MAX_QUERY_TOKENS`/`TOKEN_RE`/
+  `enforce_token_budget` in `crucible/search.py`.
+- **Dedup rule.** Normalization = casefold + replace every non-word
+  non-whitespace run with a space + underscores to spaces + collapse
+  whitespace. Exact-normalized duplicates blocked; near-duplicates blocked
+  at token-Jaccard >= 0.8 (boundary tested: 4/5 blocked, 4/6 allowed).
+  Persisted per session in `search_queries`; checked before the provider
+  calls AND re-checked inside the `BEGIN IMMEDIATE` write transaction
+  (UNIQUE constraint maps a raced insert to the same error). Reverse:
+  change `normalize_query`/`NEAR_DUP_JACCARD_THRESHOLD`/`_check_duplicate`.
+- **Scoring formula/weights (deterministic, owner-chosen).**
+  `score = 0.35*min(1, appearances/3) + 0.30*TIER_WEIGHTS[domain_tier(host)]
+  + 0.15*(1/(1+path_depth)) + 0.20*recency_score(published_at)` (tier
+  weights and recency reused from `claims.py`; appearances count queries
+  OF THE CALL's batch returning the URL — cross-call frequency needs the
+  M3 corpus), then `*= 0.25` when the host is paywalled or the path hits a
+  login/auth segment. Domain tiers: paywall hosts -> D, `.gov`/`.edu`/
+  builtin scholarly set -> A, builtin news set -> B, else C (builtin lists
+  in `crucible/sources.py`). Ties break by URL ascending; selection is
+  greedy top-k across DISTINCT hostnames then fill in score order. Reverse:
+  change the `W_*`/`PAYWALL_FACTOR`/host sets and `score_hit`/
+  `select_diverse`.
+- **Waterfall order + failure classification.** Tier 1 Jina Reader (GET
+  `r.jina.ai/<url>`, exact `X-Remove-Selector: nav, header, footer`,
+  `Authorization: Bearer` only when `JINA_API_KEY` present) -> on
+  classified failure tier 2 Firecrawl Cloud v2 REST (POST
+  `api.firecrawl.dev/v2/scrape`, Bearer, `{"url", "formats":["markdown"]}`,
+  ONLY when `FIRECRAWL_API_KEY` present — otherwise a
+  `skipped_not_configured` attempt is recorded; REST client only, AGPL
+  server code never vendored) -> tier 3 local fallback (plain GET +
+  stdlib `html.parser` text extraction; documented limits: no
+  readability/main-content extraction). Classification is a STRUCTURED
+  outcome field (chosen over a new error code): `http_error` /
+  `empty_body` (2xx + whitespace body) / `challenge` (CAPTCHA marker
+  substring list, case-insensitive) / `network_error` /
+  `malformed_payload`; each attempt recorded immediately in
+  `fetch_attempts` (own transaction, durable across crashes); all tiers
+  failed -> `CRUCIBLE_FETCH_FAILED` (exit 3) after recording. Output =
+  `wrap_untrusted(markdown)` written atomically to
+  `corpus/fetched/<source_id>.md`; `sources.sha256` = sha256 of the file
+  bytes (pre-fetch registrations hold `sha256_hex(key)` placeholders).
+  Reverse: reorder `build_tier_plan`, edit `CHALLENGE_MARKERS`/outcome
+  mapping in `crucible/fetch.py`.
+- **Snowball bounds.** Rounds from the seed via all three relations
+  (backward `cited_by:`/references, forward `cites:`/citations, coupling =
+  OpenAlex OR-filter `cites:` over the seed's first 10 refs, S2 bounded
+  per-ref citations loop over 5 refs; seed excluded) until a round yields
+  zero new includes or `max_rounds` (default 3, cap 10); relation limit
+  default 10 (cap 50). Dedup on ANY shared identifier (doi/url/pdf_url)
+  against registered sources + within-round; relevance rule = non-empty
+  title AND locatable url; one write transaction per round (mid-snowball
+  provider failure keeps earlier rounds); the seed is never
+  auto-registered; modality pdf iff a pdf url exists else web; year Y ->
+  `published_at` `Y-01-01`. Scholar providers are keyless-ok (unlike
+  key-gated search providers — OpenAlex/S2 are public APIs), keys sent
+  presence-only (`api_key` param / `x-api-key` header), auto = openalex;
+  unresolvable seed (404 on resolve) -> `CRUCIBLE_INPUT_INVALID`.
+  Reverse: change `DEFAULT_MAX_ROUNDS`/coupling constants/the loop in
+  `crucible/enrich.py`.
+- **yt-md locator format + ingest.** `youtube_locator(url, seconds)` =
+  `<watch-url>?t=<seconds>` with `&t=` when the URL already carries a
+  query string (`?v=...`) so the locator stays valid, fragment stripped,
+  seconds rounded half-up, clamped at 0. `ingest_yt_note` parses REAL
+  yt-md notes (format-reference only, never imported): required
+  frontmatter `video_id`/`source_url`/`title`/`sha256` (64 lowercase
+  hex), body hash RECOMPUTED (text-mode read so CRLF checkouts still match
+  yt-md's LF-canonical hash) and must match; registers modality
+  `youtube` with the session-relative `local_path`; optional
+  `<note-stem>.timeline.json` sidecar (schema `{"schema_version": "1.0",
+  "video_id": <must match>, "chapters": [{"title", "start_seconds"}]}`)
+  yields chapter locators; malformed notes/timelines ->
+  `CRUCIBLE_NOTE_INVALID` naming the session-relative file, never a
+  traceback. Reverse: edit `youtube_locator`/`_split_frontmatter`/
+  `_load_timeline` in `crucible/enrich.py`.
+- **MCP-tool wiring choice.** `crucible_search`/`crucible_fetch`/
+  `crucible_enrich` bodies call the new modules with compact pydantic
+  input/output models (outputs = disk pointers + ids only; schemas
+  asserted well under 16 KiB); tool names unchanged; the other four tools
+  (session/corpus/claim/trial) remain stubs and CLI subcommands stay
+  stubs until M5 (full CLI wiring is M5). Because `crucible_session` is
+  still a stub, M2 tools AUTO-PROVISION the session row
+  (`INSERT OR IGNORE` via `connect_session`/`ensure_session`) — M5's
+  `init` becomes the explicit provisioner. The M1 contract test's stub
+  probe moved from `crucible_search` to `crucible_corpus` (milestone-
+  mandated; assertions unchanged). Reverse: restore stub bodies in
+  `crucible/mcp_server.py`.
+- **Doctor provider-presence check.** One new check
+  `provider_credentials` (appended to `CHECK_NAMES`): BOOLEAN yes/no per
+  provider credential (parallel/exa/brave/searxng/jina/firecrawl/
+  semantic_scholar/openalex) — values never read into the report, absence
+  is not a failure (providers optional) but raises a warning when nothing
+  is configured; still offline and non-mutating. Reverse: remove
+  `_check_providers` + the `CHECK_NAMES` entry.
+- **CorpusIndexer seam for M3.** `crucible/fetch.py` defines the
+  `CorpusIndexer` Protocol (`index_source(session_id, source_id,
+  local_path, sha256)`) called after the file write + source upsert;
+  default `NoOpCorpusIndexer` — M3 plugs in real chunking without
+  refactoring fetch. Reverse: delete the Protocol + call site.
+- **Offline test discipline.** Every HTTP assertion runs over
+  `httpx.MockTransport` fakes (request shapes asserted: URLs, methods,
+  auth header PRESENCE not value, query params); a socket-layer booby
+  trap (connect/connect_ex/getaddrinfo/create_connection raise) with a
+  negative control proves zero real network I/O; hostile fixtures prove
+  exactly one BEGIN/END pair survives forged markers, CAPTCHA
+  classification, and marker-neutral storage of hostile titles/URLs.
+  Reverse: n/a (test discipline).

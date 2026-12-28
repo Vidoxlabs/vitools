@@ -1,6 +1,6 @@
 # ViTools build status
 
-Last updated: 2026-12-28 (Crucible M1 foundation on branch `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
+Last updated: 2026-12-28 (Crucible M2 retrieval/enrichment on branch `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
 Current branch: `build/foundation` (round-1 head `9d17246` at round-2 start; round-2 milestone work lands on worktree branches such as `r2/m1-findings`, merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
@@ -25,6 +25,34 @@ fresh uv venvs, macOS arm64): base 29.4 MiB, +vectors 462.9 MiB, +sandbox
 22.7 MiB, +otel 7.4 MiB. Local gate green; NOT pushed (orchestrator
 integrates and pushes `feat/crucible`). See docs/decisions.md
 "2026-12-28 (Crucible M1)" for every decision + reverse path.
+
+### Crucible M2 (branch `crucible/m2`, 2026-12-28)
+
+M2 lands bounded multi-provider retrieval + enrichment: `crucible/search.py`
+(parallel/exa/brave/searxng over injectable httpx transports, 8,192-token
+per-query budget, exact + token-Jaccard>=0.8 duplicate blocking persisted
+in the new `search_queries` table, deterministic composite pre-crawl
+scoring + distinct-hostname top-k selection, SERP payloads at deterministic
+`corpus/serp/` paths, disk-pointer-only returns), `crucible/fetch.py`
+(three-stage waterfall Jina Reader -> Firecrawl v2 when configured ->
+stdlib local HTML-to-text, structured failure classification with per-tier
+`fetch_attempts` audit rows, `wrap_untrusted` output at
+`corpus/fetched/<source_id>.md`, `CorpusIndexer` seam for M3),
+`crucible/enrich.py` (OpenAlex + Semantic Scholar snowballing with bounded
+rounds and per-round transactions, REAL yt-md note ingestion with body-hash
+verification + optional timeline sidecar, `youtube_locator` second-accurate
+locators), `crucible/sources.py` (shared deterministic source registry +
+domain classification), schema v2 (`search_queries`, `fetch_attempts`),
+six new error codes, the three MCP tools wired real (compact pydantic
+models, outputs = pointers + ids; session/corpus/claim/trial and all CLI
+subcommands stay stubs until M3-M5; tools auto-provision sessions), and
+the doctor `provider_credentials` boolean-presence check. Test count:
+**257** crucible tests (111 new), all HTTP over `httpx.MockTransport`
+fakes with a socket-layer booby trap + negative control proving zero real
+network I/O, plus hostile-fixture tests (forged boundary markers, CAPTCHA
+classification, markdown injection). Local gate green; NOT pushed
+(orchestrator integrates and pushes `feat/crucible`). See docs/decisions.md
+"2026-12-28 (Crucible M2)" for every decision + reverse path.
 
 
 ## Visceral tool (WO-V0..WO-V3c, branch `feat/visceral` — draft PR #6)

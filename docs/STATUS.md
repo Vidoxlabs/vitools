@@ -1,10 +1,10 @@
 # ViTools build status
 
-Last updated: 2026-12-28 (Visceral WO-V3; Round 2 M6 status below unchanged)
+Last updated: 2026-12-28 (Visceral WO-V3b; CI green on draft PR #6; Round 2 M6 status below unchanged)
 Current branch: `build/foundation` (round-1 head `9d17246` at round-2 start; round-2 milestone work lands on worktree branches such as `r2/m1-findings`, merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
-## Visceral tool (WO-V0..WO-V3, branch `wo/v3` — LOCAL-ONLY round)
+## Visceral tool (WO-V0..WO-V3b, branch `feat/visceral` — draft PR #6)
 
 `packages/visceral` — **Visceral**: a zero-daemon multi-harness subagent swarm
 orchestrator with sqlite3 coordination. It coordinates fleets of harness
@@ -14,13 +14,21 @@ with file-pattern leases, wave plans, checkpoints, verification, and learnings
 stdio MCP server (8 tools: `visceral_doctor`, `visceral_run`, `visceral_recon`,
 `visceral_plan`, `visceral_claim`, `visceral_checkpoint`, `visceral_verify`,
 `visceral_learn`) plus two skills (`visceral`, `visceral-verify`).
-Test count: **268** visceral tests (817 workspace-wide = 320 vitools-core +
-229 yt-md + 268 visceral).
+Test count: **289** visceral tests (838 workspace-wide = 320 vitools-core +
+229 yt-md + 289 visceral).
 
-**CI has NOT been run for any Visceral milestone — owner decision: LOCAL-ONLY
-round** (no push, no tag, no PR; CI will not run this round). Every milestone
-below is local-gate-green only; the round-2 done-rule (CI green on 3 OSes) is
-deliberately not applied this round.
+**CI status (2026-12-28):** the round began LOCAL-ONLY per owner decision,
+then was pushed for verification as draft PR #6
+(https://github.com/Vioxniv/vitools/pull/6). First runs (52207296567,
+52207278817 on `01e9a1c`) failed `verify (windows-latest)` only — racing
+first-connects ran `os.replace` onto the same auto-written `.gitignore`,
+which Windows denies with PermissionError; fixed test-first in `9411193`
+(exclusive create + bounded replace retry, 4 denial-simulating regression
+tests). Re-runs on `9411193` (52208495502 push + 52208489398 pull_request):
+**all 7 jobs success on all 3 OSes** (verify x3, release dry-run x3 covering
+BOTH tool manifests, clients). WO-V3b head `67af718` pushed after fixing 4
+automated-review findings (all verified real); its CI runs are recorded in
+docs/decisions.md (WO-V3b entry).
 
 | Milestone | Commits | State | Notes |
 | :-- | :-- | :-- | :-- |
@@ -30,11 +38,13 @@ deliberately not applied this round.
 | WO-V2 skills | `d31b225`..`a216547` | local gate green; **CI not run (local-only)** | author `visceral` tool-usage skill + `visceral-verify` skill; decisions; `sync` re-vendors generated copies |
 | WO-V2b correctness fixes | `42669c8`..`c60fe53` | local gate green; **CI not run (local-only)** | blocker remediation references `planner.resolve_critique` (was nonexistent `visceral resolve`); failed verification now counts as failure in `learn` outcomes; skills docs updated |
 | WO-V3 final monorepo wiring | `d296390`..`6d5479b` + docs commit | local gate green; **CI not run (local-only)** | mypy strict override + ci.yml mypy/pytest steps for visceral; no-arg release dry-run now rehearses EVERY tool manifest (per-tool out-dirs); full gate green (817 tests), `vitools check` 7/7, concurrency suites 10x green; release dry-run evidence for both tools |
+| CI fix: Windows replace-denial | `9411193` | **CI green** (runs 52208495502 + 52208489398, all 7 jobs, 3 OSes) | exclusive-create `.gitignore` (`open "x"` + content verify) + bounded `os.replace` retry in `write_file_atomic`; 4 regression tests simulate the Windows denial deterministically on every OS |
+| WO-V3b automated-review findings (4, all verified real) | `7b7e01a`..`67af718` | local gate green (838 tests); CI observed after push | self-overlap claim exclusion in `_find_conflicts` (same run/task/holder); re-plan deletes the run's leases+verifications (events kept); `.visceral` added to BLOCKED_FOLDER_NAMES (literal + drift-guard test, lazy-import safe); `_ensure_gitignore` returns on FileExistsError (operator edits respected, no stall/overwrite); skill docs updated + re-vendored |
 
-WO-V3 gate evidence (2026-12-28, macOS arm64, local-only): `uv lock --check` +
+Gate evidence (WO-V3 + WO-V3b head `67af718`, 2026-12-28, macOS arm64): `uv lock --check` +
 `uv sync --all-packages` exit 0; `ruff check` + `ruff format --check` clean;
 `mypy` (CI shape incl. `packages/visceral/src` + scripts) 51 files clean;
-combined `pytest packages/vitools-core packages/yt-md packages/visceral` 817
+combined `pytest packages/vitools-core packages/yt-md packages/visceral` 838
 passed; `vitools sync` x2 idempotent (0 written); `validate --strict
 --check-drift` 0 errors / 0 warnings; `vitools check` 7/7 (smoke --all 4 passed,
 1 skipped); concurrency suites 10/10 green. `vitools smoke visceral` PASS (CLI

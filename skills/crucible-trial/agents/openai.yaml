@@ -1,0 +1,4 @@
+interface:
+  display_name: "Crucible Technique Trial Runner"
+  short_description: "Run sandboxed Crucible technique trials — exec-script fan-outs, PaperCoder clean-room replication, and four-stage BFTS search — plus offline Hake-gain promotion gates via the crucible CLI or crucible_trial MCP tool"
+  default_prompt: "Run a Crucible technique trial for this task: pick the technique (exec-script, replicate, or bfts), script the stage inputs as JSON, drive the stages in order through crucible trial or the crucible_trial MCP tool, read the persisted status and artifacts, then evaluate the outcome with the offline Hake-gain gate."

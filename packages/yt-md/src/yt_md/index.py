@@ -48,6 +48,11 @@ Module level is stdlib-only plus the light yt_md modules (correction 16);
 ``yt_md.pipeline`` (workspace/output-dir resolution) and ``yt_md.formatter``
 (``split_note``) are imported lazily inside functions, exactly like
 ``yt_md.batch`` imports the pipeline lazily.
+
+Round-3 M5: the row-computation half of this module is exposed as
+:func:`collect_rrt_rows` so the ``yt-md sheets sync`` command computes the
+SAME RRT rows (same manifest parser, same note join, same status precedence)
+before uploading them — one join implementation, two frontends.
 """
 
 from __future__ import annotations
@@ -150,6 +155,23 @@ class IndexSummary:
     output_format: str
     output_path: Path | None  # None when the table went to stdout
     exit_code: int = 0
+
+
+@dataclass(frozen=True)
+class RrtJoin:
+    """The computed RRT join, shared by ``yt-md index`` and ``yt-md sheets sync``.
+
+    Round-3 M5: ``note_paths`` maps each joinable note's frontmatter
+    ``video_id`` to its path on disk so the sheets sync can upload exactly
+    the notes the join marked ``Transcript Ready``.
+    """
+
+    entries: list[batch.BatchEntry]
+    rows: list[IndexRow]
+    note_paths: dict[str, Path]
+    orphans: list[str]
+    output_dir: Path
+    source_name: str
 
 
 @dataclass(frozen=True)
@@ -458,24 +480,29 @@ def _write_text_atomic(path: Path, text: str) -> None:
 # --- The index runner -------------------------------------------------------------------
 
 
-def run_index(
+def collect_rrt_rows(
     source: str,
-    options: IndexOptions,
+    output_dir: str = DEFAULT_OUTPUT_DIR,
     *,
+    allow_external_output: bool = False,
+    link_base: Path | None = None,
     env: Mapping[str, str] | None = None,
     cwd: Path | None = None,
-    out: TextIO | None = None,
     err: TextIO | None = None,
-) -> IndexSummary:
-    """Build the RRT from the manifest + notes on disk and write it out.
+) -> RrtJoin:
+    """Compute the RRT rows from the manifest + notes on disk (no rendering).
 
-    Raises ``YtMdError`` (exit 2) for manifest/state/output usage errors before
-    anything is written. Fully offline: no network I/O of any kind.
+    The join shared by :func:`run_index` and the round-3 M5 sheets sync, so
+    both compute the SAME table from the same inputs: manifest parsing via
+    ``batch.load_manifest``, the note join via ``_scan_notes``/``_build_rows``,
+    the batch-state status precedence, and the orphan warnings. Raises the
+    same ``YtMdError`` usage errors as ``run_index`` (manifest, state,
+    output-dir). ``link_base`` is the base for the rows' relative transcript
+    links (defaults to the resolved cwd). Fully offline: no network I/O.
     """
     from yt_md.pipeline import resolve_output_dir, resolve_workspace
 
     err_stream = err if err is not None else sys.stderr
-    out_stream = out if out is not None else sys.stdout
     resolved_env = dict(env) if env is not None else dict(os.environ)
     resolved_cwd = cwd if cwd is not None else Path.cwd()
 
@@ -485,21 +512,14 @@ def run_index(
         raise YtMdError.batch_manifest_invalid(
             f"manifest file {source_path} contains no videos (only comments or blank lines)"
         )
-    output_format = _resolve_format(options)
-
     workspace = resolve_workspace(resolved_env, resolved_cwd)
-    output_dir = resolve_output_dir(workspace, options.output_dir, options.allow_external_output)
+    resolved_output_dir = resolve_output_dir(workspace, output_dir, allow_external_output)
 
-    notes = _scan_notes(output_dir, err_stream)
-    state = batch.BatchState.load(output_dir / batch.BATCH_STATE_FILENAME)
+    notes = _scan_notes(resolved_output_dir, err_stream)
+    state = batch.BatchState.load(resolved_output_dir / batch.BATCH_STATE_FILENAME)
 
-    output_path: Path | None = None
-    link_base = resolved_cwd.resolve()
-    if options.output is not None:
-        output_path = _resolve_output_path(workspace, options.output, options.allow_external_output)
-        link_base = output_path.parent
-
-    rows = _build_rows(entries, notes, state, link_base)
+    base = link_base if link_base is not None else resolved_cwd.resolve()
+    rows = _build_rows(entries, notes, state, base)
 
     manifest_ids = {entry.video_id for entry in entries}
     orphans = sorted(
@@ -512,8 +532,59 @@ def run_index(
                 "is not in the manifest; excluded from the table",
                 file=err_stream,
             )
+    return RrtJoin(
+        entries=entries,
+        rows=rows,
+        note_paths={video_id: info.path for video_id, info in notes.items()},
+        orphans=orphans,
+        output_dir=resolved_output_dir,
+        source_name=source_path.name,
+    )
 
-    source_name = source_path.name
+
+def run_index(
+    source: str,
+    options: IndexOptions,
+    *,
+    env: Mapping[str, str] | None = None,
+    cwd: Path | None = None,
+    out: TextIO | None = None,
+    err: TextIO | None = None,
+) -> IndexSummary:
+    """Build the RRT from the manifest + notes on disk and write it out.
+
+    Raises ``YtMdError`` (exit 2) for manifest/state/output usage errors before
+    anything is written. Fully offline: no network I/O of any kind. The rows
+    come from :func:`collect_rrt_rows` (shared with the M5 sheets sync).
+    """
+    from yt_md.pipeline import resolve_workspace
+
+    err_stream = err if err is not None else sys.stderr
+    out_stream = out if out is not None else sys.stdout
+    resolved_env = dict(env) if env is not None else dict(os.environ)
+    resolved_cwd = cwd if cwd is not None else Path.cwd()
+
+    output_format = _resolve_format(options)
+    workspace = resolve_workspace(resolved_env, resolved_cwd)
+    output_path: Path | None = None
+    link_base = resolved_cwd.resolve()
+    if options.output is not None:
+        output_path = _resolve_output_path(workspace, options.output, options.allow_external_output)
+        link_base = output_path.parent
+
+    join = collect_rrt_rows(
+        source,
+        options.output_dir,
+        allow_external_output=options.allow_external_output,
+        link_base=link_base,
+        env=resolved_env,
+        cwd=resolved_cwd,
+        err=err_stream,
+    )
+    rows = join.rows
+    orphans = join.orphans
+    source_name = join.source_name
+
     if output_format == "html":
         text = _render_html(source_name, rows)
     elif output_format == "markdown":

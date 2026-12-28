@@ -104,6 +104,21 @@ def test_env_root_override_is_honored(tmp_path: Path) -> None:
     assert _check(report, "coordination_root").ok is True
 
 
+def test_default_env_consults_process_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """env=None (the application default) consults os.environ: VISCERAL_ROOT
+    set in the process environment is honored (regression: WO-V1b initially
+    passed env=None through, which skips the override by the V0 contract)."""
+    root = _fake_repo(tmp_path)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    monkeypatch.setenv("VISCERAL_ROOT", str(root))
+    report = run_doctor(start=plain)  # env=None -> os.environ
+    assert report.root == str(root.resolve())
+    assert _check(report, "coordination_root").ok is True
+
+
 def test_state_dir_not_creatable_fails_check(tmp_path: Path) -> None:
     """A root that is a plain file makes the state-dir check fail cleanly."""
     root = tmp_path / "afile"

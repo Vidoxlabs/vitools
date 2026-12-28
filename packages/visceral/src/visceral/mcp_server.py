@@ -25,6 +25,7 @@ the stdio contract test).
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from pathlib import Path
 from typing import Annotated, Literal
@@ -80,10 +81,15 @@ def _tool_error(exc: VisceralError | VisceralPathError) -> ToolError:
 
 
 def _resolve_root(root: str | None) -> Path:
-    """Explicit root path, else the coordination root resolved from the cwd."""
+    """Explicit root path, else the coordination root resolved from the cwd.
+
+    The process environment is passed explicitly so the ``VISCERAL_ROOT``
+    override is honored (harnesses launch visceral-mcp with it set;
+    resolve_coordination_root treats ``env=None`` as "do not consult env").
+    """
     if root is not None:
         return Path(root).expanduser().resolve()
-    return resolve_coordination_root(Path.cwd())
+    return resolve_coordination_root(Path.cwd(), dict(os.environ))
 
 
 @server.tool(

@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -179,10 +180,15 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _resolve_root(root_arg: str | None) -> Path:
-    """The coordination root: explicit --root, else resolved from the cwd."""
+    """The coordination root: explicit --root, else resolved from the cwd.
+
+    The process environment is passed explicitly so the ``VISCERAL_ROOT``
+    override is honored (resolve_coordination_root treats ``env=None`` as
+    "do not consult env" — the V0 paths contract).
+    """
     if root_arg is not None:
         return Path(root_arg).expanduser().resolve()
-    return resolve_coordination_root(Path.cwd())
+    return resolve_coordination_root(Path.cwd(), dict(os.environ))
 
 
 def _emit_json(payload: object) -> None:

@@ -384,6 +384,26 @@ def test_recon_outside_repo_exits_2_cleanly(
     assert "Traceback" not in captured.err
 
 
+def test_visceral_root_env_override_honored_by_cli(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """VISCERAL_ROOT in the process environment wins over cwd resolution
+    (regression: the CLI initially passed env=None, skipping the override)."""
+    root = _repo(tmp_path)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    monkeypatch.chdir(plain)
+    monkeypatch.setenv("VISCERAL_ROOT", str(root))
+    code = main(["status", "--json"])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["root"] == str(root.resolve())
+    code = main(["doctor", "--json"])
+    assert code in (0, 5)  # health depends on the machine; the root must be right
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["root"] == str(root.resolve())
+
+
 # --- drift guards ------------------------------------------------------------------------
 
 

@@ -171,7 +171,15 @@ def run_doctor(
     :func:`visceral.paths.resolve_coordination_root`) is the coordination
     root the state checks run against. A resolution failure is reported as
     a failed ``coordination_root`` check (root ``None``), not raised.
+
+    ``env`` defaults to the PROCESS environment (``os.environ``), so the
+    ``VISCERAL_ROOT`` override is honored in real use; tests inject an
+    explicit mapping (``{}`` isolates from the process environment). This
+    mirrors yt-md's doctor (correction 16) — passing ``env=None`` straight
+    through to resolve_coordination_root would skip the override entirely
+    (the V0 paths contract treats ``None`` as "do not consult env").
     """
+    environment = dict(env) if env is not None else dict(os.environ)
     warnings: list[str] = []
     checks: list[CheckResult] = [_check_python(), _check_sqlite_wal()]
 
@@ -184,7 +192,7 @@ def run_doctor(
     else:
         probe_start = start if start is not None else Path.cwd()
     try:
-        probed = resolve_coordination_root(probe_start, env)
+        probed = resolve_coordination_root(probe_start, environment)
         root_ok = True
         root_detail = str(probed)
         if resolved_root is None:

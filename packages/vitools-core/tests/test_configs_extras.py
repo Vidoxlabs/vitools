@@ -203,15 +203,55 @@ def test_cli_configs_malformed_spec_exits_2(
         assert "malformed --extra" in capsys.readouterr().err
 
 
-def test_cli_configs_conflicting_duplicates_exit_2(
+def test_cli_configs_undeclared_repeated_extra_exits_2(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Multi-extra support never bypasses per-name manifest validation."""
     root = make_repo_with_extras(tmp_path)
     code = main(
         ["configs", "--root", str(root), "--extra", "demo-tool:asr", "--extra", "demo-tool:x"]
     )
     assert code == 2
-    assert "two different extras" in capsys.readouterr().err
+    assert "does not declare an extra named 'x'" in capsys.readouterr().err
+
+
+def test_cli_configs_repeated_declared_extras_exit_0(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Repeated flags for one tool render one ordered PEP 508 extra list."""
+    root = make_repo_with_extras(tmp_path)
+    manifest_path = root / "packages" / "demo-tool" / "vitool.toml"
+    write_file(
+        manifest_path,
+        manifest_path.read_text(encoding="utf-8")
+        + """
+[runtime.extras.vectors]
+name = "Vector index"
+purpose = "Local vector search."
+approximate_installed_size_mb = 10
+""",
+    )
+    code = main(
+        [
+            "configs",
+            "--root",
+            str(root),
+            "--extra",
+            "demo-tool:asr",
+            "--extra",
+            "demo-tool:vectors",
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    expected = DEMO_EXTRA_SOURCE.replace("[asr]", "[asr,vectors]")
+    assert out.count(expected) == len(SERVER_ENTRY_PATHS)
+    files = standalone_configs(root, {"demo-tool": "asr,vectors"})
+    deeplinks = files[DEEPLINKS_PATH].decode("utf-8")
+    match = re.search(r"config=([A-Za-z0-9_=-]+)", deeplinks)
+    assert match is not None
+    payload = json.loads(base64.urlsafe_b64decode(match.group(1)))
+    assert payload["args"][1] == expected
 
 
 def test_cli_configs_local_plus_extra_exits_2(

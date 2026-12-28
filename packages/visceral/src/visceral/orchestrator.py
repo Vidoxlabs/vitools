@@ -18,8 +18,9 @@ Stage semantics (exact)
    their FK; re-running recon on the same run REPLACES its findings.
 2. **Plan** (:func:`plan`) — ``assess_complexity`` -> ``create_plan``
    (with ``existing_run_ok=True`` so a recon-created run is upgraded in
-   place, created_at preserved, prior tasks/critiques replaced) ->
-   ``finalize_plan`` (fails closed on unresolved full_swarm blockers).
+   place, created_at preserved, prior tasks/critiques/leases/verifications
+   replaced, events kept) -> ``finalize_plan`` (fails closed on unresolved
+   full_swarm blockers).
 3. **Execute** (:func:`claim` / :func:`checkpoint` / :func:`run`) —
    ``claim`` acquires one lease per task pattern via
    :func:`visceral.leases.acquire_lease` (holder = worker id;
@@ -594,7 +595,9 @@ def plan(
 
     Wraps the V1a planner: ``assess_complexity`` maps the four inputs to a
     mode, ``create_plan`` (with ``existing_run_ok=True`` so a recon-created
-    run is upgraded in place) persists runs/tasks/critiques/events, and
+    run is upgraded in place; a re-plan also clears the run's prior leases
+    and verifications so no stale lease blocks a fresh claim and no stale
+    verdict leaks into ``learn``) persists runs/tasks/critiques/events, and
     ``finalize_plan`` refuses unresolved full_swarm blockers with
     ``VISCERAL_UNRESOLVED_BLOCKERS`` (exit 3).
     """

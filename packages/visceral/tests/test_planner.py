@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -577,5 +577,62 @@ def test_finalize_unknown_run_raises(tmp_path: Path) -> None:
         with pytest.raises(VisceralError) as excinfo:
             finalize_plan(conn, run_id="nope", now=T0)
         assert excinfo.value.code == "VISCERAL_PLAN_INVALID"
+    finally:
+        conn.close()
+
+
+def test_create_plan_existing_run_ok_clears_leases_and_verifications(
+    tmp_path: Path,
+) -> None:
+    """WO-V3b finding 2: re-planning over an existing run (existing_run_ok)
+    deletes that run's leases and verifications inside the same write
+    transaction, while the events audit log is preserved."""
+    root = tmp_path / "repo"
+    spec = _spec("run-1", [_task("task-a", patterns=["src/**"])])
+    create_plan(root, spec, now=T0)
+    acquired = T0.isoformat(timespec="microseconds")
+    expires = (T0 + timedelta(hours=1)).isoformat(timespec="microseconds")
+    conn = _conn(root)
+    try:
+        with db.write_transaction(conn):
+            conn.execute(
+                "INSERT INTO leases (lease_id, path_pattern, holder, run_id, task_id,"
+                " acquired_at, expires_at) VALUES ('lease-1', 'src/**', 'worker-1',"
+                " 'run-1', 'task-a', ?, ?)",
+                (acquired, expires),
+            )
+            conn.execute(
+                "INSERT INTO verifications (verification_id, run_id, task_id, verifier,"
+                " status, evidence_json, created_at) VALUES ('ver-1', 'run-1', 'task-a',"
+                " 'v', 'failed', '{}', ?)",
+                (acquired,),
+            )
+    finally:
+        conn.close()
+    create_plan(root, spec, now=T0, existing_run_ok=True)
+    conn = _conn(root)
+    try:
+        assert (
+            conn.execute("SELECT COUNT(*) AS n FROM leases WHERE run_id = 'run-1'").fetchone()["n"]
+            == 0
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) AS n FROM verifications WHERE run_id = 'run-1'"
+            ).fetchone()["n"]
+            == 0
+        )
+        # Tasks are replaced and the events audit log is preserved.
+        assert (
+            conn.execute("SELECT COUNT(*) AS n FROM tasks WHERE run_id = 'run-1'").fetchone()["n"]
+            == 1
+        )
+        kinds = [
+            str(row["kind"])
+            for row in conn.execute(
+                "SELECT kind FROM events WHERE run_id = 'run-1' ORDER BY event_id"
+            ).fetchall()
+        ]
+        assert kinds.count("plan_created") == 2
     finally:
         conn.close()

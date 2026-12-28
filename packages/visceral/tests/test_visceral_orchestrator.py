@@ -467,6 +467,90 @@ def test_claim_different_tasks_with_overlapping_patterns_conflict(tmp_path: Path
         conn.close()
 
 
+def _replan(root: Path, run_id: str = "run-1") -> None:
+    """Re-plan an existing run through the orchestrator plan wrapper."""
+    plan(
+        root,
+        run_id=run_id,
+        tasks=[_task("task-a", patterns=["src/**"])],
+        estimated_files=9,
+        cross_module=2,
+        ambiguity_level=1,
+        risk_level=0,
+        now=T0,
+    )
+
+
+def test_replan_clears_stale_leases_and_allows_immediate_reclaim(tmp_path: Path) -> None:
+    """WO-V3b finding 2: re-planning an existing run deletes its leases in
+    the same write transaction, so a fresh claim succeeds immediately (no
+    TTL wait); the events audit log is preserved."""
+    root = _repo(tmp_path)
+    _replan(root)
+    claim(root, run_id="run-1", task_id="task-a", holder="worker-1", now=T0)
+    conn = db.connect(root)
+    try:
+        assert conn.execute("SELECT COUNT(*) AS n FROM leases").fetchone()["n"] == 1
+    finally:
+        conn.close()
+    _replan(root)
+    conn = db.connect(root)
+    try:
+        assert conn.execute("SELECT COUNT(*) AS n FROM leases").fetchone()["n"] == 0
+    finally:
+        conn.close()
+    assert _task_status(root, "run-1", "task-a") == "pending"
+    # A new claim succeeds immediately at the SAME timestamp: the stale
+    # lease (ttl 300s) would still be active and would block it.
+    result = claim(root, run_id="run-1", task_id="task-a", holder="worker-2", now=T0)
+    assert [lease.path_pattern for lease in result.leases] == ["src/**"]
+    # Events history (audit log) survives the re-plan.
+    kinds = _event_kinds(root, "run-1")
+    assert kinds.count("plan_created") == 2
+    assert "task_claimed" in kinds
+
+
+def test_replan_clears_stale_verifications_so_learn_ignores_old_verdict(
+    tmp_path: Path,
+) -> None:
+    """WO-V3b finding 2: re-planning deletes the run's verifications, so
+    learn does not reuse a stale failed verdict for a re-created task_id."""
+    root = _repo(tmp_path)
+    _replan(root)
+    run(root, run_id="run-1", worker=noop_worker, now=T0)
+
+    def failing_verifier(packet: HandoffPacket) -> VerificationOutcome:
+        return VerificationOutcome(task_id=packet.task_id, status="failed")
+
+    verify(root, run_id="run-1", verifier=failing_verifier, now=T0)
+    conn = db.connect(root)
+    try:
+        assert conn.execute("SELECT COUNT(*) AS n FROM verifications").fetchone()["n"] == 1
+    finally:
+        conn.close()
+    _replan(root)
+    conn = db.connect(root)
+    try:
+        assert conn.execute("SELECT COUNT(*) AS n FROM verifications").fetchone()["n"] == 0
+    finally:
+        conn.close()
+    # Re-execute the re-created task and learn: with the stale verdict
+    # gone, the completed task counts as a success (failure_rate 0.0).
+    run(root, run_id="run-1", worker=noop_worker, now=T0)
+    summary = learn(root, run_id="run-1", now=T0)
+    assert summary.recorded == 1
+    conn = db.connect(root)
+    try:
+        row = conn.execute(
+            "SELECT polarity, failure_rate FROM learnings WHERE pattern = 'src/**'"
+        ).fetchone()
+        assert row is not None
+        assert row["polarity"] == "positive"
+        assert row["failure_rate"] == 0.0
+    finally:
+        conn.close()
+
+
 def test_checkpoint_completes_and_releases_leases(tmp_path: Path) -> None:
     """checkpoint claimed -> completed releases the task's leases + event."""
     root = _planned_root(tmp_path)

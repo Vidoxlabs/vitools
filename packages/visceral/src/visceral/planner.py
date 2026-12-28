@@ -487,6 +487,14 @@ def _insert_run(
     sqlite3.IntegrityError); with ``existing_run_ok=True`` the row is
     upgraded in place (created_at preserved) and any prior tasks/critiques
     of the run are replaced (re-plan semantics).
+
+    WO-V3b finding 2: the re-plan branch also deletes the run's ``leases``
+    and ``verifications`` rows inside the same write transaction — leases
+    have no FK by design and verifications only cascade on run DELETE (the
+    run row is UPDATEd here), so without this a re-plan stranded active
+    leases (blocking new claims until TTL) and let ``learn`` reuse stale
+    verification verdicts for re-created task_ids. ``events`` (the audit
+    log) is deliberately preserved.
     """
     meta = {
         "triage": spec.triage.model_dump(mode="json"),
@@ -501,6 +509,8 @@ def _insert_run(
             )
         conn.execute("DELETE FROM tasks WHERE run_id = ?", (spec.run_id,))
         conn.execute("DELETE FROM plan_critiques WHERE run_id = ?", (spec.run_id,))
+        conn.execute("DELETE FROM leases WHERE run_id = ?", (spec.run_id,))
+        conn.execute("DELETE FROM verifications WHERE run_id = ?", (spec.run_id,))
         conn.execute(
             "UPDATE runs SET repo_root = ?, mode = ?, status = 'planning',"
             " updated_at = ?, meta_json = ? WHERE run_id = ?",

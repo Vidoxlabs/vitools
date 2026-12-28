@@ -67,6 +67,8 @@ yt-md batch <source> [--output-dir DIR] [--languages LANG ...]
              [--max-tier captions|asr] [--allow-translation]
              [--whisper-model ID] [--force-refresh]
              [--allow-external-output] [--delay-seconds N]
+yt-md index <source> [--output-dir DIR] [--output PATH]
+             [--format html|markdown|csv] [--allow-external-output]
 yt-md --version
 ```
 
@@ -132,6 +134,70 @@ IP block; 2 for manifest/state usage errors (`YT_BATCH_MANIFEST_INVALID`) and
 argparse usage errors; otherwise the exit code of the FIRST failed video
 (e.g. 3 for `YT_VIDEO_UNAVAILABLE`); 1 for unexpected internal errors via the
 top-level boundary.
+
+### `yt-md index <source>` (round-3 M4, CLI only — no MCP tool)
+
+Generates the Research Reference Table (RRT) OFFLINE from a manifest plus the
+notes on disk — no network I/O of any kind. The manifest uses the SAME formats
+and the SAME parser as `yt-md batch` (plain text / `.json` / `.csv` with
+optional `ref_id`/`title`/`url`/`video_id`/`date_added`); rows are joined with
+`--output-dir`/*.md notes by each note's frontmatter `video_id`.
+
+| Parameter | Type | Default | Limits / notes |
+| :-- | :-- | :-- | :-- |
+| `source` | string | required | Manifest file; identical formats and row rules as `yt-md batch` (shared `load_manifest`; malformed rows raise `YT_BATCH_MANIFEST_INVALID`, exit 2, naming the row) |
+| `--output-dir` | string | `"./notes/transcripts"` | Notes directory; same resolution/containment rules as `transcribe`. Read-only: the command never creates or modifies notes or the state file |
+| `--output` | string \| null | `null` (stdout) | RRT output file path, resolved like `--output-dir` (parent dir containment; `..` traversal refused). Transcript links are relative to this file's directory; on stdout they are relative to the current working directory. Written atomically (temp file + rename) |
+| `--format` | `"html" \| "markdown" \| "csv"` | inferred | `--format` wins; otherwise inferred from the `--output` extension (`.html`/`.htm`, `.md`/`.markdown`, `.csv`); stdout without `--format` defaults to `html`. An unrecognized extension without `--format` is a clean exit-2 error |
+| `--allow-external-output` | bool | `false` | Same as `transcribe` (applies to both `--output-dir` and `--output`) |
+
+**Rows.** Every manifest row appears IN MANIFEST ORDER (duplicate video IDs
+kept — the manifest is the source of truth), including pending rows with no
+note on disk. Ref ID: the manifest `ref_id` when present, otherwise the row's
+1-based manifest position formatted `RRT-001`, `RRT-002`, … (stable for a
+given manifest). Status precedence: a joinable note on disk →
+`Transcript Ready`; else the batch state file (`.yt-md-batch-state.json` in
+the output dir) records the video as `ip_blocked` → `IP Blocked`; else →
+`Pending` (a `done` state whose note file is missing, or a `failed` state,
+also yields `Pending`). Date Added: manifest `date_added`, else the note
+frontmatter's `extracted_at_utc` date, else its `upload_date`, else empty.
+Title: manifest `title`, else the note frontmatter `title`, else the video ID.
+
+**Links.** The YouTube Video Link always uses the canonical
+`https://www.youtube.com/watch?v=<id>` URL built from the validated video ID —
+never a URL taken from a manifest row or note frontmatter (so `javascript:`
+or non-http(s) hrefs are impossible). The Transcript File Link is a local
+RELATIVE POSIX path from the output file's directory to the note (empty for
+pending rows), so the folder stays portable when moved or zipped.
+
+**Output formats.** HTML replicates the RRT layout: an
+`<h1>Research Reference Table (RRT)</h1>` heading, a short subtitle line
+(`Generated offline by yt-md index from <manifest> — N references (…)`), and
+a table with the five RRT columns; titles are `<a href="…">title</a>`
+hyperlinks and status is plain text. The HTML is fully static (no JS, no
+external assets) and HTML-escapes ALL untrusted text (manifest titles,
+ref_ids, dates, file names). Markdown uses the same five columns with
+`[title](url)` links (pipes in titles escaped). CSV uses plain values with
+proper quoting and carries SIX columns — `Ref ID, Title, Video URL,
+Transcript File Link, Status, Date Added` — because CSV has no hyperlinks, so
+title and URL are separate. Output is deterministic (no timestamp) so the
+RRT diffs cleanly in version control. The table goes to `--output` (stdout
+stays empty) or to stdout when `--output` is omitted; a one-line
+`index summary: rows=N ready=X pending=Y blocked=Z orphans=W -> <dest>`
+always goes to stderr.
+
+**Orphan and unjoinable notes.** `.md` files whose frontmatter `video_id` is
+not in the manifest are listed to stderr as a warning (`index: warning:
+orphan note …`) and EXCLUDED from the table. Notes with unreadable
+frontmatter, no valid `video_id`, or a duplicate `video_id` (first in sorted
+filename order wins) are likewise warned about and skipped.
+
+**Exit codes.** 0 success; 2 for manifest/state usage errors (shared
+`YT_BATCH_MANIFEST_INVALID`, including an empty manifest or a corrupt batch
+state file) and for output-target problems (`YT_OUTPUT_PATH_UNSAFE`:
+traversal, outside the workspace without the flag, unwritable target,
+unknown format); 1 via the top-level internal-error boundary. Never a
+traceback.
 
 ## Environment variables
 

@@ -31,8 +31,25 @@ from collections.abc import Mapping
 from pathlib import Path
 
 #: Folder names that are never valid lease targets (matched after folding).
+#: ``.visceral`` is the tool's own coordination state directory: workers must
+#: never lease or write the coordination database and plan files (WO-V3b
+#: review finding 3). It is kept as a LITERAL mirroring
+#: ``visceral.db.STATE_DIR_NAME`` because this module must stay stdlib-only —
+#: the CLI imports it at module level and ``visceral.db`` is deliberately
+#: lazy (see tests/test_visceral_lazy_imports.py); the drift guard
+#: ``test_blocked_set_covers_the_state_dir_name`` pins the two together.
 BLOCKED_FOLDER_NAMES: frozenset[str] = frozenset(
-    {".git", ".claude", ".codex", ".cursor", ".agents", ".vibe", ".opencode", ".ssh"}
+    {
+        ".git",
+        ".claude",
+        ".codex",
+        ".cursor",
+        ".agents",
+        ".vibe",
+        ".opencode",
+        ".ssh",
+        ".visceral",
+    }
 )
 
 #: Non-secret environment variable overriding coordination-root discovery
@@ -233,7 +250,8 @@ def validate_rel_pattern(pattern: str, root: Path | None = None) -> str:
             raise VisceralPathError(
                 "VISCERAL_PATTERN_BLOCKED",
                 f"pattern {pattern!r} targets the blocked folder {segment!r} "
-                "(agent configuration and VCS directories are never valid lease targets)",
+                "(agent configuration, VCS, and coordination-state directories "
+                "are never valid lease targets)",
             )
     if root is not None:
         _check_literal_prefix(root, segments, pattern)

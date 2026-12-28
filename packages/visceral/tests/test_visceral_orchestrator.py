@@ -188,6 +188,19 @@ def test_recon_pattern_filter_and_validation(tmp_path: Path) -> None:
     assert "VISCERAL_PATTERN_TRAVERSAL" in excinfo.value.message
 
 
+def test_recon_prunes_state_dir_and_validate_rejects_it(tmp_path: Path) -> None:
+    """WO-V3b finding 3: recon pruning and pattern validation agree on the
+    state directory — recon never records .visceral files (the state db
+    exists by walk time), and lease patterns targeting it are rejected."""
+    root = _repo(tmp_path)
+    summary = recon(root, run_id="run-1", now=T0)
+    assert summary.files_scanned == 2  # src/a.py, src/b.py; .git + .visceral pruned
+    with pytest.raises(VisceralError) as excinfo:
+        recon(root, run_id="run-2", patterns=[".visceral/**"], now=T0)
+    assert excinfo.value.code == "VISCERAL_PLAN_INVALID"
+    assert "VISCERAL_PATTERN_BLOCKED" in excinfo.value.message
+
+
 def test_recon_rerun_replaces_findings(tmp_path: Path) -> None:
     """Re-running recon on the same run replaces findings (idempotent count)."""
     root = _repo(tmp_path)

@@ -218,7 +218,16 @@ def test_invalid_task_id_slug_raises() -> None:
 
 @pytest.mark.parametrize(
     "pattern",
-    ["/absolute/**", "../traversal/**", "a/../b", ".git/config", "a//b", ""],
+    [
+        "/absolute/**",
+        "../traversal/**",
+        "a/../b",
+        ".git/config",
+        ".visceral/**",
+        ".visceral/state.db",
+        "a//b",
+        "",
+    ],
 )
 def test_invalid_patterns_raise_plan_invalid(pattern: str) -> None:
     """Every pattern is validated through paths.validate_rel_pattern."""

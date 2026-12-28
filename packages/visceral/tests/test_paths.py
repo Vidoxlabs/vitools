@@ -248,3 +248,50 @@ def test_validate_without_root_skips_filesystem_checks() -> None:
     assert validate_rel_pattern("src/auth/**") == "src/auth/**"
     with pytest.raises(VisceralPathError):
         validate_rel_pattern("../evil")
+
+
+def test_state_dir_is_a_blocked_lease_target(tmp_path: Path) -> None:
+    """WO-V3b finding 3: the tool's own coordination state directory is a
+    blocked lease target — workers must never claim/write the coordination
+    database or plan files. Literal segments are rejected at any position."""
+    for pattern in (
+        ".visceral/**",
+        ".visceral/state.db",
+        ".visceral/plans/run-1.md",
+        "src/.visceral/x",
+    ):
+        with pytest.raises(VisceralPathError) as excinfo:
+            validate_rel_pattern(pattern, root=tmp_path)
+        assert excinfo.value.code == "VISCERAL_PATTERN_BLOCKED"
+
+
+def test_state_dir_confusable_variants_rejected(tmp_path: Path) -> None:
+    """WO-V3b finding 3: casefold and NFKC confusables of ``.visceral`` are
+    rejected too (a case-insensitive filesystem aliases them to the real
+    state directory)."""
+    upper = ".VISCERAL"
+    assert upper != ".visceral"
+    fullwidth = "".join(chr(ord(char) + 0xFEE0) for char in ".visceral")
+    assert fullwidth != ".visceral"
+    for name in (upper, fullwidth):
+        with pytest.raises(VisceralPathError) as excinfo:
+            validate_rel_pattern(f"{name}/**", root=tmp_path)
+        assert excinfo.value.code == "VISCERAL_PATTERN_BLOCKED"
+
+
+def test_similar_but_distinct_folder_names_still_allowed(tmp_path: Path) -> None:
+    """WO-V3b finding 3 (control): names that merely resemble ``.visceral``
+    are not over-blocked; ordinary patterns still validate unchanged."""
+    for pattern in (".visceralish/**", "visceral/**", "src/**", "src/.visceral-notes/x"):
+        assert validate_rel_pattern(pattern, root=tmp_path) == pattern
+
+
+def test_blocked_set_covers_the_state_dir_name() -> None:
+    """Drift guard (WO-V3b finding 3): ``BLOCKED_FOLDER_NAMES`` carries
+    ``.visceral`` as a literal mirroring ``db.STATE_DIR_NAME`` (paths must
+    stay stdlib-only for the lazy CLI imports), so pin the two together."""
+    from visceral import db
+    from visceral.paths import BLOCKED_FOLDER_NAMES, fold_folder_name
+
+    folded_blocked = {fold_folder_name(name) for name in BLOCKED_FOLDER_NAMES}
+    assert fold_folder_name(db.STATE_DIR_NAME) in folded_blocked

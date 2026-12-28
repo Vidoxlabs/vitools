@@ -2050,3 +2050,45 @@ changed; no new test files.
   restoring the placeholders.
 - **docs/STATUS.md not updated** (visceral workstream precedent: decisions
   only). Reverse: add a section if the owner wants it.
+
+## 2026-12-28 (Visceral WO-V2b: two correctness fixes found by the WO-V2 skills session, branch `wo/v2b`)
+
+WO-V2b fixes the two doc/behavior mismatches the WO-V2 entry recorded as
+"found in package code, NOT fixed (WO-V2 scope)". Tests were written first
+and observed failing before each fix; both skills' docs were updated to the
+fixed behavior and `uv run vitools sync` re-vendored the generated copies.
+
+- **Fix 1 — blocker remediation referenced a nonexistent command
+  (errors.py).** `DEFAULT_REMEDIATIONS["VISCERAL_UNRESOLVED_BLOCKERS"]`
+  said "(visceral resolve)", but v0.1.0 has no `resolve` CLI subcommand or
+  MCP tool; resolution is Python-API only (`visceral.planner.resolve_critique`),
+  which is consistent because the blocker error is only reachable
+  programmatically (CLI/MCP `plan` uses a no-op critic that never emits
+  blockers). The remediation now references `planner.resolve_critique`
+  (Python API) and re-running finalize. A `resolve-critique` CLI/MCP
+  surface is DEFERRED (potential v0.2.0). The skills already documented
+  the API-only reality, so no skill text quoted the old remediation;
+  the regression test pins that the remediation names `resolve_critique`
+  and no `visceral resolve` command. Reverse: restore the old string
+  (the regression test then fails).
+- **Fix 2 — failed verification counted as a learning success
+  (orchestrator.py `learn`).** Previously `learn` derived outcomes from
+  task status alone (`completed`/`verified` = success, `failed` =
+  failure), so a task that FAILED verification (which leaves the task
+  `completed`) was counted as a success and never fed `failure_rate`,
+  corrupting the >60% inversion signal. New derivation rule: a task
+  counts as a FAILURE when its task status is `failed` OR its latest
+  verification verdict for that task (queried from `verifications`,
+  ordered by `created_at` with `rowid` tie-break for same-timestamp
+  re-verification) is `failed`; a task counts as success only when
+  `completed`/`verified` with no failed latest verification; other
+  statuses stay excluded. The task status itself is unchanged (`completed`
+  stays `completed` — the work was done; the verdict lives in
+  `verifications`). No schema change was needed: `verifications` already
+  carries `task_id` + `status` + `created_at`, sufficient to identify the
+  latest verdict per task (SCHEMA_VERSION stays 2). The module docstring,
+  the `learn` docstring, and the four skill-doc passages describing the
+  old derivation were updated. Reverse: derive outcomes from task status
+  alone again (the regression tests then fail).
+- **docs/STATUS.md not updated** (visceral workstream precedent: decisions
+  only). Reverse: add a section if the owner wants it.

@@ -1726,3 +1726,117 @@ entry, and regenerate (`vitools sync`).
   15x; existing tests untouched). Verified: 0 failures in 30 consecutive
   concurrency-suite runs (~570 race executions) vs ~1/5 pre-fix.
 - **Reverse:** restore the old pragma order (reintroduces the flake).
+
+## 2026-12-28 (Visceral WO-V1a: triage, planner, learning, branch `wo/v1a`)
+
+WO-V1a lands `errors.py`, `triage.py`, `planner.py`, `learning.py` plus a
+deliberate schema v1 -> v2 bump in `db.py`. All 79 new tests were shown
+failing first (ModuleNotFoundError for the four new modules; `assert 1 == 2`
+on `db.SCHEMA_VERSION`; `table tasks has no column named meta_json`).
+
+- **Error taxonomy mirrors yt-md** (`errors.py`): `VisceralError` carries
+  code/message/exit_code/remediation; `ERROR_EXIT_CODES` and
+  `DEFAULT_REMEDIATIONS` key sets are kept equal (test-enforced). Exit
+  codes: 1 internal, 2 usage-class input errors (`VISCERAL_PLAN_INVALID`,
+  `VISCERAL_TRIAGE_INVALID`, `VISCERAL_LEARNING_INVALID`), 3 domain blocked
+  state (`VISCERAL_UNRESOLVED_BLOCKERS`); 4+ reserved for WO-V1b. Reverse:
+  delete `errors.py` and the imports in the three WO-V1a modules.
+- **Complexity Score rubric (triage.py), deterministic and pure.**
+  `estimated_files` bands 0-3/4-8/9-20/21+ -> 0/1/2/3 points (cap 3);
+  `cross_module`, `ambiguity_level`, `risk_level` are int levels 0-3
+  contributing their level in points (cap 3 each); score = sum (0-12).
+  Mode bands: 0-2 `fast_path`, 3-5 `lite_swarm`, 6-12 `full_swarm`.
+  Isolation: score >= 9 -> `git_worktree`, else `shared_root` (workers
+  below 9 rely on file-pattern leases in the shared root). Inputs are
+  pydantic strict ints (bools/floats rejected); `ValidationError` is
+  converted to a clean `VISCERAL_TRIAGE_INVALID`. Reverse: delete
+  `triage.py`; no other module depends on its constants yet.
+- **Wave assignment + intra-wave overlap auto-deferral (planner.py).**
+  Kahn topological sort with the ready set drawn in ascending `task_id`
+  order (one deterministic topological order); cycles raise
+  `VISCERAL_PLAN_INVALID` naming one concrete cycle (DFS over the
+  unprocessed subgraph, edges sorted) — never a hang. Deferral rule:
+  tasks are assigned final waves in that topological order; each task
+  takes the smallest wave W strictly above every dependency's wave with
+  no already-placed task in W whose patterns overlap (any pair via
+  `leases.patterns_overlap`); on overlap W increments — so within a wave
+  the lexicographically later `task_id` defers into a subsequent wave,
+  deterministically (stable ordering by `task_id`, not input order).
+  Reverse: remove the `while` deferral loop (tasks then share waves
+  whenever dependencies allow).
+- **Pattern validation wired into planning.** Every task pattern goes
+  through `paths.validate_rel_pattern` (syntax in `assign_waves`,
+  root-aware — symlink escapes, resolved blocked folders — in
+  `create_plan`); violations raise `VISCERAL_PLAN_INVALID` with the
+  original `VisceralPathError` code quoted and chained. This wires the
+  V0 validator in, which V0 noted was not yet wired anywhere. Reverse:
+  drop the two validation loops.
+- **Full-swarm Red-Team blocker gate fails closed (planner.py).** For
+  `full_swarm` plans only, `create_plan` invokes an injectable `critic`
+  callable (plain function seam — no LLM, zero-daemon deterministic
+  code; tests script blocker/non-blocker critiques) and records each
+  critique in `plan_critiques` with `verdict` = severity
+  (`blocker`/`warning`/`info`, the WO-V1a-defined vocabulary) and
+  `resolved_at` NULL. `finalize_plan` raises
+  `VISCERAL_UNRESOLVED_BLOCKERS` (exit 3) naming the blocking critique
+  ids while any blocker is unresolved, and succeeds once
+  `resolve_critique` records resolution (`resolved_at` set, idempotent).
+  For non-`full_swarm` modes the gate is skipped entirely (keys off
+  `runs.mode`; the critic is never invoked). A `full_swarm` plan created
+  without a critic has no critiques and finalizes clean — WO-V1b wires
+  the real critic. Reverse: delete the gate branch in `finalize_plan`.
+- **Schema v2 (deliberate bump, `SCHEMA_VERSION = 2`).** Two columns the
+  planner requires: `plan_critiques.resolved_at TEXT` (NULL =
+  unresolved; records blocker resolution in the table) and
+  `tasks.meta_json TEXT NOT NULL DEFAULT '{}'`. Fresh databases get both
+  from `SCHEMA_STATEMENTS`; databases stamped `user_version = 1` walk
+  the new `MIGRATIONS` table (`ALTER TABLE ... ADD COLUMN` x2) inside
+  one `BEGIN IMMEDIATE` at connect — rows preserved, reconnect
+  idempotent, loud `RuntimeError` when no migration path exists; a
+  newer-than-SCHEMA_VERSION database is used as-is (V0 rule kept). The
+  busy_timeout-before-WAL connect fix is untouched. Reverse: restore
+  `SCHEMA_VERSION = 1`, drop `MIGRATIONS` and the two columns (v2
+  databases would need a down-migration, which does not exist — rebuild
+  state.db instead; it is derivable local state).
+- **Handoff persistence choice.** Worker Handoff Packets
+  (`planner.HandoffPacket` pydantic model: run_id, task_id, title,
+  patterns, wave, depends_on, acceptance, mode) are persisted as JSON in
+  `tasks.meta_json` (the spec's first option; the V0 tasks table had no
+  meta_json, hence the v2 column). `runs.meta_json` carries
+  `{"triage": <TriageResult dump>, "plan_file": ...}`; `runs.status`
+  moves `planning` -> `ready` at finalize; `tasks.status` starts
+  `pending`; `events` record `plan_created`/`critique_recorded`/
+  `critique_resolved`/`plan_finalized`. WO-V1b reads packets via
+  `load_handoff_packets` and plans via `load_plan`. Reverse: point
+  WO-V1b at a different column and drop the v2 `tasks.meta_json`.
+- **Plan document determinism.** `.visceral/plans/<run_id>.md` is
+  written after the DB transaction commits (DB is the source of truth;
+  the .md is a rendered artifact) via the newly public
+  `db.write_file_atomic` (temp + os.replace; promoted from V0's private
+  `_write_file_atomic`, unchanged logic). The document embeds no
+  wall-clock timestamps, so identical inputs (including injected `now`
+  and critic output) produce identical bytes — tested across two roots.
+  Reverse: inline timestamps (breaks the byte-determinism test).
+- **Learning rules (learning.py).** Inversion: `failure_rate` STRICTLY
+  greater than 0.60 inverts the effective polarity (exactly 0.60 does
+  not; boundary tested); stored polarity never mutates, inversion is
+  exposed as `effective_polarity`. Decay: `effective_confidence =
+  confidence * 0.5 ** (age_days / 90)` with age measured from
+  `last_seen` (chosen over `created_at` so a re-record refreshes the
+  decay clock), negative ages clamped to 0, injectable `now`; exact
+  values tested at 0/90/180 days. Recording: upsert by
+  `(pattern, polarity)` inside one `write_transaction` — on conflict
+  `sample_count` +1 and `confidence`/`failure_rate`/`note`/`last_seen`
+  take the passed values, `learning_id`/`created_at` preserved; FTS
+  trigger sync verified for insert/update/delete. Recall: query
+  tokenized to `\w+` word tokens, each phrase-quoted and OR-ed into a
+  metacharacter-safe FTS5 MATCH; ranked by raw `bm25()` ascending (more
+  negative = better), tie-broken by `(pattern, polarity)`; empty /
+  tokenless / no-match queries return []. Export: atomic
+  `.visceral/learnings.jsonl`, one JSON object per line with effective
+  fields, ordered by `(pattern, polarity)`; stays trackable (the V0
+  `.gitignore` ignores only `state.db*`). Reverse: delete `learning.py`.
+- **mypy strict note.** `math.pow(0.5, x)` is used for the decay
+  instead of `0.5 ** x` because typeshed types `float ** float` as Any
+  (negative-base complex case), which fails `no-any-return` under
+  `--strict`. Reverse: none needed (behavior identical for base 0.5).

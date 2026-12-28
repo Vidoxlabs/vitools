@@ -22,12 +22,18 @@ Stage semantics (exact)
    replaced, events kept) -> ``finalize_plan`` (fails closed on unresolved
    full_swarm blockers).
 3. **Execute** (:func:`claim` / :func:`checkpoint` / :func:`run`) —
-   ``claim`` acquires one lease per task pattern via
-   :func:`visceral.leases.acquire_lease` (holder = worker id;
-   ``LeaseConflictError`` -> clean ``VISCERAL_LEASE_CONFLICT``, with
-   compensation releasing already-acquired patterns), then conditionally
-   moves the task ``pending`` -> ``claimed`` (rowcount-checked, so
-   concurrent claims serialize with exactly one winner). ``checkpoint``
+   ``claim`` runs ONE ``BEGIN IMMEDIATE`` write transaction (WO-V3c)
+   covering the run/task lookup, the ``pending`` check, one lease per
+   task pattern via :func:`visceral.leases.acquire_lease_in_transaction`
+   (holder = worker id), the conditional ``pending`` -> ``claimed``
+   status update, and the ``task_claimed`` event. Because every writer
+   takes ``BEGIN IMMEDIATE``, a concurrent re-plan (itself one write
+   transaction) can only land entirely before or entirely after a claim —
+   never between the lease inserts and the status update, which pre-V3c
+   left the task claimed with zero leases. A ``LeaseConflictError``
+   rolls the whole transaction back (the rollback is the compensation)
+   and surfaces as a clean ``VISCERAL_LEASE_CONFLICT``; concurrent claims
+   serialize with exactly one winner. ``checkpoint``
    applies validated status transitions and releases the task's leases at
    terminal statuses. ``run`` walks waves in ``(wave, task_id)`` order over
    :func:`visceral.planner.load_handoff_packets`: claim -> WorkerFn ->
@@ -629,83 +635,91 @@ def claim(
     ttl_seconds: float = 300.0,
     now: datetime | None = None,
 ) -> ClaimResult:
-    """Stage 3 claim: lease the task's patterns and mark it claimed.
+    """Stage 3 claim: lease the task's patterns and mark it claimed — atomically.
 
-    Acquires one lease per task pattern via
-    :func:`visceral.leases.acquire_lease`; a ``LeaseConflictError`` becomes a
-    clean ``VISCERAL_LEASE_CONFLICT`` (exit 4) and any patterns already
-    acquired for this claim are released (compensation). Leases held by the
-    same (run_id, task_id, holder) never conflict, so a task whose patterns
-    overlap each other claims cleanly (WO-V3b finding 1); leases held by a
-    different task/holder still conflict. The status update
-    is conditional (``WHERE status = 'pending'``, rowcount-checked) so
-    concurrent claims serialize with exactly one winner; a lost race
-    releases the just-acquired leases and raises ``VISCERAL_TASK_STATE``.
+    WO-V3c (review finding 5): the ENTIRE claim — run/task lookup, the
+    ``pending`` check, pattern validation, one lease per task pattern via
+    :func:`visceral.leases.acquire_lease_in_transaction`, the conditional
+    ``pending`` -> ``claimed`` update (rowcount-checked), and the
+    ``task_claimed`` event — runs inside ONE
+    :func:`visceral.db.write_transaction` (``BEGIN IMMEDIATE``). Every
+    writer takes ``BEGIN IMMEDIATE``, so SQLite serializes writers: a
+    concurrent re-plan (itself a single write transaction that deletes
+    the run's tasks/leases/verifications and re-inserts ``pending``
+    tasks) can only land entirely before or entirely after the claim.
+    Before WO-V3c the leases and the status update committed in separate
+    transactions, and a re-plan landing in between deleted the
+    just-acquired leases while the status update still matched the
+    re-inserted pending row — the task ended up claimed with zero leases.
+
+    A ``LeaseConflictError`` (overlapping active lease held by a
+    different task/holder) propagates out of the transaction — the
+    rollback releases every lease already acquired for this claim, so no
+    manual compensation is needed — and becomes a clean
+    ``VISCERAL_LEASE_CONFLICT`` (exit 4). Leases held by the same
+    (run_id, task_id, holder) never conflict, so a task whose patterns
+    overlap each other claims cleanly (WO-V3b finding 1). A task that is
+    not ``pending`` raises ``VISCERAL_TASK_STATE`` before any lease is
+    written; concurrent claims serialize at ``BEGIN IMMEDIATE`` with
+    exactly one winner.
     """
     now_iso = _now_iso(now)
     resolved_root = root.expanduser().resolve()
     conn = db.connect(resolved_root)
     try:
-        _require_run(conn, run_id)
-        row = _load_task_row(conn, run_id, task_id)
-        current = cast(str, row["status"])
-        if current != "pending":
-            raise VisceralError.task_state(
-                f"task {task_id!r} of run {run_id!r} is {current!r}, not 'pending'; "
-                "claim requires a pending task"
-            )
-        packet = HandoffPacket.model_validate_json(cast(str, row["meta_json"]))
-        for pattern in packet.patterns:
-            try:
-                validate_rel_pattern(pattern, resolved_root)
-            except VisceralPathError as exc:
-                raise VisceralError.plan_invalid(
-                    f"task {task_id!r}: pattern {pattern!r} rejected [{exc.code}]: {exc.message}"
-                ) from exc
-        acquired: list[leases.Lease] = []
-        try:
-            for pattern in packet.patterns:
-                acquired.append(
-                    leases.acquire_lease(
-                        conn,
-                        path_pattern=pattern,
-                        holder=holder,
-                        run_id=run_id,
-                        task_id=task_id,
-                        ttl_seconds=ttl_seconds,
-                        now=now,
-                    )
-                )
-        except leases.LeaseConflictError as exc:
-            for lease in acquired:
-                leases.release_lease(conn, lease_id=lease.lease_id)
-            raise VisceralError.lease_conflict(
-                f"claim refused for task {task_id!r} of run {run_id!r}: {exc}"
-            ) from exc
         with db.write_transaction(conn):
+            _require_run(conn, run_id)
+            row = _load_task_row(conn, run_id, task_id)
+            current = cast(str, row["status"])
+            if current != "pending":
+                raise VisceralError.task_state(
+                    f"task {task_id!r} of run {run_id!r} is {current!r}, not 'pending'; "
+                    "claim requires a pending task"
+                )
+            packet = HandoffPacket.model_validate_json(cast(str, row["meta_json"]))
+            for pattern in packet.patterns:
+                try:
+                    validate_rel_pattern(pattern, resolved_root)
+                except VisceralPathError as exc:
+                    raise VisceralError.plan_invalid(
+                        f"task {task_id!r}: pattern {pattern!r} rejected "
+                        f"[{exc.code}]: {exc.message}"
+                    ) from exc
+            acquired = [
+                leases.acquire_lease_in_transaction(
+                    conn,
+                    path_pattern=pattern,
+                    holder=holder,
+                    run_id=run_id,
+                    task_id=task_id,
+                    ttl_seconds=ttl_seconds,
+                    now=now,
+                )
+                for pattern in packet.patterns
+            ]
             cursor = conn.execute(
                 "UPDATE tasks SET status = 'claimed', assignee = ?, updated_at = ?"
                 " WHERE run_id = ? AND task_id = ? AND status = 'pending'",
                 (holder, now_iso, run_id, task_id),
             )
-            claimed = cursor.rowcount == 1
-            if claimed:
-                _insert_event(
-                    conn,
-                    run_id,
-                    now_iso,
-                    "task_claimed",
-                    {
-                        "task_id": task_id,
-                        "holder": holder,
-                        "lease_ids": [lease.lease_id for lease in acquired],
-                    },
+            if cursor.rowcount != 1:
+                # Defense in depth: unreachable while this transaction
+                # holds the write lock (the row was read as 'pending'
+                # above, inside the same transaction); the rollback would
+                # release the just-acquired leases.
+                raise VisceralError.task_state(
+                    f"task {task_id!r} of run {run_id!r} was claimed concurrently by another holder"
                 )
-        if not claimed:
-            for lease in acquired:
-                leases.release_lease(conn, lease_id=lease.lease_id)
-            raise VisceralError.task_state(
-                f"task {task_id!r} of run {run_id!r} was claimed concurrently by another holder"
+            _insert_event(
+                conn,
+                run_id,
+                now_iso,
+                "task_claimed",
+                {
+                    "task_id": task_id,
+                    "holder": holder,
+                    "lease_ids": [lease.lease_id for lease in acquired],
+                },
             )
         return ClaimResult(
             run_id=run_id,
@@ -714,6 +728,12 @@ def claim(
             leases=[_lease_info(lease) for lease in acquired],
             packet=packet,
         )
+    except leases.LeaseConflictError as exc:
+        # The write transaction already rolled back — every lease acquired
+        # for this claim is gone (the rollback is the compensation).
+        raise VisceralError.lease_conflict(
+            f"claim refused for task {task_id!r} of run {run_id!r}: {exc}"
+        ) from exc
     finally:
         conn.close()
 

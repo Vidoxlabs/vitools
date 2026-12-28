@@ -9,7 +9,12 @@ checking, and insertion run inside ONE ``BEGIN IMMEDIATE`` transaction
 (see :func:`visceral.db.write_transaction`), so concurrent acquirers
 serialize and exactly one winner emerges per overlapping pattern set,
 with zero SQLITE_BUSY errors (proven by
-``tests/test_db_concurrency.py``). The overlap check excludes leases
+``tests/test_db_concurrency.py``). Callers composing several writes into
+one larger atomic operation use :func:`acquire_lease_in_transaction` —
+the same core without its own ``BEGIN`` (WO-V3c: ``orchestrator.claim``
+acquires all of a task's pattern leases and flips the task status in a
+single transaction, so a concurrent re-plan cannot tear the two apart).
+The overlap check excludes leases
 whose (run_id, task_id, holder) exactly match the requester: self
 re-acquisition (one task's own overlapping patterns) is not a conflict,
 while different tasks/holders still conflict (WO-V3b finding 1).
@@ -244,6 +249,65 @@ def _find_conflicts(
     )
 
 
+def acquire_lease_in_transaction(
+    conn: sqlite3.Connection,
+    *,
+    path_pattern: str,
+    holder: str,
+    run_id: str,
+    task_id: str | None = None,
+    ttl_seconds: float = 300.0,
+    now: datetime | None = None,
+    lease_id: str | None = None,
+) -> Lease:
+    """Acquire a lease inside the CALLER's already-open write transaction.
+
+    The same reap -> overlap-check -> insert core as
+    :func:`acquire_lease`, but WITHOUT opening a transaction of its own:
+    the caller must already hold one (e.g. via
+    :func:`visceral.db.write_transaction`) — a nested ``BEGIN IMMEDIATE``
+    would raise ``sqlite3.OperationalError``. On ``LeaseConflictError``
+    nothing is inserted and the caller's transaction rolls back, undoing
+    any leases already acquired inside it.
+
+    WO-V3c: :func:`visceral.orchestrator.claim` uses this helper so all
+    of a task's pattern leases AND the ``pending -> claimed`` status
+    update commit in ONE transaction; a concurrent re-plan (itself one
+    write transaction) can then only land entirely before or entirely
+    after the claim, never in between.
+
+    ``now`` (default: current time) must be tz-aware; ``ttl_seconds`` may
+    be negative to create an already expired lease (used by tests).
+    Overlap is checked against leases held by OTHERS only: rows whose
+    (run_id, task_id, holder) exactly match this request are excluded.
+    """
+    moment = now if now is not None else datetime.now(UTC)
+    if moment.tzinfo is None:
+        raise ValueError("now must be tz-aware (pass a UTC datetime)")
+    moment_utc = moment.astimezone(UTC)
+    acquired_at = moment_utc.isoformat(timespec="microseconds")
+    expires_at = (moment_utc + timedelta(seconds=ttl_seconds)).isoformat(timespec="microseconds")
+    new_lease_id = lease_id if lease_id is not None else uuid.uuid4().hex
+    _reap_expired(conn, acquired_at)
+    conflicts = _find_conflicts(conn, path_pattern, holder=holder, run_id=run_id, task_id=task_id)
+    if conflicts:
+        raise LeaseConflictError(path_pattern, holder, conflicts)
+    conn.execute(
+        "INSERT INTO leases (lease_id, path_pattern, holder, run_id, task_id,"
+        " acquired_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (new_lease_id, path_pattern, holder, run_id, task_id, acquired_at, expires_at),
+    )
+    return Lease(
+        lease_id=new_lease_id,
+        path_pattern=path_pattern,
+        holder=holder,
+        run_id=run_id,
+        task_id=task_id,
+        acquired_at=acquired_at,
+        expires_at=expires_at,
+    )
+
+
 def acquire_lease(
     conn: sqlite3.Connection,
     *,
@@ -258,45 +322,32 @@ def acquire_lease(
     """Acquire a lease atomically; raise LeaseConflictError on overlap.
 
     Expired-lease reaping, overlap checking, and insertion run inside ONE
-    write transaction, so a conflict rolls back the reap as well (the
-    whole acquire is all-or-nothing). ``now`` (default: current time) must
-    be tz-aware; ``ttl_seconds`` may be negative to create an already
-    expired lease (used by tests). ``conn`` must come from
-    :func:`visceral.db.connect` / :func:`connect_at`.
+    write transaction (this function wraps
+    :func:`acquire_lease_in_transaction`), so a conflict rolls back the
+    reap as well (the whole acquire is all-or-nothing). ``now`` (default:
+    current time) must be tz-aware; ``ttl_seconds`` may be negative to
+    create an already expired lease (used by tests). ``conn`` must come
+    from :func:`visceral.db.connect` / :func:`connect_at`.
 
     Overlap is checked against leases held by OTHERS only: rows whose
     (run_id, task_id, holder) exactly match this request are excluded, so
     a task re-acquiring its own (possibly self-overlapping) patterns never
     conflicts with itself — different tasks/holders still conflict.
+    Callers that already hold a write transaction (e.g. an atomic
+    multi-step operation such as WO-V3c's claim) call
+    :func:`acquire_lease_in_transaction` directly instead.
     """
-    moment = now if now is not None else datetime.now(UTC)
-    if moment.tzinfo is None:
-        raise ValueError("now must be tz-aware (pass a UTC datetime)")
-    moment_utc = moment.astimezone(UTC)
-    acquired_at = moment_utc.isoformat(timespec="microseconds")
-    expires_at = (moment_utc + timedelta(seconds=ttl_seconds)).isoformat(timespec="microseconds")
-    new_lease_id = lease_id if lease_id is not None else uuid.uuid4().hex
     with write_transaction(conn):
-        _reap_expired(conn, acquired_at)
-        conflicts = _find_conflicts(
-            conn, path_pattern, holder=holder, run_id=run_id, task_id=task_id
+        return acquire_lease_in_transaction(
+            conn,
+            path_pattern=path_pattern,
+            holder=holder,
+            run_id=run_id,
+            task_id=task_id,
+            ttl_seconds=ttl_seconds,
+            now=now,
+            lease_id=lease_id,
         )
-        if conflicts:
-            raise LeaseConflictError(path_pattern, holder, conflicts)
-        conn.execute(
-            "INSERT INTO leases (lease_id, path_pattern, holder, run_id, task_id,"
-            " acquired_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (new_lease_id, path_pattern, holder, run_id, task_id, acquired_at, expires_at),
-        )
-    return Lease(
-        lease_id=new_lease_id,
-        path_pattern=path_pattern,
-        holder=holder,
-        run_id=run_id,
-        task_id=task_id,
-        acquired_at=acquired_at,
-        expires_at=expires_at,
-    )
 
 
 def release_lease(conn: sqlite3.Connection, *, lease_id: str) -> bool:

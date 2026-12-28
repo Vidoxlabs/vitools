@@ -343,8 +343,7 @@ def test_replan_blocks_while_atomic_claim_holds_the_write_lock(
     # AFTER the claim: clean slate (fresh pending task, no leases).
     final_status, lease_count = _task_status_and_lease_count(root, "run-race", "task-a")
     assert not (final_status == "claimed" and lease_count == 0), (
-        f"TORN STATE: task claimed with zero leases (status={final_status!r}, "
-        f"leases={lease_count})"
+        f"TORN STATE: task claimed with zero leases (status={final_status!r}, leases={lease_count})"
     )
     assert final_status == "pending" and lease_count == 0, (
         f"expected the clean-slate outcome (re-plan after claim), got "

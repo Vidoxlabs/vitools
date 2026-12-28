@@ -6,7 +6,8 @@ state lands in the temp dir, never the checkout) and proves: the three
 real tools fail with clean domain errors (never tracebacks, never
 CRUCIBLE_NOT_IMPLEMENTED) when unconfigured/invalid; the M5 session/claim
 tools return their real domain codes; and the input/output schemas stay well
-under the 16 KiB budget. Fully offline.
+under the 16 KiB budget. Fully offline. M5b: every tool call on an existing
+session initializes it first over stdio (init is the only creation path).
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_crucible_mcp_contract import MAX_SCHEMA_BYTES, McpClient, initialize
+from test_crucible_mcp_contract import MAX_SCHEMA_BYTES, McpClient, init_session, initialize
 
 SCRUBBED_ENV_VARS = (
     "PARALLEL_API_KEY",
@@ -68,6 +69,7 @@ def result_text(result: Any) -> str:
 
 def test_search_unconfigured_is_clean_domain_error(mcp_client: McpClient) -> None:
     initialize(mcp_client)
+    init_session(mcp_client, 90)  # M5b: existing session required
     result = call_tool(mcp_client, 10, "crucible_search", {"session_id": "s1", "query": "q"})
     assert result["isError"] is True
     text = result_text(result)
@@ -79,6 +81,7 @@ def test_search_unconfigured_is_clean_domain_error(mcp_client: McpClient) -> Non
 
 def test_fetch_invalid_url_is_clean_domain_error(mcp_client: McpClient) -> None:
     initialize(mcp_client)
+    init_session(mcp_client, 91)  # M5b: existing session required
     result = call_tool(mcp_client, 11, "crucible_fetch", {"session_id": "s1", "url": "not-a-url"})
     assert result["isError"] is True
     text = result_text(result)
@@ -88,6 +91,7 @@ def test_fetch_invalid_url_is_clean_domain_error(mcp_client: McpClient) -> None:
 
 def test_enrich_without_seed_is_clean_domain_error(mcp_client: McpClient) -> None:
     initialize(mcp_client)
+    init_session(mcp_client, 92)  # M5b: existing session required
     result = call_tool(mcp_client, 12, "crucible_enrich", {"session_id": "s1", "mode": "snowball"})
     assert result["isError"] is True
     assert "CRUCIBLE_INPUT_INVALID" in result_text(result)
@@ -98,6 +102,7 @@ def test_enrich_without_seed_is_clean_domain_error(mcp_client: McpClient) -> Non
 
 def test_enrich_unknown_source_is_clean_domain_error(mcp_client: McpClient) -> None:
     initialize(mcp_client)
+    init_session(mcp_client, 93)  # M5b: existing session required
     result = call_tool(
         mcp_client,
         14,
@@ -110,6 +115,9 @@ def test_enrich_unknown_source_is_clean_domain_error(mcp_client: McpClient) -> N
 
 def test_m5_tools_are_real_and_fail_with_domain_codes(mcp_client: McpClient) -> None:
     initialize(mcp_client)
+    # M5b: init s1 so the claim add reaches its domain check (unknown source);
+    # the "../bad" session id is rejected by validation either way.
+    init_session(mcp_client, 94)
     calls = {
         "crucible_session": {"session_id": "../bad", "action": "status"},
         "crucible_claim": {
@@ -151,6 +159,7 @@ def test_real_tool_schemas_well_under_budget(mcp_client: McpClient) -> None:
 def test_no_state_leaks_into_checkout(mcp_client: McpClient, tmp_path: Path) -> None:
     """State created by real-tool calls lands under CRUCIBLE_ROOT (tmp_path)."""
     initialize(mcp_client)
+    init_session(mcp_client, 95)  # M5b: init creates the session under the root
     call_tool(mcp_client, 40, "crucible_search", {"session_id": "s1", "query": "q"})
     # Session state may exist under the temp root, never in the repo checkout.
     assert not (Path(__file__).resolve().parents[3] / ".crucible").exists()

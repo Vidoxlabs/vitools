@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from crucible import db
 from crucible.sources import SourceInput, register_sources
-from test_crucible_mcp_contract import McpClient, initialize
+from test_crucible_mcp_contract import McpClient, init_session, initialize
 
 
 @pytest.fixture()
@@ -221,6 +221,9 @@ def test_claim_tool_real_batch_adjudicate_and_read_only_audit(
 
 def test_session_and_claim_domain_failures_are_tool_errors(mcp_client: McpClient) -> None:
     initialize(mcp_client)
+    # M5b: init s1 so the claim add reaches its domain check (unknown source);
+    # an unknown session now fails earlier with CRUCIBLE_SESSION_INVALID.
+    init_session(mcp_client, 90)
     bad_session = call_tool(
         mcp_client,
         20,

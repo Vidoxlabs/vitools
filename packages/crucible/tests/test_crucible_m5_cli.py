@@ -312,8 +312,11 @@ def test_handoff_requires_an_initialized_session(
     assert code == 2
     assert payload == {}
     assert "CRUCIBLE_SESSION_INVALID" in err
+    assert "ghost" in err
     assert "Traceback" not in err
-    assert not (tmp_path / ".crucible" / "sessions" / "ghost" / "handoff.json").exists()
+    # M5b: the failed read/write on an unknown session creates NOTHING (the
+    # old auto-provisioning left a full layout + state.db behind).
+    assert not (tmp_path / ".crucible").exists()
 
 
 def test_search_fetch_and_enrich_wrap_m2_with_flags(
@@ -909,6 +912,9 @@ def test_blank_list_entries_are_rejected(
 def test_cli_error_paths_are_clean_and_mapped(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # M5b: the session must exist before fetch reaches URL validation (an
+    # unknown session fails earlier with CRUCIBLE_SESSION_INVALID).
+    _init(tmp_path, capsys)
     code, payload, err = _call(
         capsys,
         ["fetch", "--root", str(tmp_path), "--session-id", "s1", "--url", "not-a-url"],
@@ -918,7 +924,6 @@ def test_cli_error_paths_are_clean_and_mapped(
     assert "CRUCIBLE_INPUT_INVALID" in err
     assert "Traceback" not in err
 
-    _init(tmp_path, capsys)
     from crucible import corpus
 
     monkeypatch.setattr(corpus, "find_spec", lambda name: None)

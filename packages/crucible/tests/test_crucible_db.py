@@ -381,6 +381,10 @@ def test_connect_session_creates_layout_and_db(tmp_path: Path) -> None:
         assert (tmp_path / ".crucible" / ".gitignore").is_file()
         mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
         assert str(mode).lower() == "wal"
+        # M5b: the create primitive also inserts the sessions row (explicit
+        # init is the only creation path; every other command requires it).
+        row = conn.execute("SELECT session_id FROM sessions WHERE session_id = 's1'").fetchone()
+        assert row is not None
     finally:
         conn.close()
 

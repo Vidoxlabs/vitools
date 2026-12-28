@@ -216,6 +216,12 @@ def test_eval_remediation_names_exact_case_pairing_not_disjoint_cases() -> None:
     assert "match exactly" in remediation or "exact" in remediation
 
 
+def test_session_invalid_remediation_names_the_explicit_init_command() -> None:
+    """M5b Finding 2: sessions are created only via explicit init."""
+    remediation = DEFAULT_REMEDIATIONS["CRUCIBLE_SESSION_INVALID"]
+    assert "crucible state init" in remediation
+
+
 def test_not_implemented_remediation_describes_the_real_mechanism() -> None:
     """M5b Finding 1: no stale M1/milestone wording; names the real seam."""
     remediation = DEFAULT_REMEDIATIONS["CRUCIBLE_NOT_IMPLEMENTED"]
@@ -224,3 +230,18 @@ def test_not_implemented_remediation_describes_the_real_mechanism() -> None:
     assert "milestone" not in lowered
     assert "wait for" not in lowered
     assert "fork" in lowered  # the real raise site: sandbox client without fork()
+
+
+def test_every_crucible_command_reference_in_remediations_exists() -> None:
+    """Grep-proof: any 'crucible <word>' in a remediation names a real command group."""
+    import re
+
+    from crucible.cli import COMMAND_GROUPS
+
+    pattern = re.compile(r"crucible ([a-z][a-z-]*)")
+    for code, remediation in DEFAULT_REMEDIATIONS.items():
+        for match in pattern.finditer(remediation):
+            word = match.group(1)
+            assert word in COMMAND_GROUPS, (
+                f"{code}: remediation references unknown command {word!r}"
+            )

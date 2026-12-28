@@ -105,8 +105,9 @@ class McpClient:
 
 @pytest.fixture()
 def mcp_client(tmp_path: Path) -> Any:
-    # Every contract call is isolated from the checkout, including domain
-    # failures that auto-provision a session before returning an error.
+    # Every contract call is isolated from the checkout: CRUCIBLE_ROOT points
+    # at tmp_path, and (M5b) no tool call auto-provisions a session — only the
+    # explicit crucible_session init action creates state.
     env = dict(os.environ)
     env["CRUCIBLE_ROOT"] = str(tmp_path)
     client = McpClient.launch(cwd=tmp_path, env=env)
@@ -133,6 +134,29 @@ def initialize(client: McpClient) -> dict[str, Any]:
     response = client.recv(1)
     client.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
     return response
+
+
+def init_session(client: McpClient, request_id: int, session_id: str = "s1") -> dict[str, Any]:
+    """Initialize a session over stdio (M5b: the ONLY session-creation path).
+
+    Tests that exercise a tool on an existing session call this first; every
+    other tool requires the initialized session and fails closed with
+    CRUCIBLE_SESSION_INVALID (creating nothing) when it is missing.
+    """
+    client.send(
+        {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "tools/call",
+            "params": {
+                "name": "crucible_session",
+                "arguments": {"session_id": session_id, "action": "init"},
+            },
+        }
+    )
+    result = client.recv(request_id, timeout=120)["result"]
+    assert result.get("isError") is not True, result
+    return result
 
 
 def test_initialize_advertises_name_and_version(mcp_client: McpClient) -> None:
@@ -197,6 +221,9 @@ def test_doctor_call_returns_structured_report(mcp_client: McpClient, tmp_path: 
 def test_domain_call_maps_to_tool_error_with_code_contained(mcp_client: McpClient) -> None:
     """A real tool surfaces domain failure as isError with its code contained."""
     initialize(mcp_client)
+    # M5b: the session must exist before the claim add reaches its domain
+    # check (unknown source); init is the only creation path.
+    init_session(mcp_client, 90)
     mcp_client.send(
         {
             "jsonrpc": "2.0",

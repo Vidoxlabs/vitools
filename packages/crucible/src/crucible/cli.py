@@ -348,12 +348,25 @@ def _root(args: argparse.Namespace) -> Path:
     return resolve_session_root(Path.cwd(), dict(os.environ))
 
 
-def _connect(args: argparse.Namespace) -> tuple[Path, Any, str]:
+def _connect(
+    args: argparse.Namespace, *, create: bool = False, read_only: bool = False
+) -> tuple[Path, Any, str]:
+    """Resolve root/session and open the session db (M5b explicit-init rule).
+
+    ``create=True`` is the explicit-init path only (``state init`` ->
+    :func:`crucible.db.connect_session`, the creation primitive).  Every
+    other command requires an existing session via
+    :func:`crucible.db.connect_existing_session`, which fails closed with
+    ``CRUCIBLE_SESSION_INVALID`` naming the id and creates nothing;
+    ``read_only=True`` opens the existing db through sqlite URI ``mode=ro``.
+    """
     from crucible import db
 
     session_id = _session_id(args)
     root = _root(args)
-    return root, db.connect_session(root, session_id), session_id
+    if create:
+        return root, db.connect_session(root, session_id), session_id
+    return root, db.connect_existing_session(root, session_id, read_only=read_only), session_id
 
 
 def _jsonable(value: Any) -> Any:
@@ -438,7 +451,9 @@ def _dispatch_state(args: argparse.Namespace) -> Any:
     action = getattr(args, "state_command", None)
     if action == "list":
         return {"sessions": state.list_sessions(_root(args))}
-    root, conn, session_id = _connect(args)
+    root, conn, session_id = _connect(
+        args, create=(action == "init"), read_only=(action == "status")
+    )
     try:
         if action == "init":
             return state.init_session(conn, root, session_id, args.objective)
@@ -593,7 +608,9 @@ def _dispatch_corpus(args: argparse.Namespace) -> Any:
     from crucible import corpus, sources
     from crucible.security import wrap_untrusted
 
-    root, conn, session_id = _connect(args)
+    root, conn, session_id = _connect(
+        args, read_only=args.corpus_command in ("keyword", "semantic")
+    )
     try:
         action = args.corpus_command
         if action == "index":
@@ -680,7 +697,7 @@ def _claim_inputs(args: argparse.Namespace) -> list[Any]:
 def _dispatch_claim(args: argparse.Namespace) -> Any:
     from crucible import claims, state
 
-    root, conn, session_id = _connect(args)
+    root, conn, session_id = _connect(args, read_only=(args.claim_command == "verify-report"))
     try:
         action = args.claim_command
         if action == "add":
@@ -719,7 +736,7 @@ def _dispatch_trial(args: argparse.Namespace) -> Any:
     # validation or sandbox policy.  It is imported only for trial commands.
     from crucible import mcp_server
 
-    root, conn, session_id = _connect(args)
+    root, conn, session_id = _connect(args, read_only=(args.trial_command == "status"))
     try:
         operation = args.trial_command
         result = mcp_server._run_trial_operation(
@@ -770,7 +787,7 @@ def _dispatch_eval(args: argparse.Namespace) -> Any:
             raise CrucibleError.conflict("hake-gain promotion gate rejected the candidate")
         return promotion
     if args.eval_command == "fact-check":
-        root, conn, session_id = _connect(args)
+        root, conn, session_id = _connect(args, read_only=True)
         try:
             report = _report_text(args, root, session_id)
             fact_verdict = evaluation.validate_report_structure(conn, session_id, report)

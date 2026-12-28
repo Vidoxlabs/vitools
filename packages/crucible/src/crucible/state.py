@@ -22,7 +22,6 @@ from crucible import claims, db
 from crucible.errors import CrucibleError
 from crucible.paths import validate_session_id
 from crucible.security import sha256_hex
-from crucible.sources import ensure_session
 
 EFFORT_TIERS: tuple[str, ...] = ("solo", "comparison", "broad")
 EFFORT_AGENT_SCALING: dict[str, str] = {
@@ -130,10 +129,12 @@ def init_session(
 ) -> SessionInfo:
     """Explicitly provision a session and set its objective/status.
 
-    The original creation timestamp and operator-edited layout files are
-    preserved. Re-initialization updates the objective, reactivates the session,
-    and refreshes ``updated_at``. Other M2-M4 operations keep their historical
-    auto-provisioning behavior through :func:`ensure_session`.
+    This is the ONLY session-creation path at the module level (M5b): the
+    original creation timestamp and operator-edited layout files are
+    preserved, re-initialization updates the objective, reactivates the
+    session, and refreshes ``updated_at``. Every other operation requires an
+    existing session row and fails closed with ``CRUCIBLE_SESSION_INVALID``
+    naming the id when it is missing.
     """
     validate_session_id(session_id)
     now = db.utcnow_iso()
@@ -325,6 +326,7 @@ def add_node(
     ``brief_deliverable``.  The same values remain available under their
     original column names for M1-M4 compatibility.
     """
+    del root  # accepted for API symmetry; the session must already exist
     validate_session_id(session_id)
     _validate_node_id(node_id)
     if not objective.strip():
@@ -344,7 +346,7 @@ def add_node(
     constraints = brief_constraints.strip() or "; ".join(boundaries)
     deliverable = brief_deliverable.strip() or f"findings/{node_id}.md"
     now = db.utcnow_iso()
-    ensure_session(conn, root, session_id)
+    _get_session_row(conn, session_id)
     try:
         with db.write_transaction(conn):
             for parent in parents:
@@ -422,12 +424,13 @@ def push_gap(
     description: str,
 ) -> GapInfo:
     """Push one gap onto the session's FIFO queue."""
+    del root  # accepted for API symmetry; the session must already exist
     validate_session_id(session_id)
     if not description.strip():
         raise CrucibleError.session_invalid("gap description must not be blank")
     if node_id:
         _validate_node_id(node_id)
-    ensure_session(conn, root, session_id)
+    _get_session_row(conn, session_id)
     now = db.utcnow_iso()
     gap_id = f"gap-{uuid.uuid4().hex[:16]}"
     with db.write_transaction(conn):

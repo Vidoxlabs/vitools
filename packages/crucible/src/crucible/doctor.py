@@ -10,7 +10,9 @@ NON-MUTATION contract (the visceral session lesson): the doctor NEVER
 creates ``.crucible/`` (or any other file) in the probed root. The
 ``state_dir_writable`` check probes an EXISTING state dir with a temp file
 it immediately deletes, and otherwise only tests ``os.access(root, W_OK)``
-— first-use creation is left to :func:`crucible.db.connect_session`.
+— first-use creation belongs to the explicit init action
+(``crucible state init`` / ``crucible_session`` init), never to a read-only
+command.
 
 Checks (fixed names, in report order — pinned by ``CHECK_NAMES``):
 
@@ -162,8 +164,8 @@ def _check_state_dir(root: Path) -> CheckResult:
 
     An EXISTING ``.crucible`` is probed with a temp file that is immediately
     deleted; otherwise only ``os.access(root, W_OK)`` is tested. The doctor
-    never creates ``.crucible/`` — first-use creation belongs to
-    :func:`crucible.db.connect_session`.
+    never creates ``.crucible/`` — first-use creation belongs to the
+    explicit init action (``crucible state init`` / ``crucible_session`` init).
     """
     directory = db.state_dir(root)
     if directory.is_dir():

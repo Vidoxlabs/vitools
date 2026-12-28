@@ -98,7 +98,21 @@ def seed_fetched_source(
         conn.close()  # deterministic close before the subprocess touches the WAL
 
 
-def test_corpus_keyword_search_empty_session_is_clean_success(mcp_client: McpClient) -> None:
+def seed_session(root: Path, session_id: str = "s1") -> None:
+    """Pre-seed an initialized session through the Python create primitive.
+
+    M5b: ``db.connect_session`` is the explicit-create primitive (layout +
+    state.db + sessions row) — the same state the init action produces.
+    The connection is closed before the subprocess touches the WAL.
+    """
+    conn = db.connect_session(root, session_id)
+    conn.close()
+
+
+def test_corpus_keyword_search_empty_session_is_clean_success(
+    mcp_client: McpClient, tmp_path: Path
+) -> None:
+    seed_session(tmp_path)  # M5b: existing session required
     initialize(mcp_client)
     result = call_tool(
         mcp_client,
@@ -113,7 +127,8 @@ def test_corpus_keyword_search_empty_session_is_clean_success(mcp_client: McpCli
     assert structured["hits"] == []
 
 
-def test_corpus_blank_query_is_clean_domain_error(mcp_client: McpClient) -> None:
+def test_corpus_blank_query_is_clean_domain_error(mcp_client: McpClient, tmp_path: Path) -> None:
+    seed_session(tmp_path)  # M5b: existing session required
     initialize(mcp_client)
     result = call_tool(
         mcp_client,
@@ -139,7 +154,10 @@ def test_corpus_unknown_action_is_rejected_without_traceback(mcp_client: McpClie
     assert "Traceback" not in result_text(result)
 
 
-def test_corpus_chunk_read_unknown_chunk_is_clean_domain_error(mcp_client: McpClient) -> None:
+def test_corpus_chunk_read_unknown_chunk_is_clean_domain_error(
+    mcp_client: McpClient, tmp_path: Path
+) -> None:
+    seed_session(tmp_path)  # M5b: existing session required
     initialize(mcp_client)
     result = call_tool(
         mcp_client,
@@ -153,7 +171,10 @@ def test_corpus_chunk_read_unknown_chunk_is_clean_domain_error(mcp_client: McpCl
     assert "Traceback" not in text
 
 
-def test_corpus_index_unknown_source_is_clean_domain_error(mcp_client: McpClient) -> None:
+def test_corpus_index_unknown_source_is_clean_domain_error(
+    mcp_client: McpClient, tmp_path: Path
+) -> None:
+    seed_session(tmp_path)  # M5b: existing session required
     initialize(mcp_client)
     result = call_tool(
         mcp_client,

@@ -99,10 +99,10 @@ from crucible.security import clean_field, clean_heading, sha256_hex
 from crucible.sources import (
     SourceInput,
     domain_tier,
-    ensure_session,
     fold_host,
     load_source_keys,
     register_sources,
+    require_session,
     source_id_for,
 )
 
@@ -569,9 +569,10 @@ def snowball(
 ) -> SnowballResult:
     """Run the bounded snowball loop from a seed; register new sources.
 
-    ``conn`` must come from :func:`crucible.db.connect_session` (caller
-    owns it). Raises ``CRUCIBLE_INPUT_INVALID`` (bad seed/bounds/unknown
-    provider/unresolvable seed), ``CRUCIBLE_PROVIDER_ERROR`` (upstream
+    ``conn`` must come from :func:`crucible.db.connect_existing_session`
+    (caller owns it) and the session row must already exist. Raises
+    ``CRUCIBLE_INPUT_INVALID`` (bad seed/bounds/unknown provider/unresolvable
+    seed), ``CRUCIBLE_PROVIDER_ERROR`` (upstream
     failure; earlier rounds stay registered), ``CRUCIBLE_SESSION_INVALID``.
     """
     validate_session_id(session_id)
@@ -584,7 +585,7 @@ def snowball(
     environment = dict(env) if env is not None else dict(os.environ)
     resolved = resolve_scholar_provider(provider, environment, transport=transport)
     seed_id = resolved.resolve(seed)
-    ensure_session(conn, root, session_id)
+    require_session(conn, session_id)
 
     seen = load_source_keys(conn, session_id)
     frontier = [seed_id]
@@ -800,7 +801,7 @@ def ingest_yt_note(
     upload_date = frontmatter.get("upload_date")
     published_at = upload_date if isinstance(upload_date, str) and upload_date else None
     chapters = _load_timeline(layout, note_path, video_id, source_url)
-    ensure_session(conn, root, session_id)
+    require_session(conn, session_id)
     register_sources(
         conn,
         root,

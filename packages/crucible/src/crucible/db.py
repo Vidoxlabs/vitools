@@ -13,9 +13,10 @@ session root resolved by :mod:`crucible.paths`:
   ``trials/``, ``logs/``, ``traces.jsonl`` (created by
   :func:`crucible.paths.ensure_session_layout`) and the WAL ``state.db``.
 
-Connection contract (every connection from :func:`connect_at` /
-:func:`connect_session`): ``journal_mode=WAL``, ``synchronous=NORMAL``,
-``foreign_keys=ON``, ``busy_timeout=5000`` ms set BEFORE ``journal_mode=WAL``,
+Connection contract (every read-write connection from :func:`connect_at`
+/ :func:`connect_session` / :func:`connect_existing_session`):
+``journal_mode=WAL``, ``synchronous=NORMAL``, ``foreign_keys=ON``,
+``busy_timeout=5000`` ms set BEFORE ``journal_mode=WAL``,
 autocommit mode (``isolation_level=None``) with EXPLICIT ``BEGIN IMMEDIATE``
 for every write transaction via :func:`write_transaction`. ``BEGIN
 IMMEDIATE`` takes the write lock up front, so concurrent writers serialize
@@ -23,6 +24,12 @@ at BEGIN (waiting up to ``busy_timeout``) instead of deadlocking on a
 deferred read-to-write upgrade. Connections carry
 ``row_factory=sqlite3.Row``. A bounded connect retry covers residual lock
 errors (WAL-switch contention) that even a busy timeout cannot wait out.
+:func:`connect_session` is the explicit CREATE primitive (layout + database
++ ``sessions`` row; only the init action calls it);
+:func:`connect_existing_session` is the require-existing open used by every
+other command — it never creates files or directories, and its
+``read_only=True`` form opens the database through the sqlite URI
+``mode=ro`` form for pure-read commands.
 
 Timestamp contract: every ``*_at`` column stores fixed-width UTC ISO-8601
 with microseconds (:func:`utcnow_iso`), so TEXT comparison is chronological.
@@ -126,7 +133,13 @@ from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
-from crucible.paths import STATE_DIR_NAME, ensure_session_layout, session_dir
+from crucible.errors import CrucibleError
+from crucible.paths import (
+    STATE_DIR_NAME,
+    ensure_session_layout,
+    session_dir,
+    validate_session_id,
+)
 
 #: Name of the sqlite3 database file inside a session directory.
 DB_FILENAME = "state.db"
@@ -559,16 +572,73 @@ def connect_at(db_path: Path) -> sqlite3.Connection:
 
 
 def connect_session(root: Path, session_id: str) -> sqlite3.Connection:
-    """Open the WAL ``state.db`` of one session, creating the layout if needed.
+    """Explicitly CREATE one session and open its WAL ``state.db``.
 
-    Creates ``<root>/.crucible/`` (with its ``.gitignore``) and the full
-    session directory layout, then opens
-    ``<root>/.crucible/sessions/<session_id>/state.db``. The caller owns the
-    returned connection and must close it.
+    This is the creation primitive: it creates ``<root>/.crucible/`` (with its
+    ``.gitignore``), the full session directory layout,
+    ``<root>/.crucible/sessions/<session_id>/state.db``, and the ``sessions``
+    row (``INSERT OR IGNORE`` — an existing row is respected).  The CLI
+    ``state init`` command and the MCP ``crucible_session`` init action are
+    its only surface callers; every other command uses
+    :func:`connect_existing_session`, which never creates anything.  The
+    caller owns the returned connection and must close it.
     """
     ensure_state_dir(root)
     layout = ensure_session_layout(root, session_id)
-    return connect_at(layout / DB_FILENAME)
+    conn = connect_at(layout / DB_FILENAME)
+    try:
+        now = utcnow_iso()
+        with write_transaction(conn):
+            conn.execute(
+                "INSERT OR IGNORE INTO sessions (session_id, root, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?)",
+                (session_id, str(root), now, now),
+            )
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def connect_existing_session(
+    root: Path, session_id: str, *, read_only: bool = False
+) -> sqlite3.Connection:
+    """Open the WAL ``state.db`` of an EXISTING session; never create anything.
+
+    Fail-closed require-existing semantics (M5b): the session id is validated,
+    then ``<root>/.crucible/sessions/<session_id>/state.db`` must already be a
+    file AND carry the ``sessions`` row for ``session_id`` — otherwise
+    ``CRUCIBLE_SESSION_INVALID`` (exit 2) is raised NAMING the session id and
+    no file or directory is created (the existence check runs before any
+    open).  With ``read_only=True`` the database is opened through the sqlite
+    URI ``mode=ro`` form (pure SELECT capability; no pragma or schema writes),
+    which pure-read commands use.  The caller owns the returned connection and
+    must close it.
+    """
+    validate_session_id(session_id)
+    db_path = session_dir(root, session_id) / DB_FILENAME
+    if not db_path.is_file():
+        raise CrucibleError.session_invalid(
+            f"unknown session id {session_id!r}; run crucible state init first"
+        )
+    if read_only:
+        conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+    else:
+        conn = connect_at(db_path)
+    try:
+        row = conn.execute("SELECT 1 FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+    except sqlite3.Error as exc:
+        conn.close()
+        raise CrucibleError.session_invalid(
+            f"session {session_id!r} state.db is unreadable: {exc}"
+        ) from exc
+    if row is None:
+        conn.close()
+        raise CrucibleError.session_invalid(
+            f"unknown session id {session_id!r}; run crucible state init first"
+        )
+    return conn
 
 
 def _schema_version(conn: sqlite3.Connection) -> int:
@@ -642,6 +712,7 @@ __all__ = [
     "SCHEMA_VERSION",
     "STATE_DIR_NAME",
     "connect_at",
+    "connect_existing_session",
     "connect_session",
     "ensure_state_dir",
     "session_dir",

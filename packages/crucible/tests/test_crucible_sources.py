@@ -6,25 +6,32 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from crucible import db
+from crucible import db, state
 from crucible.errors import CrucibleError
 from crucible.security import sha256_hex
 from crucible.sources import (
     SCHOLARLY_HOSTS,
     SourceInput,
     domain_tier,
-    ensure_session,
     fold_host,
     is_paywall_or_login,
     load_source_keys,
     path_depth,
     register_sources,
+    require_session,
     source_id_for,
 )
 
 
 def _conn(tmp_path: Path) -> sqlite3.Connection:
-    return db.connect_at(tmp_path / "state.db")
+    """Bare database with the session row EXPLICITLY initialized (M5b rule).
+
+    Module-level writes no longer auto-provision the sessions row, so the
+    fixture creates it through the explicit init path (state.init_session).
+    """
+    conn = db.connect_at(tmp_path / "state.db")
+    state.init_session(conn, tmp_path, "s1")
+    return conn
 
 
 def test_source_id_for_deterministic_and_session_scoped() -> None:
@@ -76,15 +83,27 @@ def test_is_paywall_or_login() -> None:
     assert not is_paywall_or_login("https://arxiv.org/abs/1234.5678")
 
 
-def test_ensure_session_idempotent(tmp_path: Path) -> None:
-    conn = _conn(tmp_path)
+def test_require_session_fails_closed_and_passes_when_initialized(tmp_path: Path) -> None:
+    """M5b: require_session replaced auto-provisioning ensure_session.
+
+    Intent preserved from the old idempotency test: the helper is safe to
+    call repeatedly, rejects bad ids, and never writes — but it now REQUIRES
+    the row (created only via explicit init) instead of inserting it.
+    """
+    conn = db.connect_at(tmp_path / "state.db")  # bare: NO session row
     try:
-        ensure_session(conn, tmp_path, "s1")
-        ensure_session(conn, tmp_path, "s1")
+        with pytest.raises(CrucibleError) as excinfo:
+            require_session(conn, "s1")
+        assert excinfo.value.code == "CRUCIBLE_SESSION_INVALID"
+        assert "s1" in excinfo.value.message
+        assert int(conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]) == 0
+        state.init_session(conn, tmp_path, "s1")  # explicit init creates the row
+        require_session(conn, "s1")
+        require_session(conn, "s1")  # repeated calls are read-only no-ops
         rows = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()
         assert int(rows[0]) == 1
         with pytest.raises(CrucibleError) as excinfo:
-            ensure_session(conn, tmp_path, "bad id!")
+            require_session(conn, "bad id!")
         assert excinfo.value.code == "CRUCIBLE_SESSION_INVALID"
     finally:
         conn.close()
@@ -104,8 +123,8 @@ def test_register_sources_one_transaction_and_dedup(tmp_path: Path) -> None:
         )
         assert len(ids) == 2
         assert all(i.startswith("src-") for i in ids)
-        # Re-registering the same key is a no-op (INSERT OR IGNORE), and the
-        # session row was auto-provisioned.
+        # Re-registering the same key is a no-op (INSERT OR IGNORE); the
+        # session row came from the fixture's explicit init (M5b).
         again = register_sources(
             conn,
             tmp_path,

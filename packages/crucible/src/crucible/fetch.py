@@ -68,9 +68,9 @@ from crucible.security import clean_field, clean_heading, sha256_hex, wrap_untru
 from crucible.sources import (
     SourceInput,
     domain_tier,
-    ensure_session,
     fold_host,
     register_sources,
+    require_session,
     source_id_for,
 )
 
@@ -480,16 +480,17 @@ def fetch_url(
 ) -> FetchResult:
     """Run the fetch waterfall for one URL; return disk pointers only.
 
-    ``conn`` must come from :func:`crucible.db.connect_session` (caller
-    owns it). ``env`` defaults to the process environment. Raises
-    ``CRUCIBLE_INPUT_INVALID`` (bad URL), ``CRUCIBLE_SESSION_INVALID`` (bad
+    ``conn`` must come from :func:`crucible.db.connect_existing_session`
+    (caller owns it) and the session row must already exist. ``env`` defaults
+    to the process environment. Raises ``CRUCIBLE_INPUT_INVALID`` (bad URL),
+    ``CRUCIBLE_SESSION_INVALID`` (bad
     session id), or ``CRUCIBLE_FETCH_FAILED`` (exit 3) after every tier
     failed — with all attempts already recorded in ``fetch_attempts``.
     """
     validate_session_id(session_id)
     cleaned_url = _validate_fetch_url(url)
     environment = dict(env) if env is not None else dict(os.environ)
-    ensure_session(conn, root, session_id)
+    require_session(conn, session_id)
     source_id = source_id_for(session_id, cleaned_url)
 
     attempts: list[TierAttempt] = []

@@ -88,7 +88,7 @@ from crucible.errors import CrucibleError
 from crucible.paths import resolve_within_root, session_dir, validate_relative_path
 from crucible.sandbox import LocalCleanEnvSandbox, SandboxBackend
 from crucible.security import inline_preview, sha256_hex, wrap_untrusted
-from crucible.sources import ensure_session
+from crucible.sources import require_session
 
 #: Item-count bounds for exec-script fan-outs (production: 10-100).
 MIN_ITEMS = 1
@@ -228,10 +228,11 @@ def _create_trial(
 ) -> str:
     """Insert the trials row (status ``pending``) + artifact dir + first event.
 
-    Auto-provisions the ``sessions`` row first (same pattern as the M2
-    tools: ``crucible_session`` remains a stub until M5).
+    Requires the ``sessions`` row to already exist (M5b explicit-init-only:
+    :func:`crucible.sources.require_session` fails closed with
+    ``CRUCIBLE_SESSION_INVALID`` naming the id when it is missing).
     """
-    ensure_session(conn, root, session_id)
+    require_session(conn, session_id)
     now_iso = now()
     trial_id = _trial_id_for(session_id, technique, now_iso, (nonce or _default_nonce)())
     _artifact_dir(root, session_id, trial_id)

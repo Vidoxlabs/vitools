@@ -234,9 +234,12 @@ def ensure_session_layout(root: Path, session_id: str) -> Path:
     ``todo.md``, ``checklist.md``, ``traces.jsonl`` (exclusive-create, so
     existing operator content is respected) and the ``findings/``,
     ``corpus/``, ``trials/``, ``logs/`` directories. The WAL ``state.db``
-    itself is created by :func:`crucible.db.connect_session`, and the
-    ``.crucible/.gitignore`` by :func:`crucible.db.ensure_state_dir`.
-    Idempotent: re-running respects everything that already exists.
+    itself is created by :func:`crucible.db.connect_session` (the explicit
+    create primitive), and the ``.crucible/.gitignore`` by
+    :func:`crucible.db.ensure_state_dir`.
+    Idempotent: re-running respects everything that already exists. Called
+    only from the explicit-create path (:func:`crucible.db.connect_session`,
+    wired to the init action) — never from a read-only command (M5b).
     """
     layout = session_dir(root, session_id)
     layout.mkdir(parents=True, exist_ok=True)

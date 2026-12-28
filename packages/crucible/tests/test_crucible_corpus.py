@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
-from crucible import db
+from crucible import db, state
 from crucible.corpus import (
     PARENT_CHUNK_TOKENS,
     SentenceRecord,
@@ -395,6 +395,9 @@ def test_keyword_search_session_scoping_in_shared_db(tmp_path: Path) -> None:
     """One database holding two sessions: hits never leak across sessions."""
     conn = db.connect_at(tmp_path / "state.db")
     try:
+        # M5b: both sessions are initialized explicitly (no auto-provision).
+        state.init_session(conn, tmp_path, "sA")
+        state.init_session(conn, tmp_path, "sB")
         src_a = _register(conn, tmp_path, "sA", "https://a.example/x")
         src_b = _register(conn, tmp_path, "sB", "https://b.example/y")
         index_source_text(conn, "sA", src_a, "sharedword alpha content.")

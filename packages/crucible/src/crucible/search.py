@@ -4,8 +4,9 @@ Pipeline (``search()``): resolve provider -> normalize + dedup-check queries
 -> call the provider per query (HTTP outside any write lock) -> clean fields
 -> enforce the per-query token budget -> score hits -> explore-exploit
 diverse selection -> write SERP payload files -> ONE write transaction
-(session auto-provision + query rows + source rows) -> return disk pointers
-only.
+(session-row require + query rows + source rows) -> return disk pointers
+only. Session creation is explicit-init-only (M5b): an unknown session id
+raises CRUCIBLE_SESSION_INVALID before any provider call.
 
 Providers
 ---------
@@ -109,6 +110,7 @@ from crucible.sources import (
     insert_source_rows,
     is_paywall_or_login,
     path_depth,
+    require_session,
 )
 
 #: Per-query token budget (owner-mandated bound).
@@ -653,8 +655,10 @@ def search(
 ) -> SearchResult:
     """Run a bounded multi-query search; register hits; return disk pointers.
 
-    ``conn`` must come from :func:`crucible.db.connect_session` (the caller
-    owns it; this function never closes it). ``env`` defaults to the process
+    ``conn`` must come from :func:`crucible.db.connect_existing_session`
+    (the caller owns it; this function never closes it) and the session row
+    must already exist — :func:`crucible.sources.require_session` fails
+    closed with CRUCIBLE_SESSION_INVALID naming the id otherwise. ``env`` defaults to the process
     environment. ``now`` injects the timestamp clock; ``reference`` injects
     the scoring instant (default: ``now()`` parsed). Raises
     ``CRUCIBLE_INPUT_INVALID`` (bad session/queries/limit),
@@ -663,6 +667,7 @@ def search(
     query), or ``CRUCIBLE_DUPLICATE_QUERY`` (exit 2).
     """
     validate_session_id(session_id)
+    require_session(conn, session_id)
     if not queries:
         raise CrucibleError.input_invalid("at least one query is required")
     if not 1 <= limit <= MAX_LIMIT:
@@ -752,17 +757,13 @@ def search(
         )
         serp_paths.append(f"corpus/serp/{name}")
 
-    # ONE write transaction: session auto-provision + query rows + sources.
+    # ONE write transaction: query rows + sources (the session row already
+    # exists — require_session checked it before any provider call).
     query_results: list[QueryResult] = []
     all_source_ids: list[str] = []
     try:
         with write_transaction(conn):
             stamp = now()
-            conn.execute(
-                "INSERT OR IGNORE INTO sessions (session_id, root, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?)",
-                (session_id, str(root), stamp, stamp),
-            )
             # Race-safe re-check inside the BEGIN IMMEDIATE lock.
             prior_inside = _load_prior_normalized(conn, session_id)
             seen_inside: list[str] = []

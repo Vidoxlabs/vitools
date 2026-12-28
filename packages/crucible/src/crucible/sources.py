@@ -7,9 +7,11 @@ this module so the ``sources`` table stays the single blackboard of record:
   (``src-<16 hex>`` = sha256 of ``session_id\\n<canonical key>``) so
   re-registering the same URL/DOI/watch-URL in the same session converges on
   one row (the ``sources`` primary key is global, hence the session scope).
-- :func:`ensure_session` auto-provisions the ``sessions`` row
-  (``INSERT OR IGNORE``) because ``crucible_session`` stays an M1 stub until
-  M5 — M2 tools must work without it. Recorded in docs/decisions.md.
+- :func:`require_session` verifies the ``sessions`` row already exists
+  (fail-closed, M5b): session creation happens ONLY via explicit init
+  (``crucible state init`` / ``crucible_session`` init / ``db.connect_session``),
+  so every M2+ write requires an initialized session and raises
+  ``CRUCIBLE_SESSION_INVALID`` naming the id when it does not exist.
 - :func:`register_sources` inserts a batch in ONE ``BEGIN IMMEDIATE``
   transaction (all-or-nothing), ``INSERT OR IGNORE`` by default so existing
   rows (and their fetched content hashes) are never clobbered, or
@@ -194,19 +196,19 @@ def is_paywall_or_login(url: str) -> bool:
     return any(segment in LOGIN_PATH_MARKERS for segment in segments)
 
 
-def ensure_session(conn: sqlite3.Connection, root: Path, session_id: str) -> None:
-    """Auto-provision the ``sessions`` row (INSERT OR IGNORE) in its own transaction.
+def require_session(conn: sqlite3.Connection, session_id: str) -> None:
+    """Require the ``sessions`` row to already exist; raise when it does not.
 
-    Idempotent; validates the session id fail-closed first. M2 tools call
-    this because ``crucible_session`` remains a stub until M5.
+    Fail-closed (M5b): session creation happens ONLY via explicit init, so
+    module-level writes call this instead of auto-provisioning. Raises
+    ``CRUCIBLE_SESSION_INVALID`` (exit 2) NAMING the session id when the row
+    is missing; validates the session id fail-closed first.
     """
     validate_session_id(session_id)
-    now = utcnow_iso()
-    with write_transaction(conn):
-        conn.execute(
-            "INSERT OR IGNORE INTO sessions (session_id, root, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?)",
-            (session_id, str(root), now, now),
+    row = conn.execute("SELECT 1 FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+    if row is None:
+        raise CrucibleError.session_invalid(
+            f"unknown session id {session_id!r}; run crucible state init first"
         )
 
 
@@ -299,21 +301,17 @@ def register_sources(
 ) -> list[str]:
     """Register a batch of sources in ONE write transaction; return their ids.
 
-    The session row is auto-provisioned first (same transaction). Default
-    ``INSERT OR IGNORE``: re-registering an existing key is a no-op and never
-    clobbers fetched content. ``update_content=True`` upserts ``local_path``
-    and ``sha256`` on conflict (the fetch waterfall refreshing a source).
-    All inputs are validated BEFORE the transaction; any failure rolls the
-    whole batch back.
+    The session must ALREADY exist (M5b: :func:`require_session` fails closed
+    with ``CRUCIBLE_SESSION_INVALID`` naming the id otherwise — creation is
+    explicit-init-only). Default ``INSERT OR IGNORE``: re-registering an
+    existing key is a no-op and never clobbers fetched content.
+    ``update_content=True`` upserts ``local_path`` and ``sha256`` on conflict
+    (the fetch waterfall refreshing a source). All inputs are validated BEFORE
+    the transaction; any failure rolls the whole batch back.
     """
     validate_session_id(session_id)
-    now = utcnow_iso()
+    require_session(conn, session_id)
     with write_transaction(conn):
-        conn.execute(
-            "INSERT OR IGNORE INTO sessions (session_id, root, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?)",
-            (session_id, str(root), now, now),
-        )
         return insert_source_rows(conn, session_id, sources, update_content=update_content)
 
 
@@ -351,7 +349,6 @@ __all__ = [
     "SCHOLARLY_HOSTS",
     "SourceInput",
     "domain_tier",
-    "ensure_session",
     "fold_host",
     "get_source",
     "insert_source_rows",
@@ -359,5 +356,6 @@ __all__ = [
     "load_source_keys",
     "path_depth",
     "register_sources",
+    "require_session",
     "source_id_for",
 ]

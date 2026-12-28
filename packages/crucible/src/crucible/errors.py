@@ -80,8 +80,12 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
         ".ssh — matched after NFKC + casefold folding)."
     ),
     "CRUCIBLE_SESSION_INVALID": (
-        "Pass an existing session id (a short slug) and run crucible inside a "
-        "git repository, or set CRUCIBLE_ROOT to the session root."
+        "Pass an existing session id (a short slug); create the session first "
+        "with crucible state init --session-id ID (MCP: crucible_session, "
+        "action init) — every other command requires an existing session and "
+        "creates nothing for an unknown id. CRUCIBLE_ROOT selects the session "
+        "root; otherwise the nearest .git entry at or above the working "
+        "directory resolves it."
     ),
     "CRUCIBLE_CLAIM_INVALID": (
         "Pass a unique claim id slug, an existing source id, a non-empty "

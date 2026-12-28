@@ -64,10 +64,23 @@ def _session_root() -> Path:
     return resolve_session_root(Path.cwd(), os.environ)
 
 
-def _connect(session_id: str) -> tuple[Path, sqlite3.Connection]:
-    """Resolve the root and open the session db (auto-provisions layout)."""
+def _connect(
+    session_id: str, *, create: bool = False, read_only: bool = False
+) -> tuple[Path, sqlite3.Connection]:
+    """Resolve the root and open the session db (M5b explicit-init rule).
+
+    ``create=True`` is the explicit-init path only (the ``crucible_session``
+    init action -> :func:`crucible.db.connect_session`, the creation
+    primitive).  Every other tool requires an existing session via
+    :func:`crucible.db.connect_existing_session`, which fails closed with
+    ``CRUCIBLE_SESSION_INVALID`` naming the id and creates no files or
+    directories; ``read_only=True`` opens the existing db through the sqlite
+    URI ``mode=ro`` form for pure-read actions.
+    """
     root = _session_root()
-    return root, db.connect_session(root, session_id)
+    if create:
+        return root, db.connect_session(root, session_id)
+    return root, db.connect_existing_session(root, session_id, read_only=read_only)
 
 
 class SearchToolOutput(BaseModel):
@@ -548,7 +561,9 @@ def crucible_session(
                     for info in state.list_sessions(root)
                 ],
             )
-        root, conn = _connect(session_id)
+        root, conn = _connect(
+            session_id, create=(action == "init"), read_only=(action in ("status", "inspect"))
+        )
         try:
             if action == "init":
                 info = state.init_session(conn, root, session_id, objective)
@@ -884,7 +899,9 @@ def crucible_corpus(
 ) -> CorpusToolOutput:
     """Run one corpus operation; raise ToolError on domain failures."""
     try:
-        root, conn = _connect(session_id)
+        root, conn = _connect(
+            session_id, read_only=(action in ("keyword_search", "semantic_search"))
+        )
         try:
             if action == "index":
                 if not source_id.strip():
@@ -1035,7 +1052,7 @@ def crucible_claim(
 ) -> ClaimToolOutput:
     """Run one real claim operation; raise ToolError on domain failures."""
     try:
-        root, conn = _connect(session_id)
+        root, conn = _connect(session_id, read_only=(action == "verify-report"))
         try:
             if action == "add":
                 raw_items: list[Any] = []
@@ -1251,7 +1268,7 @@ def crucible_trial(
     validation, bounds, persistence, and sandbox execution.
     """
     try:
-        root, conn = _connect(session_id)
+        root, conn = _connect(session_id, read_only=(operation == "status"))
         try:
             return _run_trial_operation(
                 conn,

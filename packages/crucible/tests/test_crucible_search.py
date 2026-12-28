@@ -22,7 +22,7 @@ from typing import Any
 
 import httpx
 import pytest
-from crucible import db
+from crucible import db, state
 from crucible.errors import CrucibleError, MissingPrerequisiteError
 from crucible.paths import session_dir
 from crucible.search import (
@@ -511,6 +511,8 @@ def test_search_duplicate_query_blocked_and_persisted(tmp_path: Path) -> None:
         assert excinfo.value.code == "CRUCIBLE_DUPLICATE_QUERY"
         assert excinfo.value.exit_code == 2
         # Near-duplicate at the Jaccard boundary (4/5 = 0.8) is blocked.
+        # M5b: the second session is initialized explicitly (no auto-provision).
+        state.init_session(conn, tmp_path, "s2")
         search(
             conn,
             tmp_path,

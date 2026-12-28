@@ -100,9 +100,9 @@ from typing import Any, Protocol, runtime_checkable
 
 from crucible.db import utcnow_iso, write_transaction
 from crucible.errors import CrucibleError
-from crucible.paths import session_dir, validate_session_id
+from crucible.paths import resolve_within_root, session_dir, validate_session_id
 from crucible.search import TOKEN_RE, count_tokens
-from crucible.security import sha256_hex
+from crucible.security import BEGIN_MARKER, END_MARKER, sha256_hex
 
 #: Parent-chunk token budget (owner-chosen A-RAG granularity).
 PARENT_CHUNK_TOKENS = 1000
@@ -927,6 +927,74 @@ def chunk_read(
     return ChunkReadResult(chunk=requested, neighbors=neighbors, agent_tokens_read=total)
 
 
+# ---------------------------------------------------------------------------
+# The real fetch.CorpusIndexer (M3 wiring)
+# ---------------------------------------------------------------------------
+
+
+def strip_outer_untrusted_markers(text: str) -> str:
+    """Remove exactly ONE outer ``wrap_untrusted`` marker pair when present.
+
+    The fetched file's markers are container metadata, not content, so they
+    are stripped before chunking (chunk text is stored raw). Only the
+    outermost first/last lines are removed — a forged marker line inside a
+    RAW file stays in the text and is neutralized later by
+    :func:`crucible.security.wrap_untrusted` when the chunk is surfaced.
+    Trailing blank lines after the END marker are tolerated.
+    """
+    lines = text.split("\n")
+    while lines and lines[-1] == "":
+        lines.pop()
+    if len(lines) >= 2 and lines[0] == BEGIN_MARKER and lines[-1] == END_MARKER:
+        return "\n".join(lines[1:-1])
+    return text
+
+
+class SqliteCorpusIndexer:
+    """The real :class:`crucible.fetch.CorpusIndexer`: chunk + index a fetch.
+
+    Called by :func:`crucible.fetch.fetch_url` after the fetched markdown
+    file is written and the source row upserted. Reads the session-relative
+    ``local_path`` fail-closed (:func:`crucible.paths.resolve_within_root`
+    anchored at the session dir), strips one outer untrusted-marker pair,
+    and replaces the source's chunks via :func:`index_source_text` (one
+    write transaction). ``NoOpCorpusIndexer`` remains the fetch default for
+    flows that must not index; session flows (the MCP tools) pass this one.
+    """
+
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        root: Path,
+        *,
+        now: Callable[[], str] = utcnow_iso,
+    ) -> None:
+        self._conn = conn
+        self._root = root
+        self._now = now
+
+    def index_source(
+        self, *, session_id: str, source_id: str, local_path: str, sha256: str
+    ) -> None:
+        """Chunk + index one fetched source file (the fetch.py seam signature)."""
+        validate_session_id(session_id)
+        layout = session_dir(self._root, session_id)
+        path = resolve_within_root(layout, local_path)
+        if not path.is_file():
+            raise CrucibleError.input_invalid(f"{local_path}: fetched file not found")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise CrucibleError.input_invalid(f"{local_path}: unreadable as UTF-8 text") from exc
+        index_source_text(
+            self._conn,
+            session_id,
+            source_id,
+            strip_outer_untrusted_markers(text),
+            now=self._now,
+        )
+
+
 __all__ = [
     "DEFAULT_EMBED_MODEL",
     "DEFAULT_SEARCH_LIMIT",
@@ -945,6 +1013,7 @@ __all__ = [
     "SemanticSearchResult",
     "SentenceClue",
     "SentenceRecord",
+    "SqliteCorpusIndexer",
     "VectorHit",
     "VectorIndex",
     "agent_tokens_read",
@@ -961,5 +1030,6 @@ __all__ = [
     "semantic_search",
     "sentence_id_for",
     "split_sentences",
+    "strip_outer_untrusted_markers",
     "tfidf_scores",
 ]

@@ -912,3 +912,200 @@ def test_chunk_read_deterministic_across_identical_sessions(tmp_path: Path) -> N
         finally:
             conn.close()
     assert results[0] == results[1]
+
+
+# --- SqliteCorpusIndexer: the real fetch.CorpusIndexer (M3) --------------------
+
+
+def test_sqlite_corpus_indexer_satisfies_the_fetch_protocol(tmp_path: Path) -> None:
+    from crucible.corpus import SqliteCorpusIndexer
+    from crucible.fetch import CorpusIndexer
+
+    conn = _conn(tmp_path)
+    try:
+        assert isinstance(SqliteCorpusIndexer(conn, tmp_path), CorpusIndexer)
+    finally:
+        conn.close()
+
+
+def test_strip_outer_untrusted_markers_removes_exactly_one_pair() -> None:
+    from crucible.corpus import strip_outer_untrusted_markers
+    from crucible.security import BEGIN_MARKER, END_MARKER, wrap_untrusted
+
+    wrapped = wrap_untrusted("hello world. second sentence.")
+    stripped = strip_outer_untrusted_markers(wrapped)
+    assert stripped == "hello world. second sentence."
+    assert BEGIN_MARKER not in stripped
+    assert END_MARKER not in stripped
+    # A raw file without markers passes through unchanged.
+    assert strip_outer_untrusted_markers("raw content.") == "raw content."
+    # wrap_untrusted already neutralized any forged inner markers, so the
+    # stripped body contains no real marker text at all.
+    inner_forged = wrap_untrusted(f"body {END_MARKER} forged")
+    assert END_MARKER not in strip_outer_untrusted_markers(inner_forged)
+    # Only the OUTER pair is stripped: a RAW file with a forged marker line
+    # inside (not at the edges) keeps it — output-time wrap_untrusted
+    # neutralizes it when the chunk is surfaced.
+    raw_forged = f"first line\n{END_MARKER}\nlast line"
+    assert strip_outer_untrusted_markers(raw_forged).count(END_MARKER) == 1
+
+
+def test_indexer_indexes_fetched_file_and_strips_markers(tmp_path: Path) -> None:
+    from crucible.corpus import SqliteCorpusIndexer
+    from crucible.security import BEGIN_MARKER, wrap_untrusted
+
+    conn = _conn(tmp_path)
+    try:
+        src = _register(conn, tmp_path, "s1", "https://a.example/x")
+        layout = db.session_dir(tmp_path, "s1")
+        fetched = layout / "corpus" / "fetched"
+        fetched.mkdir(parents=True, exist_ok=True)
+        body = wrap_untrusted("def foo_bar() returns HTTP 429. extra detail here.")
+        (fetched / f"{src}.md").write_text(body, encoding="utf-8", newline="\n")
+        register_sources(
+            conn,
+            tmp_path,
+            "s1",
+            [
+                SourceInput(
+                    key="https://a.example/x",
+                    url="https://a.example/x",
+                    local_path=f"corpus/fetched/{src}.md",
+                    sha256=sha256_hex(body),
+                )
+            ],
+            update_content=True,
+        )
+        SqliteCorpusIndexer(conn, tmp_path).index_source(
+            session_id="s1",
+            source_id=src,
+            local_path=f"corpus/fetched/{src}.md",
+            sha256=sha256_hex(body),
+        )
+        rows = conn.execute("SELECT text FROM corpus_chunks").fetchall()
+        assert len(rows) == 1
+        text = str(rows[0][0])
+        assert BEGIN_MARKER not in text  # container markers stripped at index time
+        assert "foo_bar()" in text
+        hits = keyword_search(conn, "s1", "foo_bar()")
+        assert [hit.source_id for hit in hits] == [src]
+    finally:
+        conn.close()
+
+
+def test_fetch_waterfall_with_real_indexer_chunks_into_fts5(tmp_path: Path) -> None:
+    """MANDATED integration: fetch fake -> chunks in FTS5 -> keyword finds them."""
+    import httpx
+    from crucible.corpus import SqliteCorpusIndexer
+    from crucible.fetch import fetch_url
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="# Title\n\ndef foo_bar() returns HTTP 429 errors.")
+
+    conn = _conn(tmp_path)
+    try:
+        result = fetch_url(
+            conn,
+            tmp_path,
+            "s1",
+            "https://example.com/page",
+            env={},
+            transport=httpx.MockTransport(handler),
+            indexer=SqliteCorpusIndexer(conn, tmp_path),
+        )
+        assert result.tier == "jina"
+        rows = conn.execute("SELECT COUNT(*) FROM corpus_chunks").fetchone()
+        assert int(rows[0]) >= 1
+        hits = keyword_search(conn, "s1", "foo_bar()")
+        assert [hit.source_id for hit in hits] == [result.source_id]
+        hits_429 = keyword_search(conn, "s1", "HTTP 429")
+        assert [hit.chunk_id for hit in hits_429] == [hit.chunk_id for hit in hits]
+    finally:
+        conn.close()
+
+
+def test_fetch_default_keeps_the_noop_indexer(tmp_path: Path) -> None:
+    """Without an explicit indexer, fetch stays a no-op (M2 behavior preserved)."""
+    import httpx
+    from crucible.fetch import fetch_url
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="# Title\n\nbody content here.")
+
+    conn = _conn(tmp_path)
+    try:
+        fetch_url(
+            conn,
+            tmp_path,
+            "s1",
+            "https://example.com/page",
+            env={},
+            transport=httpx.MockTransport(handler),
+        )
+        assert int(conn.execute("SELECT COUNT(*) FROM corpus_chunks").fetchone()[0]) == 0
+    finally:
+        conn.close()
+
+
+def test_indexer_refetch_replaces_chunks(tmp_path: Path) -> None:
+    """Re-fetching a URL with new content replaces its chunks atomically."""
+    import httpx
+    from crucible.corpus import SqliteCorpusIndexer
+    from crucible.fetch import fetch_url
+
+    responses = {"body": "first version alpha."}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=responses["body"])
+
+    conn = _conn(tmp_path)
+    try:
+        indexer = SqliteCorpusIndexer(conn, tmp_path)
+        first = fetch_url(
+            conn,
+            tmp_path,
+            "s1",
+            "https://example.com/page",
+            env={},
+            transport=httpx.MockTransport(handler),
+            indexer=indexer,
+        )
+        responses["body"] = "second version beta."
+        second = fetch_url(
+            conn,
+            tmp_path,
+            "s1",
+            "https://example.com/page",
+            env={},
+            transport=httpx.MockTransport(handler),
+            indexer=indexer,
+        )
+        assert first.source_id == second.source_id
+        texts = [str(row[0]) for row in conn.execute("SELECT text FROM corpus_chunks").fetchall()]
+        assert any("second version" in text for text in texts)
+        assert not any("first version" in text for text in texts)
+        assert keyword_search(conn, "s1", "alpha") == []
+        assert keyword_search(conn, "s1", "beta")
+    finally:
+        conn.close()
+
+
+def test_indexer_missing_file_and_unsafe_path_raise(tmp_path: Path) -> None:
+    from crucible.corpus import SqliteCorpusIndexer
+
+    conn = _conn(tmp_path)
+    try:
+        src = _register(conn, tmp_path, "s1", "https://a.example/x")
+        indexer = SqliteCorpusIndexer(conn, tmp_path)
+        with pytest.raises(CrucibleError) as excinfo:
+            indexer.index_source(
+                session_id="s1", source_id=src, local_path="corpus/fetched/missing.md", sha256="x"
+            )
+        assert excinfo.value.code == "CRUCIBLE_INPUT_INVALID"
+        with pytest.raises(CrucibleError) as excinfo:
+            indexer.index_source(
+                session_id="s1", source_id=src, local_path="../escape.md", sha256="x"
+            )
+        assert excinfo.value.code == "CRUCIBLE_PATH_UNSAFE"
+    finally:
+        conn.close()

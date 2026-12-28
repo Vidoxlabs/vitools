@@ -2,7 +2,8 @@
 
 Proves that importing every yt_md module, running ``--version`` and
 ``doctor`` never imports the heavy/optional dependencies (yt-dlp,
-youtube-transcript-api, mlx-whisper, faster-whisper). The import blocker uses
+youtube-transcript-api, mlx-whisper, faster-whisper, and — round-3 M5 — the
+[sheets] extra's google-auth/requests). The import blocker uses
 ``find_spec`` (the legacy ``find_module`` hook was removed in Python 3.12 and
 would be silently ignored); a negative control proves the blocker actually
 blocks. The companion wheel install check (uv build + temp venv +
@@ -15,12 +16,19 @@ from __future__ import annotations
 import subprocess
 import sys
 
-HEAVY_MODULES = ("yt_dlp", "youtube_transcript_api", "mlx_whisper", "faster_whisper")
+HEAVY_MODULES = (
+    "yt_dlp",
+    "youtube_transcript_api",
+    "mlx_whisper",
+    "faster_whisper",
+    "google",
+    "requests",
+)
 
 BLOCKER_PREAMBLE = """
 import sys
 
-HEAVY = ("yt_dlp", "youtube_transcript_api", "mlx_whisper", "faster_whisper")
+HEAVY = ("yt_dlp", "youtube_transcript_api", "mlx_whisper", "faster_whisper", "google", "requests")
 
 class Blocker:
     \"\"\"Meta-path finder that raises ImportError for heavy modules (3.12 find_spec).\"\"\"
@@ -49,15 +57,19 @@ LAZY_IMPORTS_SCRIPT = (
     BLOCKER_PREAMBLE
     + """
 import yt_md.asr
+import yt_md.batch
 import yt_md.captions
 import yt_md.cli
 import yt_md.doctor
 import yt_md.errors
 import yt_md.formatter
+import yt_md.index
 import yt_md.mcp_server
 import yt_md.media
 import yt_md.models
 import yt_md.pipeline
+import yt_md.proxy
+import yt_md.sheets
 import yt_md.urls
 
 report = yt_md.doctor.run_doctor(env={})

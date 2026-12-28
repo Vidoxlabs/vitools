@@ -26,6 +26,11 @@ ASR_TIERS: tuple[ExtractionTier, ...] = ("asr_mlx_whisper", "asr_faster_whisper"
 DEFAULT_LANGUAGES: list[str] = ["en", "en-US", "en-GB"]
 DEFAULT_OUTPUT_DIR = "./notes/transcripts"
 
+#: Default pause between two processed videos in ``yt-md batch`` (round-3 M2).
+#: 1.0 s is a small, sensible pace that reduces per-IP block risk without
+#: making large batches tedious; override with ``--delay-seconds``.
+DEFAULT_BATCH_DELAY_SECONDS = 1.0
+
 #: Schema pattern for a note's ``upload_date`` (schemas/yt-md-note.schema.json).
 UPLOAD_DATE_PATTERN = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
 _UPLOAD_DATE_RE = re.compile(UPLOAD_DATE_PATTERN)

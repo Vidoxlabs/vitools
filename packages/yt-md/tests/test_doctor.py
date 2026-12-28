@@ -162,3 +162,136 @@ def test_doctor_json_serializable() -> None:
     assert isinstance(payload["warnings"], list)
     assert payload["asr"]["status"] in ("installed", "not_installed", "unsupported_platform")
     assert "fix_command" in payload["asr"]
+
+
+# --- Round-3 M1: offline proxy reporting + explicit CLI-only probe -------------
+
+WEBSHARE_ENV = {"YT_MD_WEBSHARE_USER": "test-user", "YT_MD_WEBSHARE_PASS": "test-pass"}
+GENERIC_ENV = {"YT_MD_PROXY_URL": "http://proxy.example.com:8080"}
+
+
+def test_doctor_default_performs_no_network_io(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The default doctor path must be provably offline (open_world_hint=False).
+
+    Every socket-level and urllib-level entry point is booby-trapped; any
+    network attempt fails the test with AssertionError.
+    """
+
+    def _no_network(*args: object, **kwargs: object) -> None:
+        raise AssertionError("network I/O attempted during the default doctor run")
+
+    monkeypatch.setattr("socket.socket", _no_network)
+    monkeypatch.setattr("socket.create_connection", _no_network)
+    monkeypatch.setattr("urllib.request.urlopen", _no_network)
+    monkeypatch.setattr("urllib.request.build_opener", _no_network)
+
+    report = run_doctor(env=WEBSHARE_ENV)
+    assert report.tool == "yt-md"
+    assert report.proxy.probe is None  # no probe unless explicitly requested
+
+
+def test_doctor_reports_proxy_mode_and_redacted_endpoint() -> None:
+    report = run_doctor(env=WEBSHARE_ENV)
+    assert report.proxy.mode == "webshare_sticky"
+    assert report.proxy.configured is True
+    assert report.proxy.endpoint is not None
+    assert "p.webshare.io" in report.proxy.endpoint
+    assert "***" in report.proxy.endpoint
+    assert "test-pass" not in report.proxy.endpoint  # password never shown
+    assert "test-user" not in report.proxy.endpoint  # username masked
+
+    report = run_doctor(env=GENERIC_ENV)
+    assert report.proxy.mode == "generic"
+    assert report.proxy.endpoint is not None
+    assert "proxy.example.com" in report.proxy.endpoint
+
+    report = run_doctor(env={})
+    assert report.proxy.mode == "none"
+    assert report.proxy.configured is False
+    assert report.proxy.endpoint is None
+
+
+def test_doctor_proxy_mode_matches_caption_proxy_configured() -> None:
+    """Back-compat: captions.proxy_configured keeps its old meaning."""
+    assert run_doctor(env=WEBSHARE_ENV).captions.proxy_configured is True
+    assert run_doctor(env=GENERIC_ENV).captions.proxy_configured is True
+    assert run_doctor(env={}).captions.proxy_configured is False
+    assert run_doctor(env=WEBSHARE_ENV).proxy.configured is True
+
+
+def test_doctor_proxy_syntax_validation_valid_configs() -> None:
+    assert run_doctor(env=WEBSHARE_ENV).proxy.valid is True
+    assert run_doctor(env=GENERIC_ENV).proxy.valid is True
+    assert run_doctor(env={}).proxy.valid is True  # "none" is a valid configuration
+
+
+def test_doctor_proxy_syntax_validation_incomplete_pair() -> None:
+    report = run_doctor(env={"YT_MD_WEBSHARE_USER": "test-user"})
+    assert report.proxy.configured is False
+    assert report.proxy.valid is False
+    assert any("YT_MD_WEBSHARE_PASS" in note for note in report.proxy.notes)
+
+
+def test_doctor_proxy_syntax_validation_bad_generic_url() -> None:
+    report = run_doctor(env={"YT_MD_PROXY_URL": "not-a-url"})
+    assert report.proxy.mode == "generic"
+    assert report.proxy.valid is False
+    assert report.proxy.notes  # explains what is wrong
+
+
+def test_doctor_proxy_syntax_validation_username_delimiters() -> None:
+    """A username containing URL userinfo delimiters would corrupt the proxy URL."""
+    report = run_doctor(env={"YT_MD_WEBSHARE_USER": "bad@user", "YT_MD_WEBSHARE_PASS": "p"})
+    assert report.proxy.valid is False
+    assert report.proxy.notes
+
+
+def test_doctor_probe_without_proxy_is_a_noop(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _boom(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the probe must not run when no proxy is configured")
+
+    monkeypatch.setattr("yt_md.doctor._open_probe_request", _boom)
+    report = run_doctor(env={}, probe_proxy=True)
+    assert report.proxy.probe is not None
+    assert report.proxy.probe.attempted is False
+    assert report.proxy.probe.reachable is None
+
+
+def test_doctor_probe_reports_unreachable_with_sanitized_detail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failing probe reports unreachable; raw error text is never echoed."""
+
+    def _failing_probe(url: str, proxy_url: str, timeout: float) -> int:
+        # Simulate an error whose text embeds the credential-bearing proxy URL.
+        raise OSError(f"cannot reach {proxy_url}")
+
+    monkeypatch.setattr("yt_md.doctor._open_probe_request", _failing_probe)
+    report = run_doctor(env=WEBSHARE_ENV, probe_proxy=True)
+    probe = report.proxy.probe
+    assert probe is not None
+    assert probe.attempted is True
+    assert probe.reachable is False
+    assert "OSError" in probe.detail  # class name only
+    assert "test-pass" not in probe.detail  # credentials never leak
+    assert "test-user" not in probe.detail
+    assert "p.webshare.io" not in probe.detail  # raw error text never echoed
+
+
+def test_doctor_probe_reports_reachable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("yt_md.doctor._open_probe_request", lambda url, proxy_url, timeout: 200)
+    report = run_doctor(env=WEBSHARE_ENV, probe_proxy=True)
+    probe = report.proxy.probe
+    assert probe is not None
+    assert probe.attempted is True
+    assert probe.reachable is True
+    assert "200" in probe.detail
+
+
+def test_doctor_probe_uses_a_neutral_non_youtube_endpoint() -> None:
+    """The probe target must never be YouTube (zero YouTube calls from doctor)."""
+    from yt_md import doctor
+
+    assert "youtube" not in doctor.PROBE_URL.lower()
+    assert doctor.PROBE_URL.startswith("https://")
+    assert 0 < doctor.PROBE_TIMEOUT_SECONDS <= 30

@@ -51,3 +51,12 @@ strict = true
 [[tool.mypy.overrides]]
 module = ["mlx_whisper", "mlx_whisper.*", "faster_whisper", "faster_whisper.*"]
 ignore_missing_imports = true
+
+# Round-3 M5: the [sheets] extra's libraries are NOT installed in the
+# base/CI environment (uv sync --all-packages skips extras), so mypy cannot
+# resolve google.* there; google-auth and requests ship their own typings
+# when installed. Per-module override (never inline type: ignore), same
+# pattern as the ASR backends above.
+[[tool.mypy.overrides]]
+module = ["google", "google.*"]
+ignore_missing_imports = true

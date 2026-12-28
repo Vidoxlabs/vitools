@@ -221,3 +221,35 @@ def test_cli_configs_local_plus_extra_exits_2(
     code = main(["configs", "--root", str(root), "--local", "--extra", "demo-tool:asr"])
     assert code == 2
     assert "cannot be combined with --local" in capsys.readouterr().err
+
+
+# --- The real repo: yt-md's [sheets] extra (round-3 M5) --------------------------------
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def test_real_yt_md_sheets_extra_configs() -> None:
+    """Round-3 M5: ``vitools configs --extra yt-md:sheets`` works on the real repo.
+
+    Every harness server entry carries the PEP 508 direct-reference form
+    built from the real vitool.toml (package_name/git_repo/git_ref/
+    package_dir), so a version bump that forgets the declaration fails here.
+    """
+    import tomllib
+
+    manifest = tomllib.loads(
+        (REPO_ROOT / "packages" / "yt-md" / "vitool.toml").read_text(encoding="utf-8")
+    )
+    runtime = manifest["runtime"]
+    assert "sheets" in runtime.get("extras", {}), "vitool.toml must declare [runtime.extras.sheets]"
+    expected = (
+        f"{runtime['package_name']}[sheets] @ git+{runtime['git_repo']}@{runtime['git_ref']}"
+        f"#subdirectory={runtime['package_dir']}"
+    )
+    files = standalone_configs(REPO_ROOT, {"yt-md": "sheets"})
+    for path in SERVER_ENTRY_PATHS:
+        assert expected in files[path].decode("utf-8"), f"{path} lacks the [sheets] form"
+    # The base form (no extra) keeps working and does not carry [sheets].
+    base = standalone_configs(REPO_ROOT)
+    for path in SERVER_ENTRY_PATHS:
+        assert "[sheets]" not in base[path].decode("utf-8")

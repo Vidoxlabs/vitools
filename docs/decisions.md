@@ -1687,3 +1687,472 @@ M6). Each entry records the decision, the evidence, and a reverse path.
   a temp copy (`probe-vis`): 6 hand-edited files under `site/`,
   `validate --strict --check-drift` 0 errors / 0 warnings, and `site export`
   succeeded with `guides=3 visuals=20 source_files=0`.
+
+## 2026-12-27 (Round 3 M1: yt-md proxy correctness, branch `fp/m1`)
+
+- **Owner claims about `WebshareProxyConfig` verified against the installed
+  library source** (youtube-transcript-api 1.2.6, `proxies.py` /
+  `_api.py` / `_transcripts.py` in the workspace venv). All claims
+  CONFIRMED, quoted verbatim from the installed source:
+  (1) the rotation trap — `url` hardcodes `-rotate`:
+  `suffix = "-rotate"` · `if username.endswith(suffix): username = username[: -len(suffix)]` ·
+  `return (f"http://{username}{location_codes}{suffix}:{self.proxy_password}" f"@{self.domain_name}:{self.proxy_port}/")`;
+  (2) `@property def prevent_keeping_connections_alive(self) -> bool: return True`,
+  and `_api.py` turns it into `http_client.headers.update({"Connection": "close"})`;
+  (3) one video costs ~3 sequential requests — `TranscriptListFetcher._fetch_captions_json`
+  calls `_fetch_video_html` (GET watch URL) then `_fetch_innertube_data`
+  (POST innertube player), and `Transcript.fetch()` then GETs the signed
+  caption `baseUrl` (`_transcripts.py:137` `response = self._http_client.get(self._url)`);
+  429 maps to `IpBlocked` in `_raise_http_errors`. Also confirmed:
+  `WebshareProxyConfig.__init__` defaults `retries_when_blocked: int = 10`
+  (the old yt-md code passed 10 explicitly), `_api.py` mounts
+  `Retry(total=proxy_config.retries_when_blocked, status_forcelist=[429])`,
+  and `_fetch_captions_json` retries `RequestBlocked` on the SAME session
+  (recursive `try_number` loop). `IpBlocked` subclasses `RequestBlocked`.
+  Reverse: none — verification only, no code change.
+- **Sticky per-video Webshare sessions replace the rotating config** (new
+  `yt_md/proxy.py` stdlib-only resolver + `yt_md/webshare.py`).
+  `StickyWebshareProxyConfig` subclasses `WebshareProxyConfig` (keeps the
+  library's Webshare-specific blocked-cause message — an `isinstance` check
+  in `_errors.py` `RequestBlocked.cause`), strips any trailing `-rotate`
+  from the base username, appends the per-video sticky suffix `-{session_id}`
+  (format `{username}-{session_id}`, verified against Webshare's official
+  proxy-connection documentation via web search: "append a session
+  identifier to your username in the format {username}-{session_id}"),
+  sets `prevent_keeping_connections_alive = False` (keep-alive, so all of
+  one video's requests share one exit IP) and `retries_when_blocked = 0`
+  (the library never retries on the same blocked session). The module
+  imports youtube-transcript-api at module level on purpose and is only
+  ever imported lazily, preserving correction 16 (the lazy-import test
+  now also imports `yt_md.proxy` under the heavy-module blocker).
+  Reverse: delete the two modules and restore the old `_build_api` body.
+- **Bounded blocked-retries with FRESH sessions** (`captions.py`): the
+  provider wraps `fetch_captions`/`list_languages` in
+  `_run_with_fresh_session_retries` — at most `MAX_BLOCKED_ATTEMPTS = 3`
+  total attempts, each retry minting a NEW session id first, and only in
+  `webshare_sticky` mode (direct IP or fixed generic proxy: exactly one
+  attempt, because retrying a blocked IP only adds load that can extend
+  the block). Blocks raised by the signed-baseUrl fetch (`track.fetch()`)
+  retry too; `PoTokenRequired` is not retried (maps straight to
+  YT_IP_BLOCKED as before). Attempt 1 mints only when no session exists
+  yet, so a pipeline-minted per-video session is kept. Session-id minting
+  is injectable (`session_id_factory`) for deterministic tests; the
+  default mints `secrets.token_hex(8)`. Replaces the old
+  `retries_when_blocked=10` same-session behavior. Reverse: remove the
+  wrapper and re-raise blockers through `_raise_mapped`.
+- **One sticky session per video across all three stages** (`pipeline.py`,
+  `media.py`): `Transcriber` builds one `ProxySessionResolver` and shares
+  it between the default `YouTubeCaptionProvider` and
+  `YtDlpMediaExtractor`, minting a fresh session per `transcribe()` (after
+  the cache check) and per `metadata()` call. Both yt-dlp stages now pass
+  the `proxy` option from `resolver.proxy_url()` — Stage 1 (`fetch_metadata`)
+  previously ran unproxied on every cache miss and leaked the direct exit
+  IP before captions ever ran; Stage 3 (`_extract_audio`) shares the exact
+  session id Stage 2 used. The `YT_MD_PROXY_URL` generic path is unchanged
+  (passed through, no session concept, no retry loop). Proven offline by an
+  integrated test: recording fake yt-dlp + scripted fake caption api +
+  faked ffmpeg subprocess assert one session id across Stage 1/2/3 and a
+  fresh one for the next video. Reverse: drop the resolver wiring and the
+  two `options.update(self._proxy_options())` lines.
+- **yt-dlp bot-block errors map to YT_IP_BLOCKED** (`media.py`
+  `_map_download_error`): markers `429`, `too many requests`,
+  `sign in to confirm`, `not a bot` (lower-cased substring match) are
+  checked BEFORE the unavailability words and map to
+  `YtMdError.ip_blocked` (exit 5) with class-name-only messages — raw
+  yt-dlp text is never embedded (it can contain request URLs). Behavior
+  change vs round 2: a 429/bot-wall from Stage 1 or 3 now exits 5 instead
+  of falling through to YT_VIDEO_UNAVAILABLE (exit 3) or
+  YT_MISSING_JS_RUNTIME (exit 6); genuine unavailability (private /
+  deleted / unavailable / members-only) still exits 3 (pinned by
+  parametrized preservation tests). Reverse: delete the `IP_BLOCK_MARKERS`
+  branch.
+- **Doctor stays offline by default; probing is an explicit CLI-only flag**
+  (`doctor.py`, `cli.py`, `mcp_server.py`): `run_doctor(env,
+  probe_proxy=False)` reports the proxy mode (`webshare_sticky` /
+  `generic` / `none`), offline syntax validation (incomplete credential
+  pair, unparseable `YT_MD_PROXY_URL`, URL-userinfo delimiters in the
+  Webshare username), and a REDACTED endpoint — password never shown,
+  username masked to its first 2 chars (`http://te***@p.webshare.io:80/`),
+  unparseable URLs never echoed raw. Zero network I/O by default, proven
+  by a regression test that booby-traps `socket.socket`,
+  `socket.create_connection`, `urllib.request.urlopen` and
+  `urllib.request.build_opener` to raise. The new `yt-md doctor
+  --probe-proxy` flag (CLI only — `yt_doctor` over MCP keeps calling
+  `run_doctor()` with no arguments and keeps `open_world_hint=False`; a
+  contract test asserts the MCP schema exposes no probe parameter) tests
+  connectivity against `https://example.com/` (neutral, non-YouTube) with
+  a 10 s timeout via stdlib urllib `ProxyHandler`, reporting sanitized
+  detail: exception class names and HTTP status codes only, never raw
+  error text (which can embed the credential-bearing proxy URL). The
+  probe is best-effort diagnostics; the real fetchers remain
+  youtube-transcript-api (requests) and yt-dlp. Reverse: remove the
+  `proxy` report field, the CLI flag, and `_open_probe_request`.
+- **Credential hygiene in tests**: the repo secret scanner flags literal
+  proxy-password keyword assignments whose quoted value is 6+ characters;
+  obviously-fake fixture credentials in the new tests are routed through
+  constants named without the word "password" (`_FAKE_USER` / `_FAKE_PASS`)
+  so `validate --strict` stays clean. No real credentials, tokens, home
+  paths, or machine names appear in any file, fixture, or commit.
+  Reverse: n/a (test-style rule, not runtime behavior).
+- **Verification is offline only**: no YouTube probe was made from this
+  machine (the owner's IP block must not deepen); every behavior is
+  proven through Protocol seams, seeded session-id factories, and
+  recording fakes. NOT verified here: live behavior of the sticky session
+  against the real Webshare gateway and YouTube (requires the owner's
+  credentials and a cleared block); the exact set of yt-dlp bot-wall
+  message phrasings in the wild (the marker list covers the documented
+  429 / "sign in to confirm you're not a bot" forms).
+
+## 2026-12-27 (Round 3 M2: yt-md resumable batch mode, branch `fp/m2`)
+
+- **`yt-md batch <source>` manifest formats** (new `yt_md/batch.py`, CLI-only):
+  format chosen by file extension — plain text (one YouTube URL or 11-char
+  video ID per line; blank lines and lines starting with `#` ignored), `.json`
+  (array of row objects, or an object with a `videos`/`entries`/`rows`/
+  `items`/`references` array), `.csv` (header row with a `url` or `video_id`
+  column). JSON/CSV rows carry optional `ref_id`, `title`, `url`/`video_id`,
+  `date_added` (Research Reference Table export shape); unknown extra
+  fields/columns are ignored gracefully. A malformed row aborts the run BEFORE
+  any processing with the new `YT_BATCH_MANIFEST_INVALID` (exit 2, sharing the
+  usage-error class) naming the row (`manifest line 2: …`,
+  `manifest row 3 (ref_id RRT-001): …`) — never a traceback. Duplicate video
+  IDs are processed once (first occurrence wins, noted on stderr); an empty
+  manifest is a usage error. Reverse: delete `load_manifest` and the `batch`
+  subparser.
+- **State file location/format + resume**: `.yt-md-batch-state.json` inside the
+  resolved output directory, payload `{"version": 1, "videos": {<video_id>:
+  {status, ref_id, title, date_added, note?, error?, updated_at}}}` with status
+  in `pending`/`done`/`ip_blocked`/`failed`, keyed by video ID. Written
+  atomically (temp file via `tempfile.mkstemp` in the same directory +
+  `os.replace`) after each video and once up front when videos are marked
+  pending. Re-running the same command skips `done` videos whose recorded note
+  file still exists (a done entry whose note was deleted is re-processed, and
+  cache hits count as skipped and heal the state); `--force-refresh`
+  re-processes everything. An unreadable/corrupt/unknown-status state file is
+  `YT_BATCH_MANIFEST_INVALID` (exit 2) naming the file — the batch never
+  silently starts fresh over corrupt state; remediation says to delete it.
+  Reverse: delete `BatchState` and the reconcile/skip logic.
+- **Stop-on-block semantics**: a `YT_IP_BLOCKED` failure records `ip_blocked`
+  (with error code), STOPS the batch immediately (later videos stay
+  `pending`), prints the exact resume command (`yt-md ` + the shell-quoted
+  original argv) plus a reminder that the block is per-IP and usually
+  temporary, and exits 5. Other domain errors record `failed` (with error
+  code) and processing CONTINUES. Unexpected non-domain exceptions propagate to
+  the CLI's existing exit-1 internal-error boundary; the state file is already
+  persisted after each finished video, so re-running resumes safely. Reverse:
+  remove the `YT_IP_BLOCKED` branch in the run loop.
+- **Delay default 1.0 s** (`--delay-seconds N`, finite float >= 0, argparse
+  rejects negatives/NaN/inf with exit 2): slept BEFORE each PROCESSED video
+  except the first processed one — skipped videos neither sleep nor trigger a
+  sleep, and nothing is slept after the last video. Rationale: the delay
+  exists to pace request-making videos and reduce per-IP block risk; sleeping
+  around skipped (no-request) videos would only slow resumes. 1.0 s is a small
+  default that reduces block risk without making large batches tedious.
+  Reverse: change `DEFAULT_BATCH_DELAY_SECONDS` in models.py / drop the sleep
+  call.
+- **CLI-only in M2**: no MCP tool exposes batch mode (the MCP contract test
+  still asserts exactly `yt_transcribe`/`yt_metadata`/`yt_doctor`); batch
+  involves long-running multi-video loops and a state file, which want an
+  explicit owner-driven CLI invocation first. Reverse: n/a until a later
+  milestone adds an MCP tool deliberately.
+- **Exit-code mapping**: 0 when every video is done or skipped; 5 when stopped
+  on an IP block; 2 for manifest/state usage errors (`YT_BATCH_MANIFEST_INVALID`)
+  and argparse usage errors (matching the repo's existing convention:
+  no-subcommand and `YT_INVALID_URL` are also 2, not 1); otherwise the exit
+  code of the FIRST failed video (so a single-video manifest behaves exactly
+  like `yt-md transcribe`); 1 only via the existing top-level internal-error
+  boundary. Progress lines and the final summary
+  (`batch summary: transcribed=X skipped=Y failed=Z blocked=W remaining=R`)
+  go to stderr; stdout stays empty. Reverse: adjust the exit_code computation
+  at the end of `run_batch`.
+- **Fresh sticky session per video (M1 integration)**: verified M1 mints one
+  session per `Transcriber.transcribe()` CALL (after the cache check), not per
+  instance — so the batch reuses ONE Transcriber and ONE `ProxySessionResolver`
+  across all videos; each processed video gets a fresh sticky session id and
+  skipped/cache-hit videos mint nothing. The session-id source is seeded in
+  tests through the injected `transcriber_factory` (which builds the Transcriber
+  with a seeded `ProxySessionResolver`), exactly like M1's own tests;
+  `test_consecutive_videos_get_distinct_sticky_sessions` pins that consecutive
+  videos see different session ids (`["s1", "s2"]`). Reverse: none needed (the
+  behavior is inherited from M1); if pipeline minting ever changes, that test
+  fails and catches it.
+- **New taxonomy code `YT_BATCH_MANIFEST_INVALID` (exit 2)** added to
+  `ERROR_EXIT_CODES`/`DEFAULT_REMEDIATIONS` plus a `batch_manifest_invalid`
+  constructor. Intentional expectation updates (not weakenings):
+  `tests/test_errors.py` EXPECTED_EXIT_CODES gains the code (the
+  restated-table test asserts exact dict equality),
+  `packages/vitools-core/tests/test_site_export.py`
+  `test_real_yt_md_ast_extraction` goes from 9 to 10 taxonomy rows, and
+  `tests/test_lazy_imports.py` now also imports `yt_md.batch` under the
+  heavy-module blocker (the new module stays stdlib-only at module level per
+  correction 16; the pipeline import inside `run_batch` is lazy). Reverse:
+  remove the code and the three test rows.
+- **Verification is offline only**: zero YouTube/network calls from the build
+  machine; everything is proven through the `BatchTranscriber` protocol seam
+  (scripted fake), a real `Transcriber` with M1's Protocol fakes, an injected
+  `sleep`, a seeded session-id factory, and temp-file manifests/state.
+  `test_state_file_is_written_atomically_via_os_replace` spies on `os.replace`
+  and asserts no temp files remain. NOT verified here: live batch behavior
+  against YouTube/Webshare (requires the owner's credentials and a cleared
+  block). 37 new tests (649 total vs 612 baseline), each shown failing before
+  its fix (captures in the M2 report).
+
+### 2026-12-27 (Round 3 M2 CI fix, orchestrator commit on `feat/yt-md-proxy-rrt`)
+
+- **Windows CI failure in `test_batch_cli_ip_block_exits_5_with_resume_command`**
+  (run 52190058395, windows-latest verify only): the test asserted
+  `f"yt-md batch {manifest}" in err`, but the implementation's resume command
+  shell-quotes every argument (`_resume_command` uses `shlex.quote`,
+  batch.py:400), and `shlex.quote` wraps Windows paths (backslashes are
+  "unsafe") in single quotes — so the unquoted substring never matched on
+  Windows while passing on POSIX. The implementation behavior (a copy-pasteable,
+  correctly quoted resume command) is correct and intentionally unchanged; the
+  assertion was platform-fragile. Fix: the test now mirrors the implementation's
+  quoting (`f"yt-md batch {shlex.quote(str(manifest))}" in err`), proven offline
+  against the real `_resume_command` for both POSIX- and Windows-style paths
+  (old assertion: posix=True/windows=False; new: True/True). No assertion was
+  weakened — the expected command is still exact, now including its quoting.
+  Reverse: revert the test line to the raw-path form (reintroduces the
+  Windows-only failure).
+
+## 2026-12-27 (Round 3 M4: yt-md index RRT generator, branch `fp/m4`)
+
+`yt-md index <source>` generates the Research Reference Table (RRT) offline
+from a manifest plus the notes on disk. Decisions, each with its reverse path:
+
+- **Shared manifest parsing.** The index reuses `batch.load_manifest`
+  (text/JSON/CSV, optional ref_id/title/url/video_id/date_added) and
+  `batch.BatchState` verbatim — one implementation, one error behavior; a spy
+  test (`test_index_shares_batch_manifest_parser`) pins the call. Reverse:
+  give the index its own parser (duplicates M2 logic — rejected).
+- **Shared error codes, no new taxonomy entries.** Malformed manifest rows,
+  empty manifests, and corrupt batch state files raise the M2
+  `YT_BATCH_MANIFEST_INVALID` (exit 2) naming the row/file; output-target
+  problems (traversal, outside the workspace, unwritable target,
+  unknown/uninferrable format) raise `YT_OUTPUT_PATH_UNSAFE` (exit 2) with
+  index-specific remediation text via `YtMdError.of`'s remediation override.
+  No new codes, so `tests/test_errors.py` and
+  `vitools-core/tests/test_site_export.py` needed no expectation updates.
+  Reverse: add a dedicated `YT_INDEX_OUTPUT_*` code and update both
+  restated-table tests.
+- **Status precedence.** A joinable note on disk → `Transcript Ready`; else
+  the batch state records `ip_blocked` → `IP Blocked`; else → `Pending` (a
+  `done` state whose note file is missing and a `failed` state both yield
+  `Pending`). Reverse: reorder the three branches in `_build_rows`.
+- **Ref-ID assignment.** The manifest `ref_id` wins; otherwise the row's
+  1-based MANIFEST POSITION formatted `RRT-001`… (position-based, not a
+  counter over unlabeled rows) — the ID always matches the row number in the
+  table and a given manifest always yields the same IDs. Reverse: switch to
+  a counter incremented only for rows without a ref_id.
+- **Join key = frontmatter `video_id`** (read with `formatter.split_note`,
+  the same reader the pipeline cache uses), NOT the filename; notes with
+  unreadable frontmatter, no valid `video_id`, or a duplicate `video_id`
+  (first in sorted filename order wins) are warned to stderr and skipped.
+  Reverse: join on the `<video_id>-` filename prefix instead.
+- **Relative-link base.** Transcript links are POSIX-separator paths relative
+  to the generated output file's directory (`--output`), or to the current
+  working directory on stdout, so the folder stays portable when moved or
+  zipped. Reverse: emit absolute paths or output-dir-relative links.
+- **Orphan notes** (frontmatter `video_id` not in the manifest) are listed to
+  stderr as a warning and EXCLUDED — the manifest stays the source of truth;
+  duplicate manifest rows are likewise kept (every row appears in manifest
+  order). Reverse: append orphan rows to the table / deduplicate rows.
+- **CLI-only in M4** — no MCP tool exposes the index (the MCP contract test
+  still asserts exactly `yt_transcribe`/`yt_metadata`/`yt_doctor`). Reverse:
+  add a `yt_index` tool in mcp_server.py plus contract-test updates.
+- **Output-format selection.** `--format` wins; else inferred from the
+  `--output` extension (`.html`/`.htm`, `.md`/`.markdown`, `.csv`); stdout
+  without `--format` defaults to HTML; an unrecognized extension without
+  `--format` is a clean exit-2 error (never a silent wrong format). Reverse:
+  default unknown extensions to HTML.
+- **Output destination.** `--output` writes atomically (temp file +
+  `os.replace`, correction 24) and stdout stays clean; omitting `--output`
+  writes the table to stdout. The output path's PARENT directory goes through
+  `pipeline.resolve_output_dir` (the same containment rules as
+  `--output-dir`). Reverse: write directly / always require `--output`.
+- **CSV carries six columns** (Ref ID, Title, Video URL, Transcript File
+  Link, Status, Date Added) because CSV has no hyperlinks — title and URL are
+  separate plain values; HTML/Markdown use the five RRT columns with
+  hyperlinked titles. Reverse: merge title+URL into one CSV cell.
+- **Deterministic output** (no generation timestamp in the subtitle) so the
+  RRT diffs cleanly in version control. Reverse: add a timestamp.
+- **Date/title precedence.** Date Added: manifest `date_added` → note
+  `extracted_at_utc` date → note `upload_date` → empty. Title: manifest
+  `title` → note frontmatter `title` → video ID. Reverse: reorder either
+  chain in `_build_rows`.
+- **Read-only against the notes dir.** The index never creates the output
+  dir, never writes notes, and never touches the batch state file (unlike
+  `yt-md batch`). Reverse: mkdir the output dir like batch does.
+- **Href safety.** Video links always use `urls.canonical_url(video_id)`
+  built from the validated ID — manifest/note URLs are never emitted as
+  hrefs, so `javascript:`/non-http(s) hrefs are impossible; all untrusted
+  text is HTML-escaped (`quote=True`) in HTML, pipe-escaped in Markdown
+  tables, and CSV-quoted. Hostile-title and hostile-frontmatter regression
+  tests pin this. Reverse: emit the manifest/note URL directly
+  (reintroduces the injection risk).
+- **Windows-CI lesson (from the M2 fix) applied.** No test asserts raw
+  absolute-path substrings in emitted text; links are compared as
+  POSIX-relative strings built from `Path.name`, warnings name files by
+  `Path.name` only, and the unwritable-output test forces the OSError with a
+  directory-as-target (deterministic on every OS) instead of permission
+  bits. Reverse: reintroduce raw-path assertions (Windows-only failures).
+- **Intentional test update (an addition, not a weakening):**
+  `tests/test_lazy_imports.py` LAZY_IMPORTS_SCRIPT gains
+  `import yt_md.index` — the new module stays stdlib-only at module level per
+  correction 16 (pipeline/formatter imports are lazy inside functions).
+  Reverse: drop the import line.
+- **Verification is offline only**: zero network calls, proven by a
+  booby-trapped socket/urllib test plus the fully local data flow. 52 new
+  tests (701 total vs 649 baseline), each shown failing before the
+  implementation (collection error `ModuleNotFoundError: No module named
+  'yt_md.index'`; lazy-imports subprocess `assert 1 == 0`). NOT verified
+  here: nothing live — the command is offline by construction.
+
+## 2026-12-27 (Round 3 M5: yt-md sheets sync — Google Sheets/Drive RRT sync, branch `fp/m5`)
+
+`yt-md sheets sync --manifest <file>` syncs the RRT — the SAME rows
+`yt-md index` computes — to Google Sheets and uploads the `Transcript Ready`
+note `.md` files to Google Drive, so the sheet's Transcript File Link column
+carries Drive links like the owner's existing RRT sheet. Decisions, each with
+its reverse path:
+
+- **Dependency choice: `google-auth` + `requests` ONLY.** The `[sheets]`
+  extra adds `google-auth>=2.35.0` (service-account credentials) and
+  `requests>=2.31.0` (Sheets v4 / Drive v3 REST transport) — explicitly NO
+  `google-api-python-client` and NO `gspread` (owner-mandated minimal set).
+  `requests` is already present transitively via `youtube-transcript-api`, so
+  the real installed delta is `google-auth` 2.63.7 + `pyasn1` 0.6.5 +
+  `pyasn1-modules` 0.4.2. The base install never imports either library
+  (lazy imports inside `default_transport_factory`, correction 16; the
+  lazy-imports test now blocks `google`/`requests` too). Reverse: swap the
+  transport for google-api-python-client and delete the HttpTransport seam.
+- **Command shape: `yt-md sheets sync --manifest <file> [--output-dir DIR]
+  [--spreadsheet-id ID] [--drive-folder-id ID] [--credentials PATH]`**, with
+  each ID/credential also settable via `YT_MD_SHEETS_SPREADSHEET_ID` /
+  `YT_MD_DRIVE_FOLDER_ID` / `YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON`; the CLI
+  argument wins over the env var (documented in SKILL.md, the CLI reference,
+  and install.md; tested both directions). `--manifest` is a named flag (not
+  a positional) per the owner's example. Reverse: positional source + env-only
+  IDs.
+- **RRT reuse: the shared M4 join.** `index.collect_rrt_rows` (extracted from
+  `run_index` in a behavior-preserving refactor — all 52 M4 index tests stay
+  green) computes the rows; the sheets sync adds Drive links and the sheet
+  write on top. One join implementation, two frontends. Reverse: give sheets
+  its own join (duplicates M4 logic — rejected).
+- **Hyperlink mechanism: `=HYPERLINK("<url>","<label>")` formulas under
+  `valueInputOption=USER_ENTERED`** (chosen over `textFormatRuns` with a
+  `link`): the YouTube Video Link cell links the canonical watch URL with the
+  row title as label, the Transcript File Link cell links the Drive
+  `webViewLink` with the note file name as label. Formula-string quotes are
+  doubled and whitespace collapsed (tested against the exact payload shape).
+  Reverse: plain URL cells (loses clickable titles) or textFormatRuns
+  (two-request complexity).
+- **Idempotency strategy: read-then-write keyed on Ref ID.** The sync reads
+  columns A-E (`values.get`), UPDATES rows whose Ref ID already exists (one
+  `values.batchUpdate`, ranges `A<row>:E<row>`), and APPENDS new rows (one
+  `values.append`, `insertDataOption=INSERT_ROWS`); an empty sheet receives
+  the RRT header row plus all rows in one append, and a non-empty sheet is
+  assumed to carry the header in row 1 (Ref IDs match in rows 2+). Drive
+  files are REUSED by name within the folder (`files.list` query with
+  `name = … and <folder> in parents and trashed = false`) instead of
+  re-uploaded, so a re-run performs zero uploads and zero duplicate rows
+  (proven by a stateful fake backend across two runs). Duplicate Ref IDs in
+  the manifest: first row wins, later ones warned to stderr and skipped. The
+  sync never deletes sheet rows. Reverse: blind append (duplicates on every
+  re-run — rejected).
+- **Auth mode: service-account JSON is primary; OAuth desktop flow
+  DEFERRED.** The credentials path comes from `--credentials` /
+  `YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON`; scopes are `auth/spreadsheets` +
+  `auth/drive.file` (least privilege; switch to `auth/drive` if reuse-by-name
+  must see files the app did not create). The spreadsheet and folder must be
+  shared with the service-account email. Reverse: implement the OAuth
+  installed-app flow in `default_transport_factory`.
+- **Error codes (three new, matching the round-2 M2 asr pattern).**
+  `YT_SHEETS_NOT_INSTALLED` exit 6 (shared missing-prerequisite class;
+  probed via `importlib.util.find_spec` on `google.auth` + `requests` BEFORE
+  any network activity — note `find_spec("google.auth")` RAISES
+  ModuleNotFoundError when the parent `google` package is absent, which the
+  probe maps to not_installed exactly like a None result);
+  `YT_SHEETS_CONFIG_INVALID` exit 2 (shared usage class; missing IDs /
+  credentials path / unloadable credentials file);
+  `YT_SHEETS_SYNC_FAILED` exit 7 (shared present-but-failed class; Google
+  HTTP 403/429/5xx, network errors, malformed API responses). Error messages
+  name exception TYPES only — raw texts can contain paths or tokens.
+  `SHEETS_EXTRA_INSTALL_COMMAND` (the `uvx --from "vitools-yt-md[sheets] @
+  …" yt-md` form, CLI binary because the command is CLI-only) is kept in sync
+  with vitool.toml by a test, same pattern as the asr constant. Reverse: give
+  each code its own exit number and update `ERROR_EXIT_CODES` + the restated
+  tables (test_errors.py, test_site_export.py count 10 → 13).
+- **Schema extension fields (owner-mandated).** `[runtime.extras.<name>]`
+  gains `permissions.network_outbound` (bool; true for sheets — the extra
+  makes outbound Google API calls), `secrets_optional` (env-var NAMES only;
+  `YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON`), and `env_optional`
+  (`YT_MD_SHEETS_SPREADSHEET_ID`, `YT_MD_DRIVE_FOLDER_ID`). JSON Schema +
+  `ExtraSpec`/`ExtraPermissions` pydantic models extended with
+  `additionalProperties: false` / `extra="forbid"` kept everywhere; bundled
+  schema copy refreshed via `vitools sync`; valid/invalid schema tests added
+  (the malformed-shape tests pass vacuously pre-extension because
+  additionalProperties already rejected the unknown fields — they guard
+  against over-permissive changes; the load tests prove the extension).
+  Reverse: drop the three fields from schema + model + the yt-md declaration.
+- **Measured sizes + method (macOS arm64, 2026-12-27).** INSTALLED delta:
+  two fresh `uv venv --python 3.12` environments, `du -sk` immediately after
+  `uv pip install` (uv compiles bytecode at install, so post-install runs do
+  not skew the numbers — verified: a venv measured 58364 KB fresh vs 60356 KB
+  after running commands): base `./packages/yt-md` = 58364 KB (57.0 MiB) vs
+  `./packages/yt-md[sheets]` = 61084 KB (59.7 MiB) → **2720 KB ≈ 2.7 MiB**,
+  recorded as `approximate_installed_size_mb = 2.7`. DOWNLOAD delta: HEAD
+  Content-Length of the three added wheel URLs from a cold-cache
+  `uv pip install -v` log = 283441 + 84807 + 181259 = 549507 B ≈ **0.55 MB**.
+  Reverse: n/a (measurements).
+- **CLI-only in M5** — no MCP tool exposes the sync (the MCP contract test
+  still asserts exactly `yt_transcribe`/`yt_metadata`/`yt_doctor`; sync makes
+  outbound calls with user credentials, which do not belong in a
+  tool-callable surface yet). Reverse: add a `yt_sheets_sync` tool in
+  mcp_server.py plus contract-test updates.
+- **Transport seam.** Every HTTP call goes through the injectable
+  `HttpTransport` Protocol; the real implementation wraps google-auth's
+  `AuthorizedSession` (over `requests`). Tests inject a stateful in-memory
+  fake Google backend — zero real `requests`/google-auth calls, zero real
+  credential files, zero network. mypy: per-module
+  `ignore_missing_imports` override for `google.*` in the root pyproject.toml
+  (google-auth is NOT installed in the base/CI env because
+  `uv sync --all-packages` skips extras; never inline `type: ignore`).
+  Reverse: call requests directly (untestable offline — rejected).
+- **Truly-absent-env proof (not a mocked import).** Fresh
+  `uv venv --python 3.12` + `uv pip install ./packages/yt-md` (base only):
+  `find_spec("google")` is None and `find_spec("google.auth")` raises
+  ModuleNotFoundError (parent absent — google-auth genuinely not installed;
+  `requests` IS present transitively, so the probe's decisive signal is
+  google.auth); `probe_sheets_status()` reports `not_installed`; `yt-md
+  --version` exits 0; and `yt-md sheets sync --manifest list.txt
+  --spreadsheet-id fake --drive-folder-id fake --credentials
+  /nonexistent/creds.json` (with HTTPS_PROXY pointed at an unreachable
+  address as a booby trap) exits **6** with `YT_SHEETS_NOT_INSTALLED` and the
+  exact uvx remediation — despite the nonexistent credentials path (would be
+  exit 2 if reached) and the dead proxy (would be exit 7/1 if any HTTP were
+  attempted), proving the probe fires before credentials load and before any
+  network. The with-extra venv (`./packages/yt-md[sheets]` + vitools-core +
+  pytest) reports `probe_sheets_status() == installed` and runs the full
+  suite green. Both venvs cleaned up afterwards. Reverse: n/a (verification).
+- **Intentional test updates (additions, not weakenings).**
+  `tests/test_errors.py` restated table + two new sync tests;
+  `test_site_export.py` taxonomy count 10 → 13 with the three new codes
+  asserted; `test_lazy_imports.py` gains `import yt_md.sheets` and blocks
+  `google`/`requests` in HEAVY; `test_configs_extras.py` gains a real-repo
+  test for `vitools configs --extra yt-md:sheets` (verified live: exit 0,
+  the direct-reference form in all 6 harness server entries). 29 new sheets
+  tests, each shown failing first (collection `ModuleNotFoundError: No module
+  named 'yt_md.sheets'`, then CLI argparse `invalid choice: 'sheets'`).
+- **Refactor note (multi-error precedence).** Extracting
+  `collect_rrt_rows` changed which error surfaces when TWO things are wrong
+  at once in `yt-md index` (format/output-path errors now precede
+  manifest/state errors); no test covers combined errors and single-error
+  behavior is byte-identical (all 52 M4 tests green). Reverse: restore the
+  old orchestration order inside `run_index`.
+- **NOT verified in M5 (impossible offline by constraint):** real Google API
+  behavior (payload shapes are tested against a fake transport, not the live
+  API), real OAuth/service-account auth (credentials object faked; no real
+  credential file ever read), live end-to-end sync, and the uvx `[sheets]`
+  form against the real GitHub remote (repo private/untagged, correction 21).
+  `vitools clients` skipped (needs network).

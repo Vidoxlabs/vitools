@@ -1,6 +1,7 @@
 """The ``yt-md`` command-line interface.
 
-Subcommands: ``transcribe``, ``metadata``, ``doctor``; plus ``--version``.
+Subcommands: ``transcribe``, ``metadata``, ``doctor``, ``batch``, ``index``,
+``sheets sync``; plus ``--version``.
 Exit codes per errors.py (0 success, 1 internal error, 2-7 taxonomy).
 All logging/diagnostics go to stderr; stdout carries only command output
 (``--json`` payloads or the human-readable summary).
@@ -15,17 +16,29 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from typing import TYPE_CHECKING
 
 from yt_md import __version__
 from yt_md.errors import EXIT_CODE_INTERNAL, YtMdError
-from yt_md.models import DEFAULT_LANGUAGES, DEFAULT_OUTPUT_DIR
+from yt_md.models import DEFAULT_BATCH_DELAY_SECONDS, DEFAULT_LANGUAGES, DEFAULT_OUTPUT_DIR
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from pydantic import BaseModel
 
     from yt_md.pipeline import MetadataResult, TranscribeResult
+
+
+def _nonnegative_float(text: str) -> float:
+    """argparse type for ``--delay-seconds``: a finite float >= 0."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid float value: {text!r}") from None
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(f"must be a finite number >= 0, got {text!r}")
+    return value
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -57,6 +70,139 @@ def _build_parser() -> argparse.ArgumentParser:
 
     doctor = subparsers.add_parser("doctor", help="report environment readiness")
     doctor.add_argument("--json", action="store_true", help="emit the report as JSON")
+    doctor.add_argument(
+        "--probe-proxy",
+        action="store_true",
+        help=(
+            "actively test proxy connectivity against a neutral non-YouTube endpoint "
+            "(performs network I/O; CLI only — never exposed over MCP)"
+        ),
+    )
+
+    batch = subparsers.add_parser(
+        "batch",
+        help=(
+            "transcribe a manifest of videos (text/JSON/CSV), resumable across "
+            "IP blocks; stops on the first IP block and prints the resume command"
+        ),
+    )
+    batch.add_argument(
+        "source",
+        help=(
+            "manifest file: plain text (one URL or video ID per line, '#' comments "
+            "ignored), JSON (.json), or CSV (.csv) with optional ref_id/title/"
+            "url/video_id/date_added columns"
+        ),
+    )
+    batch.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR)
+    batch.add_argument("--languages", nargs="+", default=list(DEFAULT_LANGUAGES), metavar="LANG")
+    batch.add_argument("--max-tier", choices=["captions", "asr"], default="asr")
+    batch.add_argument("--allow-translation", action="store_true")
+    batch.add_argument("--whisper-model", default=None)
+    batch.add_argument("--force-refresh", action="store_true")
+    batch.add_argument("--allow-external-output", action="store_true")
+    batch.add_argument(
+        "--delay-seconds",
+        type=_nonnegative_float,
+        default=DEFAULT_BATCH_DELAY_SECONDS,
+        metavar="N",
+        help=(
+            "pause between processed videos (float >= 0, default "
+            f"{DEFAULT_BATCH_DELAY_SECONDS}); slept before each processed video "
+            "except the first"
+        ),
+    )
+
+    index = subparsers.add_parser(
+        "index",
+        help=(
+            "generate a Research Reference Table (RRT) from a manifest plus the "
+            "notes on disk (fully offline; HTML/Markdown/CSV)"
+        ),
+    )
+    index.add_argument(
+        "source",
+        help=(
+            "manifest file in the same formats as yt-md batch: plain text (one "
+            "URL or video ID per line), JSON (.json), or CSV (.csv) with "
+            "optional ref_id/title/url/video_id/date_added fields"
+        ),
+    )
+    index.add_argument(
+        "--output-dir",
+        default=DEFAULT_OUTPUT_DIR,
+        help="notes directory whose *.md notes are joined with the manifest rows",
+    )
+    index.add_argument(
+        "--output",
+        default=None,
+        help=(
+            "RRT output file path (resolved like --output-dir; transcript links "
+            "are relative to its directory); omit to write the table to stdout"
+        ),
+    )
+    index.add_argument(
+        "--format",
+        choices=["html", "markdown", "csv"],
+        default=None,
+        dest="output_format",
+        help=(
+            "output format; inferred from the --output extension when omitted "
+            "(stdout defaults to html)"
+        ),
+    )
+    index.add_argument("--allow-external-output", action="store_true")
+
+    # Round-3 M5: the [sheets] extra's env-var names are imported lazily here
+    # (function level, correction 16) so the module level stays stdlib-only.
+    from yt_md.sheets import ENV_CREDENTIALS, ENV_DRIVE_FOLDER_ID, ENV_SPREADSHEET_ID
+
+    sheets = subparsers.add_parser(
+        "sheets",
+        help=(
+            "sync the Research Reference Table to Google Sheets/Drive "
+            "(requires the optional [sheets] extra)"
+        ),
+    )
+    sheets_subparsers = sheets.add_subparsers(dest="sheets_command")
+    sync = sheets_subparsers.add_parser(
+        "sync",
+        help=(
+            "compute the RRT rows (the yt-md index join), upload Transcript "
+            "Ready notes to the Drive folder, and write the rows to the "
+            "spreadsheet (idempotent on re-run: updates by Ref ID)"
+        ),
+    )
+    sync.add_argument(
+        "--manifest",
+        required=True,
+        help=(
+            "manifest file in the same formats as yt-md batch/index: plain "
+            "text, JSON (.json), or CSV (.csv) with optional "
+            "ref_id/title/url/video_id/date_added fields"
+        ),
+    )
+    sync.add_argument(
+        "--output-dir",
+        default=DEFAULT_OUTPUT_DIR,
+        help="notes directory whose *.md notes are joined with the manifest rows",
+    )
+    sync.add_argument(
+        "--spreadsheet-id",
+        default=None,
+        help=f"target spreadsheet ID (or set {ENV_SPREADSHEET_ID}); the argument wins",
+    )
+    sync.add_argument(
+        "--drive-folder-id",
+        default=None,
+        help=f"target Drive folder ID (or set {ENV_DRIVE_FOLDER_ID}); the argument wins",
+    )
+    sync.add_argument(
+        "--credentials",
+        default=None,
+        help=(f"service-account JSON key file path (or set {ENV_CREDENTIALS}); the argument wins"),
+    )
+    sync.add_argument("--allow-external-output", action="store_true")
     return parser
 
 
@@ -131,13 +277,60 @@ def main(argv: list[str] | None = None) -> int:
             _emit_metadata(Transcriber().metadata(args.url_or_id), args.json)
             return 0
         if args.command == "doctor":
-            report = run_doctor()
+            # probe_proxy defaults to False: the default doctor run is offline.
+            report = run_doctor(probe_proxy=args.probe_proxy)
             # Doctor reports; it does not fail on missing optional dependencies.
             if args.json:
                 _emit_json(report)
             else:
                 print(report_summary(report))
             return 0
+        if args.command == "batch":
+            from yt_md.batch import BatchOptions, run_batch
+
+            batch_options = BatchOptions(
+                output_dir=args.output_dir,
+                languages=list(args.languages),
+                max_tier=args.max_tier,
+                allow_translation=args.allow_translation,
+                whisper_model=args.whisper_model,
+                force_refresh=args.force_refresh,
+                allow_external_output=args.allow_external_output,
+                delay_seconds=args.delay_seconds,
+            )
+            effective_argv = list(argv) if argv is not None else sys.argv[1:]
+            summary = run_batch(args.source, batch_options, argv=effective_argv)
+            return summary.exit_code
+        if args.command == "index":
+            from yt_md.index import IndexOptions, run_index
+
+            index_summary = run_index(
+                args.source,
+                IndexOptions(
+                    output_dir=args.output_dir,
+                    output=args.output,
+                    output_format=args.output_format,
+                    allow_external_output=args.allow_external_output,
+                ),
+            )
+            return index_summary.exit_code
+        if args.command == "sheets":
+            from yt_md.sheets import SheetsSyncOptions, run_sheets_sync
+
+            if getattr(args, "sheets_command", None) != "sync":
+                parser.print_help(sys.stderr)
+                return 2
+            sync_summary = run_sheets_sync(
+                args.manifest,
+                SheetsSyncOptions(
+                    output_dir=args.output_dir,
+                    spreadsheet_id=args.spreadsheet_id,
+                    drive_folder_id=args.drive_folder_id,
+                    credentials_path=args.credentials,
+                    allow_external_output=args.allow_external_output,
+                ),
+            )
+            return sync_summary.exit_code
         parser.print_help(sys.stderr)
         return 2
     except YtMdError as exc:

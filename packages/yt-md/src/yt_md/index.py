@@ -81,9 +81,10 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 OutputFormat = Literal["html", "markdown", "csv"]
 OUTPUT_FORMATS: tuple[str, ...] = ("html", "markdown", "csv")
 
-_STATUS_READY = "Transcript Ready"
-_STATUS_PENDING = "Pending"
-_STATUS_IP_BLOCKED = "IP Blocked"
+#: The RRT Status column values (public: shared with the M5 sheets sync).
+STATUS_READY = "Transcript Ready"
+STATUS_PENDING = "Pending"
+STATUS_IP_BLOCKED = "IP Blocked"
 
 #: RRT column headers for HTML/Markdown (the five sheet columns).
 RRT_HEADERS: tuple[str, ...] = (
@@ -334,11 +335,11 @@ def _build_rows(
     for position, entry in enumerate(entries, start=1):
         note = notes.get(entry.video_id)
         if note is not None:
-            status = _STATUS_READY
+            status = STATUS_READY
         elif state.status_of(entry.video_id) == "ip_blocked":
-            status = _STATUS_IP_BLOCKED
+            status = STATUS_IP_BLOCKED
         else:
-            status = _STATUS_PENDING
+            status = STATUS_PENDING
         title = entry.title or (note.title if note is not None else None) or entry.video_id
         date_added = entry.date_added or (note.date if note is not None else "")
         rows.append(
@@ -355,9 +356,9 @@ def _build_rows(
 
 
 def _subtitle(source_name: str, rows: list[IndexRow]) -> str:
-    ready = sum(1 for row in rows if row.status == _STATUS_READY)
-    pending = sum(1 for row in rows if row.status == _STATUS_PENDING)
-    blocked = sum(1 for row in rows if row.status == _STATUS_IP_BLOCKED)
+    ready = sum(1 for row in rows if row.status == STATUS_READY)
+    pending = sum(1 for row in rows if row.status == STATUS_PENDING)
+    blocked = sum(1 for row in rows if row.status == STATUS_IP_BLOCKED)
     return (
         f"Generated offline by yt-md index from {source_name} — {len(rows)} references "
         f"({ready} transcript ready, {pending} pending, {blocked} IP blocked)."
@@ -598,9 +599,9 @@ def run_index(
     else:
         out_stream.write(text)
         destination = "stdout"
-    ready = sum(1 for row in rows if row.status == _STATUS_READY)
-    pending = sum(1 for row in rows if row.status == _STATUS_PENDING)
-    blocked = sum(1 for row in rows if row.status == _STATUS_IP_BLOCKED)
+    ready = sum(1 for row in rows if row.status == STATUS_READY)
+    pending = sum(1 for row in rows if row.status == STATUS_PENDING)
+    blocked = sum(1 for row in rows if row.status == STATUS_IP_BLOCKED)
     print(
         f"index summary: rows={len(rows)} ready={ready} pending={pending} "
         f"blocked={blocked} orphans={len(orphans)} -> {destination}",

@@ -1,7 +1,7 @@
 """The ``yt-md`` command-line interface.
 
-Subcommands: ``transcribe``, ``metadata``, ``doctor``, ``batch``, ``index``;
-plus ``--version``.
+Subcommands: ``transcribe``, ``metadata``, ``doctor``, ``batch``, ``index``,
+``sheets sync``; plus ``--version``.
 Exit codes per errors.py (0 success, 1 internal error, 2-7 taxonomy).
 All logging/diagnostics go to stderr; stdout carries only command output
 (``--json`` payloads or the human-readable summary).
@@ -152,6 +152,57 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     index.add_argument("--allow-external-output", action="store_true")
+
+    # Round-3 M5: the [sheets] extra's env-var names are imported lazily here
+    # (function level, correction 16) so the module level stays stdlib-only.
+    from yt_md.sheets import ENV_CREDENTIALS, ENV_DRIVE_FOLDER_ID, ENV_SPREADSHEET_ID
+
+    sheets = subparsers.add_parser(
+        "sheets",
+        help=(
+            "sync the Research Reference Table to Google Sheets/Drive "
+            "(requires the optional [sheets] extra)"
+        ),
+    )
+    sheets_subparsers = sheets.add_subparsers(dest="sheets_command")
+    sync = sheets_subparsers.add_parser(
+        "sync",
+        help=(
+            "compute the RRT rows (the yt-md index join), upload Transcript "
+            "Ready notes to the Drive folder, and write the rows to the "
+            "spreadsheet (idempotent on re-run: updates by Ref ID)"
+        ),
+    )
+    sync.add_argument(
+        "--manifest",
+        required=True,
+        help=(
+            "manifest file in the same formats as yt-md batch/index: plain "
+            "text, JSON (.json), or CSV (.csv) with optional "
+            "ref_id/title/url/video_id/date_added fields"
+        ),
+    )
+    sync.add_argument(
+        "--output-dir",
+        default=DEFAULT_OUTPUT_DIR,
+        help="notes directory whose *.md notes are joined with the manifest rows",
+    )
+    sync.add_argument(
+        "--spreadsheet-id",
+        default=None,
+        help=f"target spreadsheet ID (or set {ENV_SPREADSHEET_ID}); the argument wins",
+    )
+    sync.add_argument(
+        "--drive-folder-id",
+        default=None,
+        help=f"target Drive folder ID (or set {ENV_DRIVE_FOLDER_ID}); the argument wins",
+    )
+    sync.add_argument(
+        "--credentials",
+        default=None,
+        help=(f"service-account JSON key file path (or set {ENV_CREDENTIALS}); the argument wins"),
+    )
+    sync.add_argument("--allow-external-output", action="store_true")
     return parser
 
 
@@ -263,6 +314,23 @@ def main(argv: list[str] | None = None) -> int:
                 ),
             )
             return index_summary.exit_code
+        if args.command == "sheets":
+            from yt_md.sheets import SheetsSyncOptions, run_sheets_sync
+
+            if getattr(args, "sheets_command", None) != "sync":
+                parser.print_help(sys.stderr)
+                return 2
+            sync_summary = run_sheets_sync(
+                args.manifest,
+                SheetsSyncOptions(
+                    output_dir=args.output_dir,
+                    spreadsheet_id=args.spreadsheet_id,
+                    drive_folder_id=args.drive_folder_id,
+                    credentials_path=args.credentials,
+                    allow_external_output=args.allow_external_output,
+                ),
+            )
+            return sync_summary.exit_code
         parser.print_help(sys.stderr)
         return 2
     except YtMdError as exc:

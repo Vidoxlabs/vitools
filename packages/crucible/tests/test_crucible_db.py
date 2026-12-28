@@ -22,6 +22,8 @@ ALL_TABLES = (
     "compressions",
     "search_queries",
     "fetch_attempts",
+    "corpus_chunks",
+    "corpus_chunks_fts",
 )
 
 
@@ -86,28 +88,149 @@ def test_connect_at_creates_all_tables_and_stamps_version(tmp_path: Path) -> Non
 
 
 def test_schema_version_and_migrations_pattern() -> None:
-    """user_version + MIGRATIONS pattern; v2 (M2) adds search_queries/fetch_attempts."""
-    assert db.SCHEMA_VERSION == 2
+    """user_version + MIGRATIONS pattern; v3 (M3) adds the corpus tables."""
+    assert db.SCHEMA_VERSION == 3
     assert isinstance(db.MIGRATIONS, dict)
-    assert set(db.MIGRATIONS) == {1}
-    joined = " ".join(db.MIGRATIONS[1])
-    assert "search_queries" in joined
-    assert "fetch_attempts" in joined
+    assert set(db.MIGRATIONS) == {1, 2}
+    joined_v2 = " ".join(db.MIGRATIONS[1])
+    assert "search_queries" in joined_v2
+    assert "fetch_attempts" in joined_v2
+    joined_v3 = " ".join(db.MIGRATIONS[2])
+    assert "corpus_chunks" in joined_v3
+    assert "fts5" in joined_v3
+    assert "token_count" in joined_v3
 
 
-def test_migration_v1_to_v2_adds_m2_tables(tmp_path: Path) -> None:
-    """A v1 database walks MIGRATIONS[1] inside one transaction at connect."""
+def test_migration_v2_to_v3_adds_corpus_tables_and_preserves_rows(tmp_path: Path) -> None:
+    """A genuine v2 database walks MIGRATIONS[2]; existing rows survive.
+
+    Builds the v2 shape by hand (read_chunks WITHOUT token_count, no corpus
+    tables), stamps user_version=2, then connects: the migration must add
+    corpus_chunks + the FTS5 virtual table + triggers + the read_chunks
+    token_count column, keep every pre-existing row, and be idempotent on
+    reconnect.
+    """
     path = tmp_path / "state.db"
-    conn = db.connect_at(path)
-    # Rewind to a genuine v1 shape: drop the M2 tables and stamp version 1.
-    conn.execute("DROP TABLE fetch_attempts")
-    conn.execute("DROP TABLE search_queries")
-    conn.execute("PRAGMA user_version = 1")
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE sessions (session_id TEXT PRIMARY KEY, root TEXT NOT NULL, "
+        "objective TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'active', "
+        "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
+        "meta_json TEXT NOT NULL DEFAULT '{}')"
+    )
+    conn.execute(
+        "CREATE TABLE sources (source_id TEXT PRIMARY KEY, "
+        "session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE, "
+        "url TEXT NOT NULL DEFAULT '', doi TEXT NOT NULL DEFAULT '', "
+        "modality TEXT NOT NULL DEFAULT 'web', "
+        "domain_authority_tier TEXT NOT NULL DEFAULT 'C', "
+        "citation_count INTEGER NOT NULL DEFAULT 0, published_at TEXT, "
+        "local_path TEXT, sha256 TEXT NOT NULL, created_at TEXT NOT NULL)"
+    )
+    conn.execute(
+        "CREATE TABLE read_chunks (chunk_id TEXT PRIMARY KEY, "
+        "session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE, "
+        "agent_id TEXT NOT NULL, source_id TEXT NOT NULL, chunk_index INTEGER NOT NULL, "
+        "sha256 TEXT NOT NULL DEFAULT '', read_at TEXT NOT NULL, "
+        "UNIQUE (session_id, agent_id, source_id, chunk_index))"
+    )
+    conn.execute(
+        "INSERT INTO sessions (session_id, root, created_at, updated_at) "
+        "VALUES ('s1', '/root', 't0', 't0')"
+    )
+    conn.execute(
+        "INSERT INTO sources (source_id, session_id, sha256, created_at) "
+        "VALUES ('src1', 's1', 'abc', 't0')"
+    )
+    conn.execute(
+        "INSERT INTO read_chunks (chunk_id, session_id, agent_id, source_id, "
+        "chunk_index, read_at) VALUES ('rc1', 's1', 'agent-1', 'src1', 0, 't0')"
+    )
+    conn.execute("PRAGMA user_version = 2")
+    conn.commit()
     conn.close()
+
     again = db.connect_at(path)
     try:
         version = again.execute("PRAGMA user_version").fetchone()[0]
-        assert int(version) == 2
+        assert int(version) == 3
+        names = {
+            str(row[0])
+            for row in again.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger')"
+            ).fetchall()
+        }
+        assert "corpus_chunks" in names
+        assert "corpus_chunks_fts" in names
+        assert "corpus_chunks_ai" in names
+        assert "corpus_chunks_ad" in names
+        assert "corpus_chunks_au" in names
+        cols = {str(row[1]) for row in again.execute("PRAGMA table_info(read_chunks)")}
+        assert "token_count" in cols
+        # Every pre-existing row survived the migration.
+        assert again.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1
+        assert again.execute("SELECT COUNT(*) FROM sources").fetchone()[0] == 1
+        row = again.execute(
+            "SELECT chunk_id, token_count FROM read_chunks WHERE chunk_id = 'rc1'"
+        ).fetchone()
+        assert row is not None
+        assert str(row[0]) == "rc1"
+        assert int(row[1]) == 0  # ADD COLUMN default backfills existing rows
+    finally:
+        again.close()
+    # Reconnect is a no-op (idempotent): same version, rows intact.
+    third = db.connect_at(path)
+    try:
+        assert int(third.execute("PRAGMA user_version").fetchone()[0]) == 3
+        assert third.execute("SELECT COUNT(*) FROM read_chunks").fetchone()[0] == 1
+    finally:
+        third.close()
+
+
+def test_migration_v1_to_v3_walks_both_steps(tmp_path: Path) -> None:
+    """A hand-built v1 database walks MIGRATIONS[1] then [2] at connect.
+
+    The v1 shape is built by hand (no M2/M3 tables, read_chunks WITHOUT
+    token_count) because rewinding a fresh v3 database by dropping columns
+    is not portable; stamping user_version=1 must make connect apply both
+    migration steps inside one transaction each, preserving rows.
+    """
+    path = tmp_path / "state.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE sessions (session_id TEXT PRIMARY KEY, root TEXT NOT NULL, "
+        "objective TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'active', "
+        "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
+        "meta_json TEXT NOT NULL DEFAULT '{}')"
+    )
+    conn.execute(
+        "CREATE TABLE sources (source_id TEXT PRIMARY KEY, "
+        "session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE, "
+        "url TEXT NOT NULL DEFAULT '', doi TEXT NOT NULL DEFAULT '', "
+        "modality TEXT NOT NULL DEFAULT 'web', "
+        "domain_authority_tier TEXT NOT NULL DEFAULT 'C', "
+        "citation_count INTEGER NOT NULL DEFAULT 0, published_at TEXT, "
+        "local_path TEXT, sha256 TEXT NOT NULL, created_at TEXT NOT NULL)"
+    )
+    conn.execute(
+        "CREATE TABLE read_chunks (chunk_id TEXT PRIMARY KEY, "
+        "session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE, "
+        "agent_id TEXT NOT NULL, source_id TEXT NOT NULL, chunk_index INTEGER NOT NULL, "
+        "sha256 TEXT NOT NULL DEFAULT '', read_at TEXT NOT NULL, "
+        "UNIQUE (session_id, agent_id, source_id, chunk_index))"
+    )
+    conn.execute(
+        "INSERT INTO sessions (session_id, root, created_at, updated_at) "
+        "VALUES ('s1', '/root', 't0', 't0')"
+    )
+    conn.execute("PRAGMA user_version = 1")
+    conn.commit()
+    conn.close()
+
+    again = db.connect_at(path)
+    try:
+        version = again.execute("PRAGMA user_version").fetchone()[0]
+        assert int(version) == 3
         names = {
             str(row[0])
             for row in again.execute(
@@ -116,9 +239,13 @@ def test_migration_v1_to_v2_adds_m2_tables(tmp_path: Path) -> None:
         }
         assert "search_queries" in names
         assert "fetch_attempts" in names
-        # The pre-existing v1 tables survived the migration.
+        assert "corpus_chunks" in names
+        assert "corpus_chunks_fts" in names
+        cols = {str(row[1]) for row in again.execute("PRAGMA table_info(read_chunks)")}
+        assert "token_count" in cols
+        # The pre-existing v1 rows survived both migration steps.
+        assert again.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1
         assert "sources" in names
-        assert "claims" in names
     finally:
         again.close()
 
@@ -295,5 +422,71 @@ def test_dag_nodes_columns(tmp_path: Path) -> None:
             "updated_at",
         }
         assert expected <= cols
+    finally:
+        conn.close()
+
+
+def test_corpus_chunks_fts_triggers_stay_in_sync(tmp_path: Path) -> None:
+    """Schema v3: FTS5 external-content triggers mirror corpus_chunks writes."""
+    conn = db.connect_at(tmp_path / "state.db")
+    try:
+        now = db.utcnow_iso()
+        with db.write_transaction(conn):
+            conn.execute(
+                "INSERT INTO sessions (session_id, root, created_at, updated_at) "
+                "VALUES ('s1', ?, ?, ?)",
+                (str(tmp_path), now, now),
+            )
+            conn.execute(
+                "INSERT INTO sources (source_id, session_id, sha256, created_at) "
+                "VALUES ('src1', 's1', 'abc', ?)",
+                (now,),
+            )
+            conn.execute(
+                "INSERT INTO corpus_chunks (chunk_id, session_id, source_id, "
+                "chunk_index, token_count, text, sha256, created_at) VALUES "
+                "('chk1', 's1', 'src1', 0, 5, 'def foo_bar() returns HTTP 429', 'h', ?)",
+                (now,),
+            )
+        rows = conn.execute(
+            "SELECT c.chunk_id FROM corpus_chunks_fts "
+            "JOIN corpus_chunks c ON c.rowid = corpus_chunks_fts.rowid "
+            "WHERE corpus_chunks_fts MATCH ?",
+            ('"foo_bar()"',),
+        ).fetchall()
+        assert [str(row[0]) for row in rows] == ["chk1"]
+        with db.write_transaction(conn):
+            conn.execute("DELETE FROM corpus_chunks WHERE chunk_id = 'chk1'")
+        rows = conn.execute(
+            "SELECT c.chunk_id FROM corpus_chunks_fts "
+            "JOIN corpus_chunks c ON c.rowid = corpus_chunks_fts.rowid "
+            "WHERE corpus_chunks_fts MATCH ?",
+            ('"foo_bar()"',),
+        ).fetchall()
+        assert rows == []
+    finally:
+        conn.close()
+
+
+def test_read_chunks_token_count_column_defaults_zero(tmp_path: Path) -> None:
+    """Schema v3 adds read_chunks.token_count (M3 Context Tracker accounting)."""
+    conn = db.connect_at(tmp_path / "state.db")
+    try:
+        cols = {str(row[1]) for row in conn.execute("PRAGMA table_info(read_chunks)")}
+        assert "token_count" in cols
+        now = db.utcnow_iso()
+        with db.write_transaction(conn):
+            conn.execute(
+                "INSERT INTO sessions (session_id, root, created_at, updated_at) "
+                "VALUES ('s1', ?, ?, ?)",
+                (str(tmp_path), now, now),
+            )
+            conn.execute(
+                "INSERT INTO read_chunks (chunk_id, session_id, agent_id, source_id, "
+                "chunk_index, read_at) VALUES ('rc1', 's1', 'a1', 'src1', 0, ?)",
+                (now,),
+            )
+        row = conn.execute("SELECT token_count FROM read_chunks WHERE chunk_id = 'rc1'").fetchone()
+        assert int(row[0]) == 0
     finally:
         conn.close()

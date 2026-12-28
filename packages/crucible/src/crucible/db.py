@@ -61,9 +61,11 @@ on repo-root ``schemas/``):
   created_at, claimed_at, closed_at)`` — FIFO gap queue, indexed on
   ``(session_id, status, created_at)``.
 - ``read_chunks(chunk_id PK, session_id FK CASCADE, agent_id, source_id,
-  chunk_index, sha256, read_at, UNIQUE(session_id, agent_id, source_id,
-  chunk_index))`` — per-agent Context Tracker preventing duplicate token
-  re-reads.
+  chunk_index, sha256, read_at, token_count, UNIQUE(session_id, agent_id,
+  source_id, chunk_index))`` — per-agent Context Tracker preventing duplicate
+  token re-reads. ``chunk_id`` is the READ-RECORD id (not the corpus chunk
+  id); ``token_count`` (schema v3, M3) records the tokens the read consumed
+  so per-agent accounting can SUM it without double-counting re-reads.
 - ``trials(trial_id PK, session_id FK CASCADE, node_id, technique,
   sandbox_provider, status, config_json, result_json, created_at,
   finished_at)`` — sandboxed technique trial runs (M4 fills these).
@@ -85,6 +87,19 @@ on repo-root ``schemas/``):
   FK): on total failure no source row exists yet. ``outcome`` vocabulary:
   ok | http_error | empty_body | challenge | network_error |
   malformed_payload | skipped_not_configured.
+- ``corpus_chunks(chunk_id PK, session_id FK CASCADE, source_id FK->sources
+  CASCADE, chunk_index, token_count, text, sha256, created_at,
+  UNIQUE(session_id, source_id, chunk_index))`` — the A-RAG parent chunks
+  (schema v3, M3; see :mod:`crucible.corpus`). ``text`` stores the chunk
+  RAW (no untrusted-content markers); every tool/CLI output that surfaces
+  it re-wraps via :func:`crucible.security.wrap_untrusted`.
+- ``corpus_chunks_fts`` — FTS5 EXTERNAL-CONTENT virtual table over
+  ``corpus_chunks(text)`` (``content='corpus_chunks'``,
+  ``content_rowid='rowid'``, tokenizer ``unicode61 tokenchars '_'`` so
+  identifiers like ``foo_bar`` stay single tokens and match exactly).
+  Kept in sync by the ``corpus_chunks_ai``/``_ad``/``_au`` triggers, so
+  every insert/delete/update of ``corpus_chunks`` inside a write
+  transaction updates the index atomically (schema v3, M3).
 """
 
 from __future__ import annotations
@@ -107,14 +122,17 @@ DB_FILENAME = "state.db"
 GITIGNORE_FILENAME = ".gitignore"
 
 #: Current schema version, stored in ``PRAGMA user_version``.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 #: Incremental migrations keyed by the version being upgraded FROM. Each
 #: entry holds the statements that bring a database from version N to N+1;
 #: they run inside ONE write transaction at connect time (see
 #: :func:`_apply_schema`). Fresh databases (version 0) skip migrations
 #: entirely: SCHEMA_STATEMENTS already describes the latest shape. v1->v2
-#: (M2) adds the ``search_queries`` and ``fetch_attempts`` tables.
+#: (M2) adds the ``search_queries`` and ``fetch_attempts`` tables; v2->v3
+#: (M3) adds the A-RAG corpus tables (``corpus_chunks`` + the external-content
+#: FTS5 virtual table ``corpus_chunks_fts`` with its sync triggers) and the
+#: ``read_chunks.token_count`` column for Context Tracker token accounting.
 MIGRATIONS: dict[int, tuple[str, ...]] = {
     1: (
         """CREATE TABLE IF NOT EXISTS search_queries (
@@ -138,6 +156,40 @@ MIGRATIONS: dict[int, tuple[str, ...]] = {
         )""",
         """CREATE INDEX IF NOT EXISTS fetch_attempts_session_idx
             ON fetch_attempts(session_id, created_at)""",
+    ),
+    2: (
+        """CREATE TABLE IF NOT EXISTS corpus_chunks (
+            chunk_id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+            source_id TEXT NOT NULL REFERENCES sources(source_id) ON DELETE CASCADE,
+            chunk_index INTEGER NOT NULL,
+            token_count INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (session_id, source_id, chunk_index)
+        )""",
+        """CREATE INDEX IF NOT EXISTS corpus_chunks_source_idx
+            ON corpus_chunks(session_id, source_id, chunk_index)""",
+        """CREATE VIRTUAL TABLE IF NOT EXISTS corpus_chunks_fts USING fts5(
+            text,
+            content='corpus_chunks',
+            content_rowid='rowid',
+            tokenize="unicode61 tokenchars '_'"
+        )""",
+        """CREATE TRIGGER IF NOT EXISTS corpus_chunks_ai AFTER INSERT ON corpus_chunks BEGIN
+            INSERT INTO corpus_chunks_fts(rowid, text) VALUES (new.rowid, new.text);
+        END""",
+        """CREATE TRIGGER IF NOT EXISTS corpus_chunks_ad AFTER DELETE ON corpus_chunks BEGIN
+            INSERT INTO corpus_chunks_fts(corpus_chunks_fts, rowid, text)
+            VALUES ('delete', old.rowid, old.text);
+        END""",
+        """CREATE TRIGGER IF NOT EXISTS corpus_chunks_au AFTER UPDATE ON corpus_chunks BEGIN
+            INSERT INTO corpus_chunks_fts(corpus_chunks_fts, rowid, text)
+            VALUES ('delete', old.rowid, old.text);
+            INSERT INTO corpus_chunks_fts(rowid, text) VALUES (new.rowid, new.text);
+        END""",
+        """ALTER TABLE read_chunks ADD COLUMN token_count INTEGER NOT NULL DEFAULT 0""",
     ),
 }
 
@@ -248,6 +300,7 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         chunk_index INTEGER NOT NULL,
         sha256 TEXT NOT NULL DEFAULT '',
         read_at TEXT NOT NULL,
+        token_count INTEGER NOT NULL DEFAULT 0,
         UNIQUE (session_id, agent_id, source_id, chunk_index)
     )""",
     """CREATE TABLE IF NOT EXISTS trials (
@@ -293,6 +346,37 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
     )""",
     """CREATE INDEX IF NOT EXISTS fetch_attempts_session_idx
         ON fetch_attempts(session_id, created_at)""",
+    """CREATE TABLE IF NOT EXISTS corpus_chunks (
+        chunk_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+        source_id TEXT NOT NULL REFERENCES sources(source_id) ON DELETE CASCADE,
+        chunk_index INTEGER NOT NULL,
+        token_count INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (session_id, source_id, chunk_index)
+    )""",
+    """CREATE INDEX IF NOT EXISTS corpus_chunks_source_idx
+        ON corpus_chunks(session_id, source_id, chunk_index)""",
+    """CREATE VIRTUAL TABLE IF NOT EXISTS corpus_chunks_fts USING fts5(
+        text,
+        content='corpus_chunks',
+        content_rowid='rowid',
+        tokenize="unicode61 tokenchars '_'"
+    )""",
+    """CREATE TRIGGER IF NOT EXISTS corpus_chunks_ai AFTER INSERT ON corpus_chunks BEGIN
+        INSERT INTO corpus_chunks_fts(rowid, text) VALUES (new.rowid, new.text);
+    END""",
+    """CREATE TRIGGER IF NOT EXISTS corpus_chunks_ad AFTER DELETE ON corpus_chunks BEGIN
+        INSERT INTO corpus_chunks_fts(corpus_chunks_fts, rowid, text)
+        VALUES ('delete', old.rowid, old.text);
+    END""",
+    """CREATE TRIGGER IF NOT EXISTS corpus_chunks_au AFTER UPDATE ON corpus_chunks BEGIN
+        INSERT INTO corpus_chunks_fts(corpus_chunks_fts, rowid, text)
+        VALUES ('delete', old.rowid, old.text);
+        INSERT INTO corpus_chunks_fts(rowid, text) VALUES (new.rowid, new.text);
+    END""",
 )
 
 

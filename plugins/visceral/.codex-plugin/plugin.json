@@ -1,7 +1,7 @@
 {
   "name": "visceral",
   "version": "0.1.0",
-  "description": "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination.",
+  "description": "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination. Visceral coordinates fleets of harness subagents through a shared stdlib sqlite3 state database under .visceral/, with file-pattern leases, wave plans, checkpoints, verification, and learnings — no daemon, no network service.",
   "author": {
     "name": "Vioxniv",
     "url": "https://github.com/Vioxniv"
@@ -9,15 +9,18 @@
   "license": "MIT",
   "interface": {
     "displayName": "Visceral",
-    "shortDescription": "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination.",
+    "shortDescription": "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination",
     "category": "Developer Tools",
     "capabilities": [
-      "Read"
+      "Read",
+      "Write"
     ],
     "brandColor": "#1A73E8",
     "logo": "./assets/logo.png",
     "defaultPrompt": [
-      "Run visceral_doctor to verify visceral readiness"
+      "Run visceral_doctor to verify the local sqlite coordination state",
+      "Start a visceral_run swarm for the current repository",
+      "Use visceral_verify to check the latest run against its plan"
     ]
   }
 }

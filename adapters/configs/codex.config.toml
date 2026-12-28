@@ -4,7 +4,8 @@
 command = "uvx"
 args = ["--from", "git+https://github.com/Vioxniv/vitools.git@visceral-v0.1.0#subdirectory=packages/visceral", "visceral-mcp"]
 startup_timeout_sec = 60
-tool_timeout_sec = 300
+tool_timeout_sec = 600
+env_vars = ["VISCERAL_ROOT"]
 [mcp_servers.yt-md]
 command = "uvx"
 args = ["--from", "git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md", "yt-md-mcp"]

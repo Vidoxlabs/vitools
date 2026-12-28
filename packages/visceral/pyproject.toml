@@ -9,7 +9,10 @@ description = "Zero-daemon multi-harness subagent swarm orchestrator with sqlite
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
-dependencies = ["mcp>=2.2.0,<3.0.0"]
+dependencies = [
+    "mcp>=2.2.0,<3.0.0",
+    "pydantic>=2.9.0,<3.0.0",
+]
 
 [project.scripts]
 visceral = "visceral.cli:main"

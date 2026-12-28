@@ -1,4 +1,4 @@
-"""Tests for the scaffolded visceral package."""
+"""Tests for the scaffolded visceral package stubs (WO-V0)."""
 
 from __future__ import annotations
 
@@ -35,8 +35,8 @@ def test_cli_version_exits_zero() -> None:
         raise AssertionError("--version did not exit")
 
 
-def test_mcp_server_imports() -> None:
-    """The MCP server module imports against the installed mcp SDK v2."""
+def test_mcp_server_stub_main_is_callable() -> None:
+    """The WO-V0 MCP stub exposes a callable ``main`` entry point."""
     from visceral import mcp_server
 
-    assert mcp_server.server.name == "visceral"
+    assert callable(mcp_server.main)

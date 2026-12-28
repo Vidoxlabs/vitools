@@ -1,6 +1,6 @@
 # Visceral
 
-Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination.
+Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination. Visceral coordinates fleets of harness subagents through a shared stdlib sqlite3 state database under .visceral/, with file-pattern leases, wave plans, checkpoints, verification, and learnings — no daemon, no network service.
 
 - Version: 0.1.0
 - Kind: tool
@@ -9,6 +9,7 @@ Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination.
 ## Skills
 
 - `visceral` (tool-usage)
+- `visceral-verify` (tool-usage)
 
 ## Install
 

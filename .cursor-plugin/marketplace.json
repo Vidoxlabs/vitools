@@ -16,7 +16,7 @@
       "name": "visceral",
       "source": "./plugins/visceral",
       "metadata": {
-        "description": "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination.",
+        "description": "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination",
         "version": "0.1.0"
       }
     },

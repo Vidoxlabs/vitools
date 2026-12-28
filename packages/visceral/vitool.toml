@@ -4,17 +4,21 @@ schema_version = "1.0"
 name = "visceral"
 display_name = "Visceral"
 version = "0.1.0"
-short_description = "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination."
-description = "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination."
+short_description = "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination"
+description = "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination. Visceral coordinates fleets of harness subagents through a shared stdlib sqlite3 state database under .visceral/, with file-pattern leases, wave plans, checkpoints, verification, and learnings — no daemon, no network service."
 license = "MIT"
 category = "Developer Tools"
-keywords = ["vitools", "visceral"]
+keywords = ["orchestrator", "subagent", "swarm", "sqlite", "multi-harness", "visceral"]
 homepage = "https://github.com/Vioxniv/vitools/tree/main/packages/visceral"
 repository = "https://github.com/Vioxniv/vitools"
 logo = "assets/logo.png"
 antigravity_logo = "assets/logo-antigravity.png"
 brand_color = "#1A73E8"
-suggested_prompts = ["Run visceral_doctor to verify visceral readiness"]
+suggested_prompts = [
+  "Run visceral_doctor to verify the local sqlite coordination state",
+  "Start a visceral_run swarm for the current repository",
+  "Use visceral_verify to check the latest run against its plan"
+]
 
 [author]
 name = "Vioxniv"
@@ -27,9 +31,7 @@ package_name = "vitools-visceral"
 package_dir = "packages/visceral"
 launch_strategy = "uvx-git"
 git_repo = "https://github.com/Vioxniv/vitools.git"
-git_ref = "visceral-v0.1.0"
-
-[entrypoints]
+git_ref = "visceral-v0.1.0" # correction 20: per-tool tag <name>-v<version>
 
 [entrypoints.cli]
 binary = "visceral"
@@ -41,23 +43,37 @@ binary = "visceral-mcp"
 module = "visceral.mcp_server:main"
 transport = "stdio"
 startup_timeout_seconds = 60
-timeout_seconds = 300
-tools = ["visceral_doctor"]
+timeout_seconds = 600
+tools = [
+  "visceral_doctor",
+  "visceral_run",
+  "visceral_recon",
+  "visceral_plan",
+  "visceral_claim",
+  "visceral_checkpoint",
+  "visceral_verify",
+  "visceral_learn",
+]
 
 [permissions]
 network_outbound = []
-filesystem_read = ["workspace"]
-filesystem_write = []
+filesystem_read = ["workspace", "tempdir"]
+filesystem_write = ["workspace", "tempdir"]
 executes_subprocesses = []
 secrets_required = []
 secrets_optional = []
-env_optional = []
-untrusted_output = false
-capabilities = ["Read"]
+env_optional = ["VISCERAL_ROOT"] # correction 23: non-secret coordination-root override
+untrusted_output = true
+capabilities = ["Read", "Write"]
 
 [[skills]]
 name = "visceral"
 path = "skills/visceral"
+role = "tool-usage"
+
+[[skills]]
+name = "visceral-verify"
+path = "skills/visceral-verify"
 role = "tool-usage"
 
 [adapters]

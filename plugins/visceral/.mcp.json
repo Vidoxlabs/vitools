@@ -7,7 +7,7 @@
         "git+https://github.com/Vioxniv/vitools.git@visceral-v0.1.0#subdirectory=packages/visceral",
         "visceral-mcp"
       ],
-      "timeout": 300000
+      "timeout": 600000
     }
   }
 }

@@ -18,7 +18,7 @@ Skills-only bundle packaging the four ViTools meta-authoring skills (create-vito
 - Kind: tool
 - Adapters: claude-code, codex, cursor, mistral-vibe, antigravity, opencode, agent-plugins, skills-sh
 
-Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination.
+Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination. Visceral coordinates fleets of harness subagents through a shared stdlib sqlite3 state database under .visceral/, with file-pattern leases, wave plans, checkpoints, verification, and learnings — no daemon, no network service.
 
 ## YouTube to Markdown (`yt-md`)
 

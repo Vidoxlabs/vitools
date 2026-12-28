@@ -14,7 +14,7 @@
         "timeout": {
           "startup": 60000,
           "catalog": 60000,
-          "execution": 300000
+          "execution": 600000
         }
       },
       "yt-md": {

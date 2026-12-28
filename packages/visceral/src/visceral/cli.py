@@ -1,4 +1,8 @@
-"""Command-line interface for the visceral tool."""
+"""Command-line interface for visceral.
+
+WO-V0 stub: the entry point resolves so packaging and manifest checks pass.
+WO-V1 replaces this module with the real orchestrator CLI.
+"""
 
 from __future__ import annotations
 

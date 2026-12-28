@@ -11,7 +11,6 @@ never the reverse.
 from __future__ import annotations
 
 import pytest
-
 from visceral.leases import patterns_overlap
 
 

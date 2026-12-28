@@ -7,7 +7,6 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-
 from visceral import db
 
 TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+00:00$")
@@ -32,7 +31,7 @@ def test_connect_creates_state_dir_and_db(tmp_path: Path) -> None:
 
 
 def test_gitignore_ignores_only_db_files(tmp_path: Path) -> None:
-    """.visceral/.gitignore ignores state.db* but leaves plans/*.md and learnings.jsonl trackable."""
+    """.gitignore ignores state.db* only; plans/*.md and learnings.jsonl stay trackable."""
     root = tmp_path / "repo"
     conn = db.connect(root)
     conn.close()
@@ -133,10 +132,9 @@ def test_write_transaction_rollback(tmp_path: Path) -> None:
     """An exception inside write_transaction rolls back every write."""
     conn = db.connect_at(tmp_path / "state.db")
     try:
-        with pytest.raises(RuntimeError, match="boom"):
-            with db.write_transaction(conn):
-                _insert_run(conn)
-                raise RuntimeError("boom")
+        with pytest.raises(RuntimeError, match="boom"), db.write_transaction(conn):
+            _insert_run(conn)
+            raise RuntimeError("boom")
         row = conn.execute("SELECT COUNT(*) FROM runs").fetchone()
         assert row is not None and row[0] == 0
     finally:
@@ -147,14 +145,13 @@ def test_foreign_keys_enforced(tmp_path: Path) -> None:
     """foreign_keys=ON rejects child rows with unknown run_id."""
     conn = db.connect_at(tmp_path / "state.db")
     try:
-        with pytest.raises(sqlite3.IntegrityError):
-            with db.write_transaction(conn):
-                conn.execute(
-                    "INSERT INTO recon_findings "
-                    "(finding_id, run_id, kind, summary, created_at) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    ("f-1", "no-such-run", "note", "summary", db.utcnow_iso()),
-                )
+        with pytest.raises(sqlite3.IntegrityError), db.write_transaction(conn):
+            conn.execute(
+                "INSERT INTO recon_findings "
+                "(finding_id, run_id, kind, summary, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                ("f-1", "no-such-run", "note", "summary", db.utcnow_iso()),
+            )
     finally:
         conn.close()
 
@@ -231,23 +228,45 @@ def test_fts5_triggers_stay_in_sync(tmp_path: Path) -> None:
                 "INSERT INTO learnings (learning_id, pattern, polarity, confidence, "
                 "failure_rate, sample_count, note, created_at, last_seen) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                ("l-1", "src/a/**", "negative", 0.5, 0.5, 1, "alpha", db.utcnow_iso(), db.utcnow_iso()),
+                (
+                    "l-1",
+                    "src/a/**",
+                    "negative",
+                    0.5,
+                    0.5,
+                    1,
+                    "alpha",
+                    db.utcnow_iso(),
+                    db.utcnow_iso(),
+                ),
             )
-        assert conn.execute(
-            "SELECT COUNT(*) FROM learnings_fts WHERE learnings_fts MATCH ?", ("alpha",)
-        ).fetchone()[0] == 1
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM learnings_fts WHERE learnings_fts MATCH ?", ("alpha",)
+            ).fetchone()[0]
+            == 1
+        )
         with db.write_transaction(conn):
             conn.execute("UPDATE learnings SET note = ? WHERE learning_id = ?", ("beta", "l-1"))
-        assert conn.execute(
-            "SELECT COUNT(*) FROM learnings_fts WHERE learnings_fts MATCH ?", ("alpha",)
-        ).fetchone()[0] == 0
-        assert conn.execute(
-            "SELECT COUNT(*) FROM learnings_fts WHERE learnings_fts MATCH ?", ("beta",)
-        ).fetchone()[0] == 1
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM learnings_fts WHERE learnings_fts MATCH ?", ("alpha",)
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM learnings_fts WHERE learnings_fts MATCH ?", ("beta",)
+            ).fetchone()[0]
+            == 1
+        )
         with db.write_transaction(conn):
             conn.execute("DELETE FROM learnings WHERE learning_id = ?", ("l-1",))
-        assert conn.execute(
-            "SELECT COUNT(*) FROM learnings_fts WHERE learnings_fts MATCH ?", ("beta",)
-        ).fetchone()[0] == 0
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM learnings_fts WHERE learnings_fts MATCH ?", ("beta",)
+            ).fetchone()[0]
+            == 0
+        )
     finally:
         conn.close()

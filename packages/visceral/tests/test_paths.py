@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from visceral.paths import (
     VisceralPathError,
     resolve_coordination_root,
@@ -196,7 +195,7 @@ def test_blocked_folders_rejected(tmp_path: Path) -> None:
 
 def test_nfkc_confusable_blocked_folder_rejected(tmp_path: Path) -> None:
     """NFKC+casefold confusables of blocked names are rejected (U+017F long s)."""
-    confusable = ".agentſ"  # folds to ".agents" via casefold
+    confusable = ".agent\u017f"  # ".agent" + U+017F; folds to ".agents" via casefold
     assert confusable != ".agents"
     with pytest.raises(VisceralPathError) as excinfo:
         validate_rel_pattern(f"{confusable}/**", root=tmp_path)
@@ -205,7 +204,7 @@ def test_nfkc_confusable_blocked_folder_rejected(tmp_path: Path) -> None:
 
 def test_fullwidth_confusable_blocked_folder_rejected(tmp_path: Path) -> None:
     """Fullwidth forms fold to ASCII under NFKC and are rejected."""
-    fullwidth = ".ｇit"  # U+FF47 fullwidth g folds to "g" under NFKC
+    fullwidth = ".\uff47it"  # "." + U+FF47 (fullwidth g) + "it"; NFKC folds it to "g"
     with pytest.raises(VisceralPathError) as excinfo:
         validate_rel_pattern(f"{fullwidth}/**", root=tmp_path)
     assert excinfo.value.code == "VISCERAL_PATTERN_BLOCKED"

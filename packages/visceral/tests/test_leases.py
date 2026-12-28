@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-
 from visceral import db, leases
 
-T0 = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
 
 
 def _conn(tmp_path: Path) -> sqlite3.Connection:
@@ -48,9 +47,7 @@ def test_acquire_default_task_id_and_lease_id(tmp_path: Path) -> None:
     """task_id defaults to None; lease_id is generated when not passed."""
     conn = _conn(tmp_path)
     try:
-        lease = leases.acquire_lease(
-            conn, path_pattern="src/a/**", holder="h", run_id="r", now=T0
-        )
+        lease = leases.acquire_lease(conn, path_pattern="src/a/**", holder="h", run_id="r", now=T0)
         assert lease.task_id is None
         assert lease.lease_id
         explicit = leases.acquire_lease(

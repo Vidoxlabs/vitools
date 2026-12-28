@@ -14,7 +14,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from visceral import db, leases
@@ -107,7 +107,7 @@ def test_expired_lease_reaped_atomically_and_reacquirable(tmp_path: Path) -> Non
     root = tmp_path / "repo"
     conn = db.connect(root)
     try:
-        long_ago = datetime.now(timezone.utc) - timedelta(hours=1)
+        long_ago = datetime.now(UTC) - timedelta(hours=1)
         leases.acquire_lease(
             conn,
             path_pattern="src/auth/**",

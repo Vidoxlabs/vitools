@@ -37,4 +37,4 @@ max_file_bytes = 200000
 # site/guides/visceral.md or confirm this opt-out is permanent.
 [tools.visceral]
 site = false
-reason = "Visceral guide not yet authored; opted out at M6 to unblock site export (pre-existing gap from M5b base c1506c3)."
+reason = "Visceral guide not yet authored; opted out at Crucible M6 to unblock site export (pre-existing gap since visceral merged in PR #6, 2321173)."

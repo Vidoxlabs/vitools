@@ -1,11 +1,11 @@
 """Lazy-import tests for the crucible CLI (M1, mirroring visceral's).
 
 Proves that ``crucible --version`` and ``crucible --help`` never import the
-heavy modules (doctor, db, claims, handoff, mcp_server, pydantic, mcp,
-httpx, yaml): the CLI's module level is stdlib + the light crucible modules
-only, and heavy imports happen INSIDE command functions. The import blocker
-uses ``find_spec`` (the 3.12 hook); a negative control proves the blocker
-actually blocks.
+heavy modules (doctor, db, claims, handoff, mcp_server, sources, search,
+fetch, enrich, pydantic, mcp, httpx, yaml): the CLI's module level is
+stdlib + the light crucible modules only, and heavy imports happen INSIDE
+command functions. The import blocker uses ``find_spec`` (the 3.12 hook); a
+negative control proves the blocker actually blocks.
 """
 
 from __future__ import annotations
@@ -19,6 +19,10 @@ HEAVY_MODULES = (
     "crucible.claims",
     "crucible.handoff",
     "crucible.mcp_server",
+    "crucible.sources",
+    "crucible.search",
+    "crucible.fetch",
+    "crucible.enrich",
     "pydantic",
     "mcp",
     "httpx",
@@ -34,6 +38,10 @@ HEAVY = (
     "crucible.claims",
     "crucible.handoff",
     "crucible.mcp_server",
+    "crucible.sources",
+    "crucible.search",
+    "crucible.fetch",
+    "crucible.enrich",
     "pydantic",
     "mcp",
     "httpx",

@@ -1,7 +1,8 @@
-"""Tests for crucible.doctor (M1): offline, NON-MUTATING environment checks."""
+"""Tests for crucible.doctor (M1 + M2 provider-presence check): offline, NON-MUTATING."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from crucible.doctor import CHECK_NAMES, report_summary, run_doctor
@@ -16,6 +17,7 @@ EXPECTED_CHECKS = [
     "yaml_importable",
     "httpx_importable",
     "git_available",
+    "provider_credentials",
 ]
 
 
@@ -92,3 +94,58 @@ def test_report_model_dump_json_serializable(tmp_path: Path) -> None:
     payload = json.loads(json.dumps(report.model_dump()))
     assert payload["tool"] == "crucible"
     assert isinstance(payload["checks"], list)
+
+
+# --- M2 provider-presence check (boolean only, never values) ---
+
+
+def test_provider_check_reports_boolean_presence_only(tmp_path: Path) -> None:
+    """Each provider appears as yes/no; credential VALUES never appear."""
+    env = {
+        "PARALLEL_API_KEY": "fake-secret-parallel",
+        "EXA_API_KEY": "fake-secret-exa",
+        "JINA_API_KEY": "fake-secret-jina",
+        "CRUCIBLE_SEARXNG_URL": "http://searxng.internal:8080",
+    }
+    report = run_doctor(root=tmp_path, env=env)
+    by_name = {check.name: check for check in report.checks}
+    check = by_name["provider_credentials"]
+    assert check.ok is True  # absence is not a failure; providers are optional
+    assert "parallel=yes" in check.detail
+    assert "exa=yes" in check.detail
+    assert "brave=no" in check.detail
+    assert "searxng=yes" in check.detail
+    assert "jina=yes" in check.detail
+    assert "firecrawl=no" in check.detail
+    assert "semantic_scholar=no" in check.detail
+    assert "openalex=no" in check.detail
+    # No secret value anywhere in any doctor output.
+    blob = json.dumps(report.model_dump()) + report_summary(report)
+    for secret in ("fake-secret-parallel", "fake-secret-exa", "fake-secret-jina"):
+        assert secret not in blob
+    assert "http://searxng.internal:8080" not in blob  # URL value not echoed either
+
+
+def test_provider_check_warns_when_nothing_configured(tmp_path: Path) -> None:
+    report = run_doctor(root=tmp_path, env={})
+    by_name = {check.name: check for check in report.checks}
+    assert by_name["provider_credentials"].ok is True
+    assert "parallel=no" in by_name["provider_credentials"].detail
+    assert any("no retrieval provider" in warning for warning in report.warnings)
+    # Warnings do not affect health: providers are optional.
+    assert report.healthy is True
+
+
+def test_provider_check_no_warning_when_configured(tmp_path: Path) -> None:
+    report = run_doctor(root=tmp_path, env={"OPENALEX_API_KEY": "fake-key"})
+    assert not any("no retrieval provider" in warning for warning in report.warnings)
+    by_name = {check.name: check for check in report.checks}
+    assert "openalex=yes" in by_name["provider_credentials"].detail
+
+
+def test_provider_check_non_mutating(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    run_doctor(root=root, env={"EXA_API_KEY": "fake-key"})
+    assert not (root / ".crucible").exists()
+    assert list(root.iterdir()) == []

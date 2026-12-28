@@ -27,6 +27,11 @@ Checks (fixed names, in report order — pinned by ``CHECK_NAMES``):
 7. ``yaml_importable``    — ``importlib.util.find_spec("yaml")``.
 8. ``httpx_importable``   — ``importlib.util.find_spec("httpx")``.
 9. ``git_available``      — ``shutil.which("git")``.
+10. ``provider_credentials`` (M2) — BOOLEAN presence (yes/no) of each
+   retrieval provider credential (parallel/exa/brave/searxng/jina/
+   firecrawl/semantic_scholar/openalex). Values are NEVER read into the
+   report; absence is not a failure (providers are optional) but raises a
+   warning when nothing is configured.
 
 ``healthy`` is True exactly when every check passed. Tests always inject
 tmp_path roots; the only file the doctor ever writes is the system-temp WAL
@@ -66,6 +71,20 @@ CHECK_NAMES: tuple[str, ...] = (
     "yaml_importable",
     "httpx_importable",
     "git_available",
+    "provider_credentials",
+)
+
+#: Provider credential env vars probed as BOOLEAN presence only (M2).
+#: (display name, env var) pairs in report order.
+PROVIDER_ENV_VARS: tuple[tuple[str, str], ...] = (
+    ("parallel", "PARALLEL_API_KEY"),
+    ("exa", "EXA_API_KEY"),
+    ("brave", "BRAVE_API_KEY"),
+    ("searxng", "CRUCIBLE_SEARXNG_URL"),
+    ("jina", "JINA_API_KEY"),
+    ("firecrawl", "FIRECRAWL_API_KEY"),
+    ("semantic_scholar", "SEMANTIC_SCHOLAR_API_KEY"),
+    ("openalex", "OPENALEX_API_KEY"),
 )
 
 
@@ -182,6 +201,19 @@ def _check_import(name: str, module: str) -> CheckResult:
     )
 
 
+def _check_providers(env: Mapping[str, str]) -> CheckResult:
+    """BOOLEAN presence of each provider credential; values are NEVER read.
+
+    Always ok (providers are optional; absence is reported, not failed).
+    The detail carries only ``name=yes|no`` tokens — no credential value,
+    no URL value, ever.
+    """
+    detail = " ".join(
+        f"{name}={'yes' if env.get(var, '').strip() else 'no'}" for name, var in PROVIDER_ENV_VARS
+    )
+    return CheckResult(name="provider_credentials", ok=True, detail=detail)
+
+
 def run_doctor(
     *,
     root: Path | None = None,
@@ -251,12 +283,20 @@ def run_doctor(
             detail=git_path if git_path is not None else "git not found on PATH",
         )
     )
+    checks.append(_check_providers(environment))
 
     for check in checks:
         if not check.ok and check.name.endswith("_importable"):
             warnings.append(f"{check.name} failed: {check.detail}")
     if git_path is None:
         warnings.append("git not found on PATH; session-root discovery will fail")
+    if not any(environment.get(var, "").strip() for _name, var in PROVIDER_ENV_VARS):
+        warnings.append(
+            "no retrieval provider credential configured; crucible_search / "
+            "crucible_fetch / crucible_enrich will raise "
+            "CRUCIBLE_PROVIDER_NOT_CONFIGURED until one is set (boolean "
+            "presence only — values are never displayed)"
+        )
 
     return DoctorReport(
         version=__version__,

@@ -65,13 +65,14 @@ class McpClient:
             self._lines.put(line)
 
     @classmethod
-    def launch(cls, cwd: object = None) -> McpClient:
+    def launch(cls, cwd: object = None, env: dict[str, str] | None = None) -> McpClient:
         proc = subprocess.Popen(
             [sys.executable, "-m", "crucible.mcp_server"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             cwd=cwd,
+            env=env,
         )
         return cls(proc)
 
@@ -176,7 +177,11 @@ def test_doctor_call_returns_structured_report(mcp_client: McpClient, tmp_path: 
 
 
 def test_stub_call_maps_to_tool_error_with_code_contained(mcp_client: McpClient) -> None:
-    """A milestone-gated stub surfaces as isError with the code CONTAINED."""
+    """A milestone-gated stub surfaces as isError with the code CONTAINED.
+
+    M2 wires crucible_search/fetch/enrich real, so the stub probe targets
+    crucible_corpus (still gated until M3); the assertions are unchanged.
+    """
     initialize(mcp_client)
     mcp_client.send(
         {
@@ -184,8 +189,8 @@ def test_stub_call_maps_to_tool_error_with_code_contained(mcp_client: McpClient)
             "id": 4,
             "method": "tools/call",
             "params": {
-                "name": "crucible_search",
-                "arguments": {"session_id": "s1", "query": "anything"},
+                "name": "crucible_corpus",
+                "arguments": {"session_id": "s1", "action": "stats"},
             },
         }
     )

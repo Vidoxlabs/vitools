@@ -3455,3 +3455,31 @@ integration head `f29f022`, NOT from main). Commits: `f351e2e` (finding 1),
   stands); the fakes mimic the cited real LanceDB semantics but a live
   `backend="lancedb"` run against real lancedb remains unverified. Any CI
   run (GitHub Actions account-blocked). Reverse: n/a (evidence record).
+
+## 2026-12-28 (Part A4: cursor bot findings on site-export.yml, PR #7 comments 5071118961 + 5071118974)
+
+- **Secrets context in step `if:` (comment 5071118961) — VERIFIED REAL.**
+  GitHub Actions does not expose the `secrets` context in step-level `if:`
+  expressions (available contexts there: github, needs, strategy, matrix,
+  job, runner, env, vars, steps, inputs), so `if: secrets.VIOXNIV_SITE_DISPATCH_TOKEN != ''`
+  could never evaluate as intended. Fix: the token is mapped to a job-level
+  `env:` var (job-level env MAY reference secrets) and the dispatch step now
+  gates on `if: env.VIOXNIV_SITE_DISPATCH_TOKEN != ''`, using
+  `$VIOXNIV_SITE_DISPATCH_TOKEN` in the curl header. Unset secret -> empty
+  env var -> step skipped, job never fails (requirement preserved). Verified
+  by YAML parse + structure inspection; end-to-end behavior needs a real
+  Actions run (account-blocked). Reverse: restore the direct secrets `if:`.
+- **Checkout omits tags (comment 5071118974) — VERIFIED REAL.**
+  `_read_git_state` in site_export.py runs `git tag --list` and
+  `installable_publicly` requires `git_ref in release_tags` for uvx-git
+  tools; a default `actions/checkout` (fetch-depth 1) fetches no tags, so
+  CI exports would report installable_publicly=false even on release
+  events. Fix: `fetch-depth: 0` on the site-export checkout step. Local
+  exports are unaffected (local clone has full history); the CI behavior
+  change is unverified end-to-end (Actions account-blocked). Reverse:
+  drop the `with: fetch-depth: 0` block.
+- Both fixes are workflow-config only; no Python changed, no test weakened.
+  `validate --strict --check-drift` re-run: 0/0. The downstream
+  vioxniv.com sync workflow was audited for the same secrets-in-`if`
+  anti-pattern: it checks the token inside `run:` (fails loudly by design),
+  so it is unaffected.

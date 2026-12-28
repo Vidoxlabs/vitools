@@ -1855,3 +1855,146 @@ on `db.SCHEMA_VERSION`; `table tasks has no column named meta_json`).
   package's existing `test_visceral.py` style). No test content changed.
   Verified: combined run 700 passed (155 visceral + 545 others).
 - **Reverse:** rename back (reintroduces the collection collision).
+
+## 2026-12-28 (Visceral WO-V1b: bootstrap, doctor, orchestrator, CLI, MCP, branch `wo/v1b`)
+
+WO-V1b lands `bootstrap.py`, `doctor.py`, `orchestrator.py`, the real
+`cli.py`/`mcp_server.py`, five new error codes, and small planner
+extensions. All 108 new tests were shown failing first
+(ModuleNotFoundError for the five new modules; AttributeError/KeyError on
+the new error codes; ImportError on the new CLI/MCP surface; the two
+VISCERAL_ROOT regression tests failing before the env fix). Gate: ruff
+clean (171 files), `mypy --strict packages/visceral/src` clean (13
+files), combined `pytest packages/visceral packages/vitools-core
+packages/yt-md` 810 passed, concurrency suite 10/10 green, `vitools sync`
+x2 idempotent (0 written), `validate --strict --check-drift` 0/0.
+
+- **Harness schemas chosen for init-agents (bootstrap.py).** Six native
+  targets, four roles (`visceral-scout`/`-critic`/`-worker`/`-verifier`),
+  templates as module constants (uvx-subdirectory safe): claude-code
+  `.claude/agents/<role>.md` (frontmatter name/description/tools comma
+  list); codex `.codex/agents/<role>.toml` (name/description/tools array +
+  `sandbox` = read-only | workspace-write); cursor
+  `.cursor/agents/<role>.md` (`readonly: true` for scout/critic/verifier —
+  the roles that never modify files — `false` for the worker; the
+  verifier keeps Bash in its tool list for run-checks, its no-write nature
+  expressed by the tool list); mistral-vibe `.vibe/agents/<role>.toml`
+  (`agent_type = "subagent"` + tools + `read_only`); antigravity
+  `.agents/agents/<role>.md` (explicit YAML tools list); opencode
+  `.opencode/agents/<role>.md` (`mode: subagent` + tools + `permission:`
+  edit/write/bash allow|deny derived from the tool list). Least-privilege
+  canonical tools: scout Read/Glob/Grep/LS, critic Read/Glob/Grep, worker
+  +Write/Edit (never Bash — checks belong to the verifier), verifier
+  +Bash (never Write/Edit). Reverse: delete `bootstrap.py`; no other
+  module imports it (CLI imports it lazily).
+- **Auto-detection rules (exact).** A harness is detected when its env
+  marker has a non-empty value (`CLAUDECODE`, `CODEX_HOME`,
+  `CURSOR_AGENT`, `VIBE_HOME`, `ANTIGRAVITY_AGENT`, `OPENCODE`) OR its
+  config dir exists under the root (`.claude`, `.codex`, `.cursor`,
+  `.vibe`, `.agents`, `.opencode`); `detect_harnesses` returns the union
+  in HARNESSES order; `target=auto` materializes for ALL detected and
+  fails closed with `VISCERAL_BOOTSTRAP_INVALID` when none is detected
+  (pass `--target` explicitly); an explicit target ignores detection.
+  Reverse: change the marker tables.
+- **Bootstrap root safety.** Default root (CLI) is
+  `resolve_coordination_root(cwd)` — never the home; `init_agents` additionally
+  refuses a root resolving to `Path.home()`, containment-checks every
+  resolved target against the resolved root (symlinked harness dirs
+  pointing outside are refused before anything is created), writes via
+  `db.write_file_atomic`, and skips byte-identical files (idempotent
+  re-runs report `unchanged`). Reverse: drop the guards.
+- **Orchestrator stage semantics (orchestrator.py).** Recon walks the
+  root (blocked folders + `.visceral` + symlinked dirs pruned, optional
+  root-aware-validated glob filter with `**` segment semantics), records
+  one `recon_findings` row per file + a summary row, and CREATES the runs
+  row when missing (mode `pending`, status `recon`) so the FK holds;
+  re-recon replaces findings. Plan wraps V1a: `assess_complexity` ->
+  `create_plan(existing_run_ok=True)` (upgrades a recon-created run in
+  place, created_at preserved, prior tasks/critiques replaced) ->
+  `finalize_plan` (fails closed). Claim acquires one lease per pattern
+  (`LeaseConflictError` -> clean `VISCERAL_LEASE_CONFLICT` exit 4 with
+  compensation releasing already-acquired patterns), then a
+  rowcount-checked conditional `pending -> claimed` update so concurrent
+  claims serialize with exactly one winner (thread-proven). Checkpoint
+  applies a validated transition graph (only claim may set `claimed`;
+  terminal statuses completed/failed/skipped/verified release leases).
+  Run walks waves in (wave, task_id) order over handoff packets:
+  claim -> WorkerFn -> checkpoint; transitive dependents of
+  failed/skipped tasks are marked skipped; a raising WorkerFn is
+  contained as a failed outcome; claim conflicts fail fast. Verify runs
+  the VerifierFn on completed tasks only (verifications rows +
+  events; passed -> `verified`, failed stays `completed`). Learn derives
+  per-pattern outcomes (completed/verified = success, failed = failure;
+  failure_rate = failures/total, polarity positive iff < 0.5, confidence
+  = majority share) via `record_learning`, optional export. Status and
+  reap_stale_leases never create the state db on a fresh root. Reverse:
+  delete `orchestrator.py`.
+- **Seam designs.** `CriticFn` (V1a), `WorkerFn`, `VerifierFn` are plain
+  callables over pydantic models — no LLM, no I/O contract; CLI/MCP use
+  documented `noop_worker`/`noop_verifier` defaults (labeled no-ops in
+  their output) so the stages are exercisable without real subagents.
+  Reverse: swap the seam call sites.
+- **Planner extensions (backward-compatible).** `create_plan` gains
+  `existing_run_ok: bool = False` (default preserves V1a behavior); a
+  duplicate run_id now raises clean `VISCERAL_PLAN_INVALID` instead of a
+  raw sqlite3.IntegrityError; `load_plan` converts missing/corrupt
+  triage metadata (e.g. a recon-only run) into `VISCERAL_PLAN_INVALID`
+  instead of a KeyError traceback. Reverse: drop the kwarg and the two
+  guards.
+- **New error codes (errors.py).** `VISCERAL_BOOTSTRAP_INVALID` (2),
+  `VISCERAL_TASK_UNKNOWN` (2), `VISCERAL_TASK_STATE` (3),
+  `VISCERAL_LEASE_CONFLICT` (4), `VISCERAL_DOCTOR_FAILED` (5) — each with
+  a default remediation and a convenience constructor; the
+  ERROR_EXIT_CODES/DEFAULT_REMEDIATIONS key-set equality test still
+  enforces the taxonomy. Reverse: delete the five entries.
+- **Lazy-import approach (cli.py).** Module level is stdlib + the light
+  stdlib-only visceral modules (`visceral`, `errors`, `paths`); every
+  heavy module (orchestrator/planner/learning/bootstrap/doctor, and
+  through them pydantic/mcp) is imported INSIDE command functions;
+  argparse choices are hardcoded tuples drift-guarded by tests against
+  `bootstrap.HARNESSES`/`orchestrator.TASK_STATUSES`. Proven by
+  `test_visceral_lazy_imports.py`: a subprocess meta-path blocker
+  (3.12 `find_spec` hook, negative control included) runs `--version`
+  and `--help` with all heavy modules blocked. Reverse: move imports back
+  to module level (the lazy test then fails).
+- **MCP server (mcp_server.py).** Mirrors yt-md's pattern exactly:
+  `MCPServer(name="visceral", version=__version__)`, `ToolAnnotations`
+  (snake_case kwargs — mypy strict rejects the camelCase aliases; the
+  wire format is identical camelCase via pydantic serialization aliases),
+  pydantic-annotated inputs (nested `list[TaskSpec]` works via $defs),
+  domain failures as `ToolError` with the code CONTAINED in the text,
+  stderr-only logging. Exactly the 8 vitool.toml tools (drift-guarded by
+  parsing vitool.toml in the test). `visceral_doctor` returns its report
+  even when checks fail (report tool, like yt-md's `yt_doctor`); the CLI
+  is where unhealthy maps to exit 5. `visceral_run`/`visceral_verify`
+  use the no-op seams (documented in their descriptions). Reverse:
+  delete `mcp_server.py`.
+- **Schema-size budget approach.** Owner-mandated <= 16 KiB per
+  serialized input AND output schema, asserted twice: a unit test over
+  `server.list_tools()` and the live stdio contract test over
+  `tools/list` (current max ~1.7 KiB, plan output). Reverse: raise
+  MAX_SCHEMA_BYTES.
+- **Application-layer env consultation (bug fix found by manual
+  verification).** `resolve_coordination_root(start, env=None)` skips
+  the `VISCERAL_ROOT` override by V0 design; the application layer
+  (doctor/cli/mcp_server) must pass the process environment explicitly
+  (yt-md doctor pattern). WO-V1b initially passed `env=None` through;
+  manual `visceral doctor` from the linked worktree resolved the root to
+  the MAIN checkout and created `.visceral/` there — cleaned up
+  immediately (the directory contained only the two files the run
+  created; the main checkout was verified clean before and after).
+  Regression tests pin the override for doctor and CLI. Reverse: pass
+  `env=None` again (the regression tests then fail).
+- **vitool.toml: no edit needed.** Nothing in the runtime spawns
+  subprocesses (doctor probes git via `shutil.which`; tests spawn, but
+  permissions describe the tool runtime), so `executes_subprocesses = []`
+  stays accurate; `env_optional = ["VISCERAL_ROOT"]` already declares the
+  one env var the application layer consults. Reverse: n/a.
+- **Test basename hygiene.** All eight new test files are prefixed
+  `test_visceral_` (yt-md owns `test_doctor.py`/`test_lazy_imports.py`/
+  `test_mcp_contract.py`; vitools-core owns `test_cli.py`); a
+  basename-duplicate check across the three packages' tests dirs is clean
+  and the combined pytest invocation passes (810 tests).
+- **docs/STATUS.md not updated.** The visceral workstream precedent
+  (WO-V0/V1a) records progress in docs/decisions.md only; STATUS.md has
+  no visceral section. Reverse: add one if the owner wants it.

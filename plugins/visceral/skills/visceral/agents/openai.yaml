@@ -1,0 +1,4 @@
+interface:
+  display_name: "Visceral Swarm Orchestrator"
+  short_description: "Coordinate multi-harness subagent swarms with the visceral MCP tools or CLI, zero-daemon on a shared sqlite3 state database"
+  default_prompt: "Run a Visceral swarm for this task: check readiness with visceral_doctor, triage the complexity, plan the waves, claim and checkpoint the work, then verify and record learnings."

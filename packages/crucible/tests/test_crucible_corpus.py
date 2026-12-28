@@ -742,9 +742,7 @@ def test_semantic_search_lancedb_keeps_negated_l2_hits(tmp_path: Path) -> None:
                 VectorHit("snt-stale000000000", "chk-stale", src_cats, -0.1),
             ]
         )
-        result = semantic_search(
-            conn, tmp_path, "s1", "cat", backend="lancedb", vector_index=fake
-        )
+        result = semantic_search(conn, tmp_path, "s1", "cat", backend="lancedb", vector_index=fake)
         assert result.backend == "lancedb"
         # All three real negated-L2 hits survive, grouped into two chunks.
         assert len(result.hits) == 2
@@ -762,9 +760,7 @@ def test_semantic_search_lancedb_keeps_negated_l2_hits(tmp_path: Path) -> None:
         assert [clue.score for clue in top_clues] == [0.0, -0.5]
         # The stale sentence id is still skipped (existing behavior).
         assert all(
-            clue.sentence_id != "snt-stale000000000"
-            for hit in result.hits
-            for clue in hit.clues
+            clue.sentence_id != "snt-stale000000000" for hit in result.hits for clue in hit.clues
         )
     finally:
         conn.close()

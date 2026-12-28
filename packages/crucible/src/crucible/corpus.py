@@ -529,9 +529,10 @@ class VectorIndex(Protocol):
 
     Implementations store sentence vectors outside state.db (the real one
     uses lancedb under the session dir) and must be deterministic for the
-    same inputs. Tests inject fakes through this seam — the real lancedb +
-    fastembed backend is never exercised by the test suite (no model
-    downloads).
+    same inputs. Tests inject fakes through this seam; the real
+    :class:`LanceDbVectorIndex` is additionally exercised against fake
+    lancedb/fastembed modules injected into ``sys.modules`` (no model
+    downloads) — real-LanceDB execution remains unverified.
     """
 
     def sync(self, *, session_id: str, sentences: Sequence[SentenceRecord]) -> None:
@@ -596,8 +597,13 @@ class LanceDbVectorIndex:
     ALL heavy imports are lazy (inside ``__init__``/methods) and guarded by
     :func:`require_vectors_extra`; the base install never imports them.
     Vectors live under ``<session>/corpus/vectors/`` (derived, regenerable
-    data). Scores are negated L2 distances (higher = better). This class is
-    never exercised by the test suite — tests inject VectorIndex fakes.
+    data). Scores are negated L2 distances (higher = better). The table is
+    created lazily by :meth:`sync` from the first real batch of rows — real
+    LanceDB cannot infer a schema from an empty data list, so no empty table
+    is ever created up front — and :meth:`search` returns no hits while the
+    table does not exist yet. Tests exercise this class through fake
+    lancedb/fastembed modules injected into ``sys.modules`` (no model
+    downloads); real-LanceDB execution remains unverified.
     """
 
     def __init__(self, root: Path, session_id: str, *, model: str = DEFAULT_EMBED_MODEL) -> None:
@@ -610,16 +616,16 @@ class LanceDbVectorIndex:
         self._embedder: Any = TextEmbedding(model_name=model)
         self._table_name = "sentence_vectors"
 
-    def _table(self) -> Any:
-        """Open (creating on first use) the sentence-vector table."""
+    def _table(self) -> Any | None:
+        """Open the sentence-vector table; None when it does not exist yet.
+
+        The table is created lazily by :meth:`sync` from the first real batch
+        of rows (real LanceDB infers the schema — including the vector column
+        dimension — from real rows, never from an empty data list).
+        """
         if self._table_name in self._db.table_names():
             return self._db.open_table(self._table_name)
-        return self._db.create_table(
-            self._table_name,
-            data=[],
-            schema=None,
-            exist_ok=True,
-        )
+        return None
 
     def sync(self, *, session_id: str, sentences: Sequence[SentenceRecord]) -> None:
         """Embed only the missing sentences; drop rows whose sentence is gone."""
@@ -628,19 +634,23 @@ class LanceDbVectorIndex:
                 f"vector index is bound to session {self._session_id!r}, not {session_id!r}"
             )
         table = self._table()
-        existing = {
-            str(row["sentence_id"])
-            for row in table.to_arrow().to_pylist()
-            if str(row.get("session_id", "")) == session_id
-        }
+        existing: set[str] = set()
+        if table is not None:
+            existing = {
+                str(row["sentence_id"])
+                for row in table.to_arrow().to_pylist()
+                if str(row.get("session_id", "")) == session_id
+            }
         wanted = {sentence.sentence_id: sentence for sentence in sentences}
         stale = sorted(existing - set(wanted))
         if stale:
+            # Stale rows can only exist when the table exists.
+            assert table is not None
             quoted = ", ".join(f"'{sid}'" for sid in stale)
             table.delete(f"sentence_id IN ({quoted})")
         missing = [wanted[sid] for sid in sorted(set(wanted) - existing)]
         if not missing:
-            return
+            return  # nothing to sync; never create an empty table
         vectors = list(self._embedder.embed([sentence.text for sentence in missing]))
         rows = [
             {
@@ -654,7 +664,12 @@ class LanceDbVectorIndex:
             }
             for sentence, vector in zip(missing, vectors, strict=True)
         ]
-        table.add(rows)
+        if table is None:
+            # First sync with data: create the table from the real rows so
+            # LanceDB infers the schema (including the vector dimension).
+            self._db.create_table(self._table_name, data=rows)
+        else:
+            table.add(rows)
 
     def search(self, *, session_id: str, query: str, limit: int) -> list[VectorHit]:
         """Embed the query and return the nearest sentence hits (negated L2)."""
@@ -662,13 +677,12 @@ class LanceDbVectorIndex:
             raise CrucibleError.input_invalid(
                 f"vector index is bound to session {self._session_id!r}, not {session_id!r}"
             )
+        table = self._table()
+        if table is None:
+            return []  # never synced: no table yet, so no hits
         query_vector = [float(value) for value in next(self._embedder.query_embed(query))]
         rows = (
-            self._table()
-            .search(query_vector)
-            .where(f"session_id = '{session_id}'")
-            .limit(limit)
-            .to_list()
+            table.search(query_vector).where(f"session_id = '{session_id}'").limit(limit).to_list()
         )
         return [
             VectorHit(

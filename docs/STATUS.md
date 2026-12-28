@@ -27,8 +27,11 @@ which Windows denies with PermissionError; fixed test-first in `9411193`
 tests). Re-runs on `9411193` (52208495502 push + 52208489398 pull_request):
 **all 7 jobs success on all 3 OSes** (verify x3, release dry-run x3 covering
 BOTH tool manifests, clients). WO-V3b head `67af718` pushed after fixing 4
-automated-review findings (all verified real); its CI runs are recorded in
-docs/decisions.md (WO-V3b entry).
+automated-review findings (all verified real). CI record: first runs
+52207296567/52207278817 (`01e9a1c`) failed windows-latest only (fixed in
+`9411193`); green runs 52208495502/52208489398 (`9411193`),
+52210901822/52210896802 (`0bf8568`, WO-V3b), 52212805345/52212800992
+(`7659012`, WO-V3c) — all 7 jobs success on all 3 OSes each.
 
 | Milestone | Commits | State | Notes |
 | :-- | :-- | :-- | :-- |
@@ -39,8 +42,8 @@ docs/decisions.md (WO-V3b entry).
 | WO-V2b correctness fixes | `42669c8`..`c60fe53` | local gate green; **CI not run (local-only)** | blocker remediation references `planner.resolve_critique` (was nonexistent `visceral resolve`); failed verification now counts as failure in `learn` outcomes; skills docs updated |
 | WO-V3 final monorepo wiring | `d296390`..`6d5479b` + docs commit | local gate green; **CI not run (local-only)** | mypy strict override + ci.yml mypy/pytest steps for visceral; no-arg release dry-run now rehearses EVERY tool manifest (per-tool out-dirs); full gate green (817 tests), `vitools check` 7/7, concurrency suites 10x green; release dry-run evidence for both tools |
 | CI fix: Windows replace-denial | `9411193` | **CI green** (runs 52208495502 + 52208489398, all 7 jobs, 3 OSes) | exclusive-create `.gitignore` (`open "x"` + content verify) + bounded `os.replace` retry in `write_file_atomic`; 4 regression tests simulate the Windows denial deterministically on every OS |
-| WO-V3b automated-review findings (4, all verified real) | `7b7e01a`..`67af718` | local gate green (838 tests); CI observed after push | self-overlap claim exclusion in `_find_conflicts` (same run/task/holder); re-plan deletes the run's leases+verifications (events kept); `.visceral` added to BLOCKED_FOLDER_NAMES (literal + drift-guard test, lazy-import safe); `_ensure_gitignore` returns on FileExistsError (operator edits respected, no stall/overwrite); skill docs updated + re-vendored |
-| WO-V3c automated-review finding 5 (verified real) | `e39e962`..`075ce64` + docs commit | local gate green (840 tests); **CI not run (local-only)** | claim is now ONE atomic `BEGIN IMMEDIATE` transaction (all pattern leases + pending->claimed update + event) via new `leases.acquire_lease_in_transaction` helper — a concurrent re-plan can no longer tear claim into claimed-without-leases (torn state reproduced by a deterministic interleaving test before the fix); rollback is the compensation; same-hazard search of run/checkpoint/verify/learn/recon/plan found no other instance (documented in decisions.md); skill docs updated + re-vendored |
+| WO-V3b automated-review findings (4, all verified real) | `7b7e01a`..`67af718` | local gate green (838 tests); **CI green** (runs 52210901822 + 52210896802, all 7 jobs) | self-overlap claim exclusion in `_find_conflicts` (same run/task/holder); re-plan deletes the run's leases+verifications (events kept); `.visceral` added to BLOCKED_FOLDER_NAMES (literal + drift-guard test, lazy-import safe); `_ensure_gitignore` returns on FileExistsError (operator edits respected, no stall/overwrite); skill docs updated + re-vendored |
+| WO-V3c automated-review finding 5 (verified real) | `e39e962`..`075ce64` + docs commit `7659012` | local gate green (840 tests); **CI green** (runs 52212805345 + 52212800992, all 7 jobs) | claim is now ONE atomic `BEGIN IMMEDIATE` transaction (all pattern leases + pending->claimed update + event) via new `leases.acquire_lease_in_transaction` helper — a concurrent re-plan can no longer tear claim into claimed-without-leases (torn state reproduced by a deterministic interleaving test before the fix); rollback is the compensation; same-hazard search of run/checkpoint/verify/learn/recon/plan found no other instance (documented in decisions.md); skill docs updated + re-vendored |
 
 Gate evidence (WO-V3 + WO-V3b head `67af718`, 2026-12-28, macOS arm64): `uv lock --check` +
 `uv sync --all-packages` exit 0; `ruff check` + `ruff format --check` clean;
@@ -58,7 +61,7 @@ dirs). Refusal spot-check `visceral-v9.9.9` exits 1 (version mismatch). Both
 workflow files parse as valid YAML. Full detail in docs/decisions.md
 (2026-12-28 Visceral WO-V3 entry).
 
-Gate evidence (WO-V3c head, 2026-12-28, macOS arm64, local-only): full gate
+Gate evidence (WO-V3c head `7659012`, 2026-12-28, macOS arm64; CI green on all 3 OSes): full gate
 green — `uv lock --check` + `uv sync --all-packages` exit 0; `ruff check` +
 `ruff format --check` clean; `mypy --strict packages/visceral/src` clean;
 combined `pytest packages/visceral packages/vitools-core packages/yt-md` 840

@@ -1,7 +1,7 @@
 # ViTools build status
 
-Last updated: 2026-12-28 (Crucible M5b stale-docstring audit + explicit-init-only session creation on branch `crucible/m5b`; M5 full CLI + real session/claim MCP tools + four canonical skills on `crucible/m5`; M4 sandboxed trial runner + otel tracing + Hake-gain evaluator on `crucible/m4`; M3 A-RAG corpus + [vectors] guard on `crucible/m3`; M2 retrieval/enrichment on `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
-Current branch: `crucible/m5b` (M5b worktree on top of M5 head `c3a6089`; other milestone work lands on worktree branches merged and pushed by the orchestrator)
+Last updated: 2026-12-28 (Crucible M6 Option 3 visuals + site guide + full DoD evidence on branch `crucible/m6`; M5b stale-docstring audit + explicit-init-only session creation on `crucible/m5b`; M5 full CLI + real session/claim MCP tools + four canonical skills on `crucible/m5`; M4 sandboxed trial runner + otel tracing + Hake-gain evaluator on `crucible/m4`; M3 A-RAG corpus + [vectors] guard on `crucible/m3`; M2 retrieval/enrichment on `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
+Current branch: `crucible/m6` (M6 worktree on top of M5b head `c1506c3`; other milestone work lands on worktree branches merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
 ## Crucible tool (M1 foundation, branch `crucible/m1`)
@@ -263,6 +263,64 @@ with CRUCIBLE_SESSION_INVALID and creates nothing. NOT pushed
 remains account-blocked (see M2 note); the orchestrator pushes this
 milestone and retries CI.
 
+### Crucible M6 (branch `crucible/m6`, 2026-12-28) — FINAL MILESTONE
+
+M6 delivers the complete Definition of Done for crucible: Direction A ·
+Option 3 dual-theme SVG visuals, conformed plugin icons, manifest entries,
+the site guide with real captured CLI output, and every local DoD gate
+green with evidence. No package behavior changes.
+
+**Visuals** (`site/visuals/crucible/`, 4 hand-written SVGs): cover pair
+(1280×720; claim cards → blackboard plate → corpus cylinder → trial flask)
+and how-it-works pair (1120×340; Blackboard / Retrieve / Reason / Verify
+stage cards + 9-chip MCP tool strip). Exact Option 3 tokens, five-bar
+stripe on covers (light cover seats it on a `#121214` chip), dual-theme
+geometry parity, full standalone SVG accessibility hygiene. **Icons**
+(`packages/crucible/assets/`): `logo.png` (512×512 opaque RGBA, 3,283 B)
+and `logo-antigravity.png` (512×512 RGBA ~10% transparent margin, 4,246 B)
+regenerated with deterministic stdlib-zlib encoder; Nocturne `#10121A`
+plate + `#656876` frame + `#7F49EC` crucible-vessel motif + five-bar
+stripe; zero metadata chunks. `brand_color` → `#7F49EC`. **Manifest**: 4
+new entries (20 total), exact SHA-256/size/dimensions. **Guide**
+(`site/guides/crucible.md`): 8 sections, real offline CLI captures
+(2026-12-28, tmp `CRUCIBLE_ROOT`), network-dependent commands marked
+not-run. **Test**: `test_crucible_visuals.py` (32 tests, TDD — written
+before the visuals).
+
+**DEVIATION:** pre-existing site-export blocker — `visceral` shipped in
+the M5b base without a guide, blocking `vitools site export` for ALL
+tools. Fixed with `[tools.visceral] site = false` opt-out in
+`site/export.toml` (commit `58155de`). Orchestrator should author the
+visceral guide or confirm the opt-out.
+
+Test count: **527** crucible tests (32 new), **1,368** combined tests.
+
+DoD gate checklist (all LOCAL, 2026-12-28):
+
+| Gate | Result | Evidence |
+| :-- | :-- | :-- |
+| `vitools sync` ×2 | PASS | 6 written → 0 written (idempotent) |
+| `validate --strict --check-drift` | PASS | 0 errors, 0 warnings |
+| `smoke crucible` | PASS | CLI + MCP handshake, 8 tools |
+| `vitools check` (7 gates) | PASS | all gates green, exit 0 |
+| `vitools clients` | PASS | claude-code/codex/opencode pass; mistral-vibe not verified (sign-in) |
+| `configs --extra` ×3 | PASS | exit 0; 6 entries + cursor deeplink render `[vectors,sandbox,otel]` |
+| Double site export | PASS | exit 0 ×2, zero diff, empty `files/`, 25 files |
+| `release.py --dry-run --verify-install` | PASS | all 3 tools: wheel+SBOM+clean-venv+MCP handshake |
+| `uv lock --check` + `uv sync` | PASS | 139 packages resolved |
+| `ruff check` + `ruff format --check` | PASS | 246 files |
+| `mypy --strict` crucible | PASS | 20 files |
+| CI-shape mypy (4 pkgs + scripts) | PASS | 71 files |
+| Combined pytest | PASS | 1,368 passed |
+| Concurrency suites 10× | PASS | 4 suites × 10/10 |
+| Base install size | PASS | **29.3 MiB** fresh venv (target ~65 MiB; M1 was 29.4) |
+
+**CI status (orchestrator, appended after push):** PENDING — GitHub Actions
+remains account-blocked (see M2 note); the orchestrator pushes this
+milestone and retries CI. All gates above are LOCAL evidence only.
+
+NOT pushed (orchestrator integrates and pushes). See docs/decisions.md
+"2026-12-28 (Crucible M6...)" for every decision + reverse path.
 
 ## Visceral tool (WO-V0..WO-V3c, branch `feat/visceral` — draft PR #6)
 

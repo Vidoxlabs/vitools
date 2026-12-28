@@ -3031,3 +3031,123 @@ state — before the implementation). Commits: tests `e39e962`, fix `075ce64`.
   `uv run vitools sync` regenerated the vendored plugin copies (second pass
   zero drift). Reverse: restore the M5 skill texts and re-run
   `uv run vitools sync`.
+
+## 2026-12-28 (Crucible M6: Option 3 visuals, site guide, release rehearsal evidence, full DoD, branch `crucible/m6`)
+
+M6 delivers the final milestone for the crucible tool: Direction A · Option 3
+dual-theme SVG visuals, conformed plugin icons, manifest entries, the site
+guide with real captured CLI output, and the complete Definition of Done
+evidence chain. No package behavior changes.
+
+- **Option 3 dual-theme SVG visuals** (`site/visuals/crucible/`, 4 files,
+  `how_made = "hand-written-svg"`): `cover-{dark,light}.svg` (1280×720;
+  claim cards feeding a central blackboard plate, corpus cylinder, trial
+  flask, violet accent rule) and `how-it-works-{dark,light}.svg` (1120×340;
+  four stage cards — Blackboard / Retrieve / Reason / Verify — with the
+  Reason stage carrying the flat violet top accent rule, plus a 9-chip MCP
+  tool strip below). Exact Option 3 tokens applied (Dark Nocturne
+  `#080A10`/`#10121A`/`#181A23`/`#F2F3F8`/`#AEB1BA`/`#656876`/`#7F49EC`;
+  Light Editorial Daylight `#F3F4F9`/`#FFFFFF`/`#F3F4F9`/`#10121B`/`#41434E`/
+  `#7D808B`/`#6519CE`). Five-bar stripe `#8B5CF6 #B4A7F2 #D92B3A #F0A020
+  #E13D9E` on both covers; the light cover seats it on a `#121214` rounded
+  chip (`x=-8 y=-6 w=168 h=17 rx=4`). The how-it-works pair follows the
+  reference pattern (vitools, yt-md) and omits the stripe. Dual-theme parity:
+  identical viewBox/width/height/coordinates/font sizes/geometry; only fills,
+  strokes, and the light-mode `#121214` chip differ (the single structural
+  difference STYLE.md explicitly permits). Standalone SVG rules: `role="img"`,
+  `aria-labelledby`, non-empty `<title>`/`<desc>`, `@media (forced-colors:
+  active)` block; zero `<script>`, zero `on*=` handlers, zero external URLs,
+  XML-escaped `&amp;`. No glow, gradients, 3D, glass, step counters, or
+  all-caps eyebrows.
+- **Plugin icons conformed to Option 3** (`packages/crucible/assets/`):
+  `logo.png` (512×512 opaque RGBA, 3,283 bytes) and `logo-antigravity.png`
+  (512×512 RGBA with ~10% transparent margin, 4,246 bytes) regenerated with
+  a deterministic stdlib-zlib encoder (same `struct`+`zlib` filter-0 pattern
+  as `vitools_core.png.encode_png_rgba`). Design: Nocturne `#10121A` plate,
+  `#656876` rounded frame (rx=44, inset 24px, 3px stroke), `#7F49EC`
+  crucible-vessel trapezoid motif with `#F2F3F8` rim and `#BCA2FF` liquid
+  line, five-bar stripe below. Zero metadata chunks (IHDR/IDAT/IEND only).
+  `brand_color` updated `#B45309` → `#7F49EC` in `vitool.toml`.
+  `uv run vitools sync` regenerated `plugins/crucible/` (6 written, second
+  pass 0 written — idempotent).
+- **Manifest** (`site/visuals/manifest.json`): 4 new crucible entries with
+  the exact documented key set (alt, date, height, how_made, path, sha256,
+  size_bytes, theme, tool, type, width), SHA-256 + byte sizes computed with
+  the documented python one-liner, `date = "2026-12-28"`, non-empty alt
+  text, `tool = "crucible"`. Existing 16 entries (vitools, yt-md) verified
+  intact. Manifest total: 20 entries.
+- **Site guide** (`site/guides/crucible.md`): YAML frontmatter per the
+  recipe (title `Crucible`, single-line summary, `status: pre-release`,
+  `reading_time: 7 min`, 4 visual paths). Eight sections in the recommended
+  order: what it does (+ cover `<picture>`), when to use / not use, how it
+  works (+ how-it-works `<picture>` + one sentence per pipeline stage), set
+  it up (states PLAINLY: repo is private, `crucible-v0.1.0` tag does not
+  exist yet), your first result (REAL offline captures from 2026-12-28
+  against a tmp `CRUCIBLE_ROOT`: `state init`, `corpus index`+`keyword`,
+  `claim add`+`adjudicate`, `eval hake-gain`, `doctor` — all exit 0 with
+  real JSON quoted; network-dependent commands marked "not run"), get more
+  from it (5 patterns drawn from the 4 canonical skills), when something
+  goes wrong (real error codes from `errors.py` with real remediations +
+  a real captured `CRUCIBLE_SESSION_INVALID` exit-2 error), limits and
+  privacy (network hosts listed, `.crucible/` file boundary, sandboxed
+  subprocess rules, secrets never logged). No personal emails/home
+  paths/secrets/machine names.
+- **Validation test** (`packages/crucible/tests/test_crucible_visuals.py`,
+  32 tests, written BEFORE the visuals — failing output captured first):
+  file existence, dual-theme geometry parity (parse + compare
+  viewBox/coordinates/font-sizes, with the `#121214` chip and title/desc
+  text excluded as documented permitted differences), dimensions,
+  accessibility attributes, forbidden constructs (script/on=/http/
+  gradients/filters/step-counters), XML escaping, Option 3 token presence,
+  five-bar stripe, light chip, privacy scan (home paths/emails/machine
+  names), PNG dimensions/mode/size/chunk-purity/opacity/transparent-margin,
+  manifest entries (exact key set, SHA-256, size, dimensions, theme, type,
+  alt, date), existing entries intact. Basename unique across all four
+  packages' tests dirs.
+- **DEVIATION — pre-existing site export blocker fixed.** The `visceral`
+  package shipped in the M5b base (c1506c3) without `site/guides/visceral.md`,
+  which blocks `vitools site export` for ALL tools (confirmed by stashing
+  and re-running on the clean base). Fixed by adding `[tools.visceral]
+  site = false` with a reason in `site/export.toml` (authored config, not
+  generated). The orchestrator should author the visceral guide or confirm
+  the opt-out is permanent. This is the only out-of-scope change; no
+  package code was touched.
+- **DoD gate results (all local, 2026-12-28):**
+  1. `vitools sync` twice: 6 written then 0 written (idempotent).
+  2. `vitools validate --strict --check-drift`: 0 errors, 0 warnings, exit 0.
+  3. `vitools smoke crucible`: CLI + MCP handshake (8 tools), exit 0.
+  4. `vitools check`: all 7 gates PASS (ruff check, ruff format 246 files,
+     mypy 68 files, pytest 1368 passed, validate 0-0, drift, smoke 6+1skip).
+  5. `vitools clients`: claude-code 2.1.358 pass, codex 0.180.0 pass,
+     opencode 1.19.6 pass, mistral-vibe 3.2.9 not verified (config VALID,
+     plugin loading needs sign-in); exit 0. `vitools configs --extra
+     crucible:vectors --extra crucible:sandbox --extra crucible:otel`:
+     exit 0, 6 direct entries + cursor deeplink render
+     `vitools-crucible[vectors,sandbox,otel]`.
+  6. Double site export (clean tree): both exit 0, `guides=3 visuals=20
+     source_files=0 total_files=25`, `diff -r` zero diff, empty `files/`
+     folder in private mode.
+  7. `release.py --dry-run --verify-install` (no-arg, all 3 tools):
+     crucible wheel 129,087 B + SBOM 211,699 B + clean-venv `--version`
+     exit 0 + MCP handshake (8 tools); visceral wheel 64,684 B + SBOM
+     183,710 B + proofs; yt-md wheel 36,860 B + SBOM 372,741 B + proofs.
+     All: `dry-run: all checks passed; no release and no tag created`.
+  8. Full chain: `uv lock --check` OK (139 packages), `uv sync
+     --all-packages` OK, `ruff check .` PASS, `ruff format --check .` PASS
+     (246 files), `mypy --strict packages/crucible/src` PASS (20 files),
+     CI-shape mypy (4 packages + scripts) PASS (71 files), combined pytest
+     1368 passed (527 crucible, +32 new), concurrency suites 10/10
+     (crucible_db_concurrency, crucible_hostile, visceral_db_concurrency,
+     visceral_orchestrator_concurrency).
+- **Measured base install size:** fresh venv `du -sk` = **29.3 MiB**
+  (2026-12-28, macOS arm64; M1 baseline was 29.4 MiB — effectively
+  unchanged after M2-M5 additions, well under the ~65 MiB target). Extras
+  recap from M1 (not re-measured this milestone): vectors 462.9 MiB,
+  sandbox 22.7 MiB, otel 7.4 MiB.
+- **CI situation:** GitHub Actions remains account-blocked (runs fail
+  pre-runner, account-level). All gates above are LOCAL evidence only;
+  the orchestrator pushes and retries CI. NOT VERIFIED: any CI run.
+- Reverse: remove `site/visuals/crucible/`, the 4 manifest entries,
+  `site/guides/crucible.md`, `test_crucible_visuals.py`, restore the
+  scaffold PNGs and `brand_color = "#B45309"`, remove the
+  `[tools.visceral]` opt-out, and re-run `uv run vitools sync`.

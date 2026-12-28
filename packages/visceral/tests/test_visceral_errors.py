@@ -68,3 +68,31 @@ def test_error_raises_with_attributes() -> None:
     assert excinfo.value.message == "cycle a -> b -> a"
     assert excinfo.value.exit_code == 2
     assert excinfo.value.remediation
+
+
+def test_wo_v1b_codes_taxonomy() -> None:
+    """WO-V1b codes: usage-class exit 2, domain blocked 3, reserved 4+ per code."""
+    assert ERROR_EXIT_CODES["VISCERAL_BOOTSTRAP_INVALID"] == 2
+    assert ERROR_EXIT_CODES["VISCERAL_TASK_UNKNOWN"] == 2
+    assert ERROR_EXIT_CODES["VISCERAL_TASK_STATE"] == 3
+    assert ERROR_EXIT_CODES["VISCERAL_LEASE_CONFLICT"] == 4
+    assert ERROR_EXIT_CODES["VISCERAL_DOCTOR_FAILED"] == 5
+
+
+def test_wo_v1b_convenience_constructors() -> None:
+    """WO-V1b convenience constructors cannot mismatch code and exit code."""
+    bootstrap = VisceralError.bootstrap_invalid("m")
+    assert bootstrap.code == "VISCERAL_BOOTSTRAP_INVALID"
+    assert bootstrap.exit_code == 2
+    unknown = VisceralError.task_unknown("m")
+    assert unknown.code == "VISCERAL_TASK_UNKNOWN"
+    assert unknown.exit_code == 2
+    state = VisceralError.task_state("m")
+    assert state.code == "VISCERAL_TASK_STATE"
+    assert state.exit_code == 3
+    conflict = VisceralError.lease_conflict("m")
+    assert conflict.code == "VISCERAL_LEASE_CONFLICT"
+    assert conflict.exit_code == 4
+    doctor = VisceralError.doctor_failed("m")
+    assert doctor.code == "VISCERAL_DOCTOR_FAILED"
+    assert doctor.exit_code == 5

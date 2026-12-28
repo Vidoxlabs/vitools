@@ -1,4 +1,4 @@
-"""Error taxonomy for visceral (WO-V1a; WO-V1b extends it).
+"""Error taxonomy for visceral (WO-V1a; extended by WO-V1b).
 
 Every domain failure raises :class:`VisceralError` with a stable ``code``
 that maps deterministically to a CLI exit code and to an MCP ``ToolError``
@@ -6,9 +6,11 @@ that maps deterministically to a CLI exit code and to an MCP ``ToolError``
 conventions:
 
 Exit codes: 0 success, 1 unexpected internal error, 2 usage-class input
-errors (invalid plan/triage/learning input), 3 domain blocked state
-(a plan finalize refused by unresolved blocker critiques). Codes 4+ are
-reserved for WO-V1b (doctor failures, lease contention, verification).
+errors (invalid plan/triage/learning/bootstrap input, unknown run/task
+ids), 3 domain blocked state (a plan finalize refused by unresolved
+blocker critiques; an invalid task status transition), 4 lease contention
+(a claim refused by an overlapping active lease), 5 doctor failures (one
+or more offline environment checks failed).
 
 The taxonomy is extensible: add a code to :data:`ERROR_EXIT_CODES` and
 :data:`DEFAULT_REMEDIATIONS` (both key sets must stay equal — a test
@@ -25,6 +27,12 @@ ERROR_EXIT_CODES: dict[str, int] = {
     "VISCERAL_TRIAGE_INVALID": 2,
     "VISCERAL_LEARNING_INVALID": 2,
     "VISCERAL_UNRESOLVED_BLOCKERS": 3,
+    # WO-V1b additions:
+    "VISCERAL_BOOTSTRAP_INVALID": 2,
+    "VISCERAL_TASK_UNKNOWN": 2,
+    "VISCERAL_TASK_STATE": 3,
+    "VISCERAL_LEASE_CONFLICT": 4,
+    "VISCERAL_DOCTOR_FAILED": 5,
 }
 
 #: Default remediation guidance per error code.
@@ -47,6 +55,30 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
         "Resolve every blocker-severity plan critique (visceral resolve) and "
         "re-run finalize; the gate fails closed until no blocker critique is "
         "left unresolved."
+    ),
+    "VISCERAL_BOOTSTRAP_INVALID": (
+        "Pass a known --target (auto, claude-code, codex, cursor, mistral-vibe, "
+        "antigravity, opencode) and a --root inside the repository; init-agents "
+        "refuses to write outside the given root and refuses the user home."
+    ),
+    "VISCERAL_TASK_UNKNOWN": (
+        "Pass an existing run_id (and task_id): create the run with "
+        "visceral recon/plan first, then claim/checkpoint/verify against it."
+    ),
+    "VISCERAL_TASK_STATE": (
+        "Check the task's current status with visceral status; claim requires a "
+        "pending task and checkpoint/verify require the documented predecessor "
+        "status (see visceral.orchestrator)."
+    ),
+    "VISCERAL_LEASE_CONFLICT": (
+        "Another holder holds an overlapping file-pattern lease; wait for it to "
+        "finish or expire (visceral unlock-stale reaps expired leases), then "
+        "retry the claim."
+    ),
+    "VISCERAL_DOCTOR_FAILED": (
+        "Read the failing check(s) in the doctor report and fix the environment "
+        "(python >= 3.12, sqlite3 WAL, writable .visceral state dir, mcp and "
+        "pydantic importable, git on PATH, resolvable coordination root)."
     ),
 }
 
@@ -94,3 +126,28 @@ class VisceralError(Exception):
     def unresolved_blockers(cls, message: str) -> VisceralError:
         """Plan finalize refused: blocker-severity critiques remain unresolved."""
         return cls.of("VISCERAL_UNRESOLVED_BLOCKERS", message)
+
+    @classmethod
+    def bootstrap_invalid(cls, message: str) -> VisceralError:
+        """Invalid init-agents input (unknown target, root escape, home root)."""
+        return cls.of("VISCERAL_BOOTSTRAP_INVALID", message)
+
+    @classmethod
+    def task_unknown(cls, message: str) -> VisceralError:
+        """Unknown run_id or task_id passed to an orchestrator stage."""
+        return cls.of("VISCERAL_TASK_UNKNOWN", message)
+
+    @classmethod
+    def task_state(cls, message: str) -> VisceralError:
+        """Invalid task status transition (claim/checkpoint/verify ordering)."""
+        return cls.of("VISCERAL_TASK_STATE", message)
+
+    @classmethod
+    def lease_conflict(cls, message: str) -> VisceralError:
+        """A claim was refused by an overlapping active lease (WO-V1b)."""
+        return cls.of("VISCERAL_LEASE_CONFLICT", message)
+
+    @classmethod
+    def doctor_failed(cls, message: str) -> VisceralError:
+        """One or more offline doctor checks failed (WO-V1b)."""
+        return cls.of("VISCERAL_DOCTOR_FAILED", message)

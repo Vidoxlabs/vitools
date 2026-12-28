@@ -228,15 +228,17 @@ def _validate_source(source: SourceInput) -> None:
         validate_relative_path(source.local_path)
 
 
-def _insert_source_rows(
+def insert_source_rows(
     conn: sqlite3.Connection, session_id: str, sources: list[SourceInput], *, update_content: bool
 ) -> list[str]:
-    """Insert source rows WITHOUT opening a transaction (caller owns it).
+    """Validate + insert source rows WITHOUT opening a transaction (caller owns it).
 
     Layered so :func:`register_sources` (own transaction) and
     :mod:`crucible.search` (one big transaction covering query rows + source
-    rows) share the same insert logic.
+    rows) share the same insert logic. Validates every input first.
     """
+    for source in sources:
+        _validate_source(source)
     ids: list[str] = []
     now = utcnow_iso()
     for source in sources:
@@ -305,8 +307,6 @@ def register_sources(
     whole batch back.
     """
     validate_session_id(session_id)
-    for source in sources:
-        _validate_source(source)
     now = utcnow_iso()
     with write_transaction(conn):
         conn.execute(
@@ -314,7 +314,7 @@ def register_sources(
             "VALUES (?, ?, ?, ?)",
             (session_id, str(root), now, now),
         )
-        return _insert_source_rows(conn, session_id, sources, update_content=update_content)
+        return insert_source_rows(conn, session_id, sources, update_content=update_content)
 
 
 def load_source_keys(conn: sqlite3.Connection, session_id: str) -> set[str]:
@@ -354,6 +354,7 @@ __all__ = [
     "ensure_session",
     "fold_host",
     "get_source",
+    "insert_source_rows",
     "is_paywall_or_login",
     "load_source_keys",
     "path_depth",

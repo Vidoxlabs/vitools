@@ -2199,3 +2199,29 @@ checkouts were not touched.
   section with the WO-V0..WO-V3 milestone table, per-milestone local-gate-green
   / CI-not-run state, the tool summary, and the test count. Reverse: remove the
   section.
+
+### WO-V3 CI fix: Windows replace-denial in concurrent first-connects (orchestrator)
+
+- **Found:** first pushed CI run (PR #6, runs 52207296567 / 52207278817) failed
+  `verify (windows-latest)` only: the visceral concurrency suites raised
+  `PermissionError(13, 'Access is denied')` — 8 racing first-connects each ran
+  `os.replace` onto the same auto-written `.visceral/.gitignore`, and Windows
+  denies concurrent replaces of one destination (POSIX rename is atomic, which
+  is why macOS/Linux and all local runs were green).
+- **Fix (tests first, 4 new regression tests shown failing before):**
+  (1) `ensure_state_dir` now creates `.gitignore` via EXCLUSIVE create
+  (`open "x"`) — exactly one racing writer creates it, losers get
+  `FileExistsError` and verify content with a bounded read-retry
+  (100 x 20 ms) — so no `os.replace` onto an existing destination is
+  attempted in the common path; a genuinely mismatched file is still
+  rewritten via `write_file_atomic`. (2) `write_file_atomic` retries
+  `os.replace` a bounded 5 times (25 ms linear backoff) to ride out
+  transient Windows replace denials, then re-raises. New tests simulate the
+  Windows denial deterministically on every OS by monkeypatching
+  `os.replace` to raise `PermissionError`: creation-without-replace,
+  8-threads x 10-roots concurrency under denial, transient-denial retry
+  (3 attempts), and bounded give-up.
+- **Verified:** full gate green locally (821 combined tests), concurrency
+  suites 0/10 failures; windows-latest re-run observed by orchestrator.
+- **Reverse:** restore the `if not exists: write_file_atomic` pattern
+  (reintroduces the Windows-only failure).

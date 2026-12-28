@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
+import threading
 from pathlib import Path
 
 import pytest
@@ -270,3 +272,100 @@ def test_fts5_triggers_stay_in_sync(tmp_path: Path) -> None:
         )
     finally:
         conn.close()
+
+
+def test_ensure_state_dir_creates_gitignore_without_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (windows-latest CI): racing first-connects failed with
+    PermissionError(13, 'Access is denied') because every connect ran
+    os.replace onto the same .gitignore and Windows denies concurrent
+    replaces of one destination. Simulate that denial deterministically on
+    every OS: os.replace always raises PermissionError. Creating a MISSING
+    .gitignore must not need os.replace at all (exclusive create)."""
+    calls: list[tuple[str, str]] = []
+
+    def denied_replace(src: str, dst: str) -> None:
+        calls.append((src, dst))
+        raise PermissionError(13, "Access is denied", dst)
+
+    monkeypatch.setattr(os, "replace", denied_replace)
+    root = tmp_path / "repo"
+    db.ensure_state_dir(root)
+    gitignore = db.state_dir(root) / db.GITIGNORE_FILENAME
+    assert gitignore.read_text(encoding="utf-8") == db.GITIGNORE_CONTENT
+    assert calls == [], f"os.replace must not be needed to create a missing .gitignore: {calls}"
+
+
+def test_ensure_state_dir_concurrent_first_connects_under_replace_denial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """8 threads x 10 fresh roots under unconditional replace denial: the
+    exclusive-create path lets exactly one writer create the .gitignore and
+    the rest verify content, so no os.replace is ever attempted."""
+
+    def denied_replace(src: str, dst: str) -> None:
+        raise PermissionError(13, "Access is denied", dst)
+
+    monkeypatch.setattr(os, "replace", denied_replace)
+    errors: list[Exception] = []
+    lock = threading.Lock()
+
+    def worker(root: Path) -> None:
+        try:
+            db.ensure_state_dir(root)
+        except Exception as exc:  # captured; asserted below
+            with lock:
+                errors.append(exc)
+
+    for iteration in range(10):
+        root = tmp_path / f"repo-{iteration}"
+        threads = [threading.Thread(target=worker, args=(root,)) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=60)
+        assert all(not thread.is_alive() for thread in threads), "a worker thread hung"
+        assert errors == [], f"iteration {iteration}: {errors}"
+        gitignore = db.state_dir(root) / db.GITIGNORE_FILENAME
+        assert gitignore.read_text(encoding="utf-8") == db.GITIGNORE_CONTENT
+
+
+def test_write_file_atomic_retries_transient_replace_denial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """write_file_atomic must ride out transient Windows replace denials
+    (bounded retry) instead of failing the whole write."""
+    real_replace = os.replace
+    attempts = 0
+
+    def flaky_replace(src: str, dst: str) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts <= 2:
+            raise PermissionError(13, "Access is denied", dst)
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", flaky_replace)
+    target = tmp_path / "out.txt"
+    db.write_file_atomic(target, "payload\n")
+    assert target.read_text(encoding="utf-8") == "payload\n"
+    assert attempts == 3
+
+
+def test_write_file_atomic_gives_up_after_bounded_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A permanently denied replace must raise after a BOUNDED number of
+    attempts (never hang, never retry forever)."""
+    attempts = 0
+
+    def denied_replace(src: str, dst: str) -> None:
+        nonlocal attempts
+        attempts += 1
+        raise PermissionError(13, "Access is denied", dst)
+
+    monkeypatch.setattr(os, "replace", denied_replace)
+    with pytest.raises(PermissionError):
+        db.write_file_atomic(tmp_path / "out.txt", "payload\n")
+    assert 1 < attempts <= 10, f"retry bound not respected: {attempts} attempts"

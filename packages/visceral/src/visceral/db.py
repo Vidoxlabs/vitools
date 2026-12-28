@@ -123,6 +123,16 @@ BUSY_TIMEOUT_MS = 5000
 _CONNECT_LOCK_RETRY_ATTEMPTS = 5
 _CONNECT_LOCK_RETRY_DELAY_SECONDS = 0.025
 
+#: Bounded retry for transient OS replace denials in write_file_atomic
+#: (Windows denies concurrent replaces of one destination).
+_ATOMIC_WRITE_RETRY_ATTEMPTS = 5
+_ATOMIC_WRITE_RETRY_DELAY_SECONDS = 0.025
+
+#: Bounded read-retry while verifying a concurrently-created .gitignore
+#: (the winning writer may still be mid-write for a few microseconds).
+_GITIGNORE_VERIFY_ATTEMPTS = 100
+_GITIGNORE_VERIFY_DELAY_SECONDS = 0.02
+
 #: Ignore rules for the state directory: database files only.
 GITIGNORE_CONTENT = "# Visceral local coordination state: database files only.\nstate.db*\n"
 
@@ -253,17 +263,45 @@ def ensure_state_dir(root: Path) -> Path:
     """Create ``<root>/.visceral`` and its ``.gitignore`` when missing.
 
     The ``.gitignore`` ignores only the database files (``state.db*``) so
-    plans and learnings files stay trackable. The write goes through a
-    temp file + atomic rename so concurrent first-connects never leave a
-    partially written file; the content is deterministic, so racing
-    writers converge on identical bytes.
+    plans and learnings files stay trackable. Creation uses EXCLUSIVE
+    create (``open "x"``) rather than temp-file + rename: exactly one
+    racing first-connect creates the file and the others verify the
+    content, so no ``os.replace`` onto an existing destination is ever
+    attempted in the common path. That matters on Windows, which denies
+    concurrent replaces of one destination with ``PermissionError(13,
+    'Access is denied')`` (observed on windows-latest CI when 8 threads
+    connected to a fresh root simultaneously).
     """
     directory = state_dir(root)
     directory.mkdir(parents=True, exist_ok=True)
-    gitignore = directory / GITIGNORE_FILENAME
-    if not gitignore.exists():
-        write_file_atomic(gitignore, GITIGNORE_CONTENT)
+    _ensure_gitignore(directory / GITIGNORE_FILENAME)
     return directory
+
+
+def _ensure_gitignore(gitignore: Path) -> None:
+    """Create ``.gitignore`` exactly once, concurrency-safe on every OS.
+
+    Exclusive creation means no replace-onto-existing in the common path.
+    Losing racers get ``FileExistsError`` and verify the content with a
+    bounded read-retry (the winner may still be mid-write for a few
+    microseconds); only a genuinely mismatched file is rewritten through
+    :func:`write_file_atomic` (which retries transient replace denials).
+    """
+    try:
+        with gitignore.open("x", encoding="utf-8", newline="\n") as handle:
+            handle.write(GITIGNORE_CONTENT)
+        return
+    except FileExistsError:
+        pass
+    for attempt in range(_GITIGNORE_VERIFY_ATTEMPTS):
+        try:
+            if gitignore.read_text(encoding="utf-8") == GITIGNORE_CONTENT:
+                return
+        except OSError:
+            pass
+        if attempt < _GITIGNORE_VERIFY_ATTEMPTS - 1:
+            time.sleep(_GITIGNORE_VERIFY_DELAY_SECONDS)
+    write_file_atomic(gitignore, GITIGNORE_CONTENT)
 
 
 def write_file_atomic(path: Path, content: str) -> None:
@@ -273,13 +311,22 @@ def write_file_atomic(path: Path, content: str) -> None:
     share the same crash-safe write path as the auto-written .gitignore:
     concurrent or interrupted writers never leave a partially written
     file, and deterministic content makes racing writers converge on
-    identical bytes.
+    identical bytes. The rename is retried a BOUNDED number of times
+    because Windows can transiently deny a replace (``PermissionError``)
+    when another thread is replacing the same destination concurrently.
     """
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(content)
-        os.replace(tmp_name, path)
+        for attempt in range(_ATOMIC_WRITE_RETRY_ATTEMPTS):
+            try:
+                os.replace(tmp_name, path)
+                break
+            except OSError:
+                if attempt == _ATOMIC_WRITE_RETRY_ATTEMPTS - 1:
+                    raise
+                time.sleep(_ATOMIC_WRITE_RETRY_DELAY_SECONDS * (attempt + 1))
     except BaseException:
         with suppress(OSError):
             os.unlink(tmp_name)

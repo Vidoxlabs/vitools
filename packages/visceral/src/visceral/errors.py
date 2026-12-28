@@ -52,9 +52,10 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
         "confidence/failure_rate as floats in [0, 1]."
     ),
     "VISCERAL_UNRESOLVED_BLOCKERS": (
-        "Resolve every blocker-severity plan critique (visceral resolve) and "
-        "re-run finalize; the gate fails closed until no blocker critique is "
-        "left unresolved."
+        "Resolve every blocker-severity plan critique via the Python API "
+        "(visceral.planner.resolve_critique; v0.1.0 exposes no CLI/MCP "
+        "command for resolution) and re-run finalize; the gate fails closed "
+        "until no blocker critique is left unresolved."
     ),
     "VISCERAL_BOOTSTRAP_INVALID": (
         "Pass a known --target (auto, claude-code, codex, cursor, mistral-vibe, "

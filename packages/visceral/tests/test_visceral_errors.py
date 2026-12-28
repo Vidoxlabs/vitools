@@ -79,6 +79,20 @@ def test_wo_v1b_codes_taxonomy() -> None:
     assert ERROR_EXIT_CODES["VISCERAL_DOCTOR_FAILED"] == 5
 
 
+def test_unresolved_blockers_remediation_matches_v010_surfaces() -> None:
+    """WO-V2b: the blocker remediation references only surfaces that exist.
+
+    v0.1.0 has no `visceral resolve` CLI subcommand or MCP tool; blocker
+    resolution is Python-API only (visceral.planner.resolve_critique),
+    followed by re-finalizing the plan. The old text pointed at a
+    nonexistent `visceral resolve` command.
+    """
+    remediation = DEFAULT_REMEDIATIONS["VISCERAL_UNRESOLVED_BLOCKERS"]
+    assert "visceral resolve" not in remediation
+    assert "resolve_critique" in remediation
+    assert "finalize" in remediation
+
+
 def test_wo_v1b_convenience_constructors() -> None:
     """WO-V1b convenience constructors cannot mismatch code and exit code."""
     bootstrap = VisceralError.bootstrap_invalid("m")

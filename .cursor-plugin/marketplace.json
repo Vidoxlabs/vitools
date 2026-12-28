@@ -13,6 +13,14 @@
       }
     },
     {
+      "name": "crucible",
+      "source": "./plugins/crucible",
+      "metadata": {
+        "description": "Zero-daemon deep-research blackboard, multi-provider evidence retrieval, A-RAG corpus, and sandboxed technique trial runner.",
+        "version": "0.1.0"
+      }
+    },
+    {
       "name": "visceral",
       "source": "./plugins/visceral",
       "metadata": {

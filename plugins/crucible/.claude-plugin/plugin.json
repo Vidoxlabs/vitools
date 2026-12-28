@@ -1,0 +1,21 @@
+{
+  "name": "crucible",
+  "version": "0.1.0",
+  "description": "Zero-daemon deep-research blackboard, multi-provider evidence retrieval, A-RAG corpus, and sandboxed technique trial runner. Crucible coordinates deep-research sessions through a shared stdlib sqlite3 blackboard under .crucible/, with a DAG of research nodes, an atomic claim ledger with deterministic conflict scoring, a local A-RAG corpus, and sandboxed technique trials — no daemon, no required network service.",
+  "author": {
+    "name": "Vioxniv",
+    "url": "https://github.com/Vioxniv"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/Vioxniv/vitools/tree/main/packages/crucible",
+  "repository": "https://github.com/Vioxniv/vitools",
+  "keywords": [
+    "deep-research",
+    "blackboard",
+    "rag",
+    "citations",
+    "evidence",
+    "sqlite",
+    "trials"
+  ]
+}

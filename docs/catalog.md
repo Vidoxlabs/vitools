@@ -12,6 +12,14 @@ Multi-harness agent plugins, MCP servers, and portable Agent Skills built from o
 
 Skills-only bundle packaging the four ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool, tool-visuals) for every harness.
 
+## Crucible (`crucible`)
+
+- Version: 0.1.0
+- Kind: tool
+- Adapters: claude-code, codex, cursor, mistral-vibe, antigravity, opencode, agent-plugins, skills-sh
+
+Zero-daemon deep-research blackboard, multi-provider evidence retrieval, A-RAG corpus, and sandboxed technique trial runner. Crucible coordinates deep-research sessions through a shared stdlib sqlite3 blackboard under .crucible/, with a DAG of research nodes, an atomic claim ledger with deterministic conflict scoring, a local A-RAG corpus, and sandboxed technique trials — no daemon, no required network service.
+
 ## Visceral (`visceral`)
 
 - Version: 0.1.0

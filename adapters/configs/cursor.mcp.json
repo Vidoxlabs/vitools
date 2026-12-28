@@ -1,5 +1,13 @@
 {
   "mcpServers": {
+    "crucible": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/Vioxniv/vitools.git@crucible-v0.1.0#subdirectory=packages/crucible",
+        "crucible-mcp"
+      ]
+    },
     "visceral": {
       "command": "uvx",
       "args": [

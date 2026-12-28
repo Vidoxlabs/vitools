@@ -2,6 +2,21 @@
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "servers": {
+      "crucible": {
+        "type": "local",
+        "command": [
+          "uvx",
+          "--from",
+          "git+https://github.com/Vioxniv/vitools.git@crucible-v0.1.0#subdirectory=packages/crucible",
+          "crucible-mcp"
+        ],
+        "codemode": false,
+        "timeout": {
+          "startup": 60000,
+          "catalog": 60000,
+          "execution": 600000
+        }
+      },
       "visceral": {
         "type": "local",
         "command": [

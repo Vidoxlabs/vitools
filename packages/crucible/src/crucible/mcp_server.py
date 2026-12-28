@@ -22,9 +22,13 @@ exit 6 when backend="lancedb" is requested without the extra); and
 ``crucible_fetch`` now passes the real :class:`crucible.corpus.SqliteCorpusIndexer`
 so fetched markdown is chunked + indexed by default in session flows (the
 no-op indexer remains available through the Python API).
-``crucible_session`` / ``crucible_claim`` / ``crucible_trial`` remain
+``crucible_session`` / ``crucible_claim`` remain
 milestone-gated stubs raising ``CRUCIBLE_NOT_IMPLEMENTED`` (exit 3) until
-M4-M5. CLI subcommands stay stubs until M5 (recorded in docs/decisions.md).
+M5 (recorded in docs/decisions.md); ``crucible_trial`` is REAL since M4
+(exec-script / replicate / bfts / status over the schema-v4 trial tables;
+stage inputs are caller-scripted JSON — no LLM inside the tool — and the
+replicate clean room is always a fresh local sandbox in M4). CLI
+subcommands stay stubs until M5 (recorded in docs/decisions.md).
 
 M2 tools auto-provision session state on first use
 (:func:`crucible.db.connect_session` creates the layout) because
@@ -35,22 +39,24 @@ only. Every input and output schema stays <= :data:`MAX_SCHEMA_BYTES`
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sqlite3
 import sys
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
-from crucible import __version__, corpus, db, enrich, fetch, search, sources
+from crucible import __version__, corpus, db, enrich, fetch, search, sources, trial
 from crucible.doctor import DoctorReport, run_doctor
 from crucible.errors import CrucibleError
 from crucible.paths import resolve_session_root
+from crucible.sandbox import make_sandbox
 from crucible.security import wrap_untrusted
 
 #: Owner-mandated serialized schema-size budget per tool (input and output).
@@ -182,6 +188,115 @@ class CorpusToolOutput(BaseModel):
     hits: list[CorpusHitModel] = []
     chunks: list[CorpusChunkModel] = []
     agent_tokens_read: int = 0
+
+
+class TrialToolOutput(BaseModel):
+    """Compact trial return: run id + status + artifact pointers + summary.
+
+    ``stdout_preview``/``stderr_preview`` are wrap_untrusted-wrapped
+    bounded previews of hostile trial output (when the operation captured
+    any); ``result_json`` carries the structured summary for status calls.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    operation: str
+    trial_id: str = ""
+    technique: str = ""
+    status: str = ""
+    artifact_path: str = ""
+    items_total: int = 0
+    processed: int = 0
+    failed: int = 0
+    timed_out: int = 0
+    classification: str = ""
+    nodes: int = 0
+    delta: float = 0.0
+    stdout_preview: str = ""
+    stderr_preview: str = ""
+    result_json: str = ""
+
+
+def _parse_json_object(raw: str, label: str) -> dict[str, Any]:
+    """Parse a caller-scripted JSON object; malformed input fails closed."""
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise CrucibleError.trial_invalid(f"{label} is malformed JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise CrucibleError.trial_invalid(f"{label} must be a JSON object")
+    return data
+
+
+def _parse_json_array(raw: str, label: str) -> list[Any]:
+    """Parse a caller-scripted JSON array; malformed input fails closed."""
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise CrucibleError.trial_invalid(f"{label} is malformed JSON: {exc}") from exc
+    if not isinstance(data, list):
+        raise CrucibleError.trial_invalid(f"{label} must be a JSON array")
+    return data
+
+
+def _metric_record(raw: Any, label: str) -> dict[str, float]:
+    """One caller-scripted metric record (string keys, numeric values)."""
+    if not isinstance(raw, dict):
+        raise CrucibleError.trial_invalid(f"{label} must be a JSON object")
+    record: dict[str, float] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not isinstance(value, (int, float)):
+            raise CrucibleError.trial_invalid(
+                f"{label} metric values must be numbers keyed by strings"
+            )
+        record[key] = float(value)
+    return record
+
+
+def _parse_plan(raw: str) -> trial.ReplicatePlan:
+    """Parse plan_json into a ReplicatePlan (validated by the runner)."""
+    data = _parse_json_object(raw, "plan_json")
+    files_raw = data.get("files")
+    if not isinstance(files_raw, list):
+        raise CrucibleError.trial_invalid("plan_json must carry a 'files' array")
+    files = []
+    for item in files_raw:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            raise CrucibleError.trial_invalid("plan_json files must be {'path': str, ...}")
+        depends = item.get("depends_on", [])
+        if not isinstance(depends, list):
+            raise CrucibleError.trial_invalid("plan_json depends_on must be an array")
+        files.append(trial.PlanFile(path=item["path"], depends_on=[str(d) for d in depends]))
+    config = data.get("config", {})
+    if not isinstance(config, dict):
+        raise CrucibleError.trial_invalid("plan_json config must be an object")
+    data_files = data.get("data_files", [])
+    if not isinstance(data_files, list):
+        raise CrucibleError.trial_invalid("plan_json data_files must be an array")
+    return trial.ReplicatePlan(
+        files=files,
+        config=config,
+        data_files=[str(d) for d in data_files],
+    )
+
+
+def _parse_specs(raw: str) -> list[trial.FileSpec]:
+    """Parse specs_json into FileSpec records."""
+    items = _parse_json_array(raw, "specs_json")
+    specs = []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            raise CrucibleError.trial_invalid(
+                "specs_json items must be {'path': str, 'spec_markdown': str, 'content': str}"
+            )
+        specs.append(
+            trial.FileSpec(
+                path=item["path"],
+                spec_markdown=str(item.get("spec_markdown", "")),
+                content=str(item.get("content", "")),
+            )
+        )
+    return specs
 
 
 @server.tool(
@@ -611,8 +726,27 @@ def crucible_claim(
 @server.tool(
     name="crucible_trial",
     description=(
-        "Run a sandboxed technique trial against the corpus. Milestone-gated "
-        "until M4: raises CRUCIBLE_NOT_IMPLEMENTED (sandbox extra lands in M4)."
+        "Run a sandboxed technique trial (M4): operation='exec-script' fans an "
+        "UNTRUSTED script over an items file (JSON/JSONL, 1-100 items) one "
+        "sandboxed python -I run per item with per-item timeouts and "
+        "runner-authored statuses; operation='replicate' drives the PaperCoder "
+        "3-stage state machine (stage='plan' with plan_json, stage='spec' with "
+        "specs_json, stage='reproduce' with materials_json + reproduce_script — "
+        "executed in a FRESH clean-room local sandbox with only the declared "
+        "files, failures classified author_ambiguity_or_missing_data vs "
+        "extraction_or_build_error); operation='bfts' drives the 4-stage "
+        "best-first tree search (stage='preliminary' with num_drafts + "
+        "decisions_json draft metrics, stage='tuning' with max_debug_depth / "
+        "debug_prob + decisions_json debug metrics, stage='agenda' with "
+        "max_steps + decisions_json child-metric lists, stage='ablation' with "
+        "node_id + component + with_json/without_json); operation='status' "
+        "returns the persisted trial state. Stage inputs are caller-scripted "
+        "JSON (no LLM inside the tool); stage transitions are validated (no "
+        "skipping) and recorded. backend='e2b'/'modal' requires the [sandbox] "
+        "extra (fails fast with CRUCIBLE_SANDBOX_NOT_INSTALLED exit 6 before "
+        "any network); the replicate clean room is always local in M4. Outputs "
+        "are run ids + artifact disk pointers + structured summaries; trial "
+        "stdout/stderr previews are untrusted-content-wrapped."
     ),
     annotations=ToolAnnotations(
         title="Crucible Trial",
@@ -624,13 +758,416 @@ def crucible_claim(
 )
 def crucible_trial(
     session_id: Annotated[str, Field(min_length=1, description="Session id slug.")],
-    technique: Annotated[str, Field(min_length=1, description="Technique name to trial.")],
-    node_id: Annotated[
-        str | None, Field(description="Optional DAG node id the trial serves.")
-    ] = None,
-) -> dict[str, str]:
-    """Milestone-gated stub (M4 wires the body)."""
-    raise _not_implemented("crucible_trial")
+    operation: Annotated[
+        Literal["exec-script", "replicate", "bfts", "status"],
+        Field(description="Trial operation to perform."),
+    ],
+    trial_id: Annotated[
+        str, Field(description="Existing trial id (status; replicate/bfts stages after creation).")
+    ] = "",
+    stage: Annotated[
+        str,
+        Field(
+            description=(
+                "Stage for replicate (plan|spec|reproduce) or bfts "
+                "(preliminary|tuning|agenda|ablation)."
+            )
+        ),
+    ] = "",
+    items_path: Annotated[
+        str, Field(description="Session-relative items file, JSON array or JSONL (exec-script).")
+    ] = "",
+    script_path: Annotated[
+        str, Field(description="Session-relative script path — UNTRUSTED input (exec-script).")
+    ] = "",
+    timeout_seconds: Annotated[
+        float, Field(gt=0, le=600, description="Per-item / reproduce wall-clock timeout.")
+    ] = 30.0,
+    backend: Annotated[
+        Literal["local", "e2b", "modal"],
+        Field(description="Sandbox backend (local = zero-dep default; e2b/modal need [sandbox])."),
+    ] = "local",
+    plan_json: Annotated[
+        str,
+        Field(
+            description="Caller-scripted plan JSON: {files:[{path,depends_on}],config,data_files}."
+        ),
+    ] = "",
+    specs_json: Annotated[
+        str, Field(description="Caller-scripted specs JSON: [{path,spec_markdown,content}].")
+    ] = "",
+    materials_json: Annotated[
+        str,
+        Field(description="Caller-scripted materials JSON: {path: content} for the clean room."),
+    ] = "",
+    reproduce_script: Annotated[
+        str, Field(description="Caller-scripted reproduce.sh content (replicate reproduce stage).")
+    ] = "",
+    decisions_json: Annotated[
+        str,
+        Field(
+            description=(
+                "Caller-scripted BFTS decisions: draft/debug metric records, or "
+                "agenda child-metric lists."
+            )
+        ),
+    ] = "",
+    num_drafts: Annotated[
+        int, Field(ge=1, le=8, description="Root drafts for bfts preliminary (1-8).")
+    ] = 1,
+    max_debug_depth: Annotated[
+        int, Field(ge=0, le=10, description="Max debug generations per node (0-10).")
+    ] = 0,
+    debug_prob: Annotated[
+        float, Field(ge=0.0, le=1.0, description="Debug probability per generation (0.0-1.0).")
+    ] = 0.0,
+    max_steps: Annotated[
+        int, Field(ge=1, le=100, description="Max agenda expansions (1-100).")
+    ] = 1,
+    node_id: Annotated[str, Field(description="Tree node id for bfts ablation.")] = "",
+    component: Annotated[str, Field(description="Component name for bfts ablation.")] = "",
+    with_json: Annotated[
+        str, Field(description="Metric record WITH the component (bfts ablation).")
+    ] = "",
+    without_json: Annotated[
+        str, Field(description="Metric record WITHOUT the component (bfts ablation).")
+    ] = "",
+) -> TrialToolOutput:
+    """Run one trial operation; raise ToolError on domain failures.
+
+    M4: real for exec-script / replicate / bfts / status. Stage inputs are
+    caller-scripted JSON mapped onto trial.StaticReplicatePolicy /
+    trial.QueueBFTSPolicy (the injectable policy seams); the runner owns
+    validation, bounds, persistence, and sandbox execution.
+    """
+    try:
+        root, conn = _connect(session_id)
+        try:
+            return _run_trial_operation(
+                conn,
+                root,
+                session_id,
+                operation=operation,
+                trial_id=trial_id.strip(),
+                stage=stage.strip(),
+                items_path=items_path.strip(),
+                script_path=script_path.strip(),
+                timeout_seconds=timeout_seconds,
+                backend=backend,
+                plan_json=plan_json,
+                specs_json=specs_json,
+                materials_json=materials_json,
+                reproduce_script=reproduce_script,
+                decisions_json=decisions_json,
+                num_drafts=num_drafts,
+                max_debug_depth=max_debug_depth,
+                debug_prob=debug_prob,
+                max_steps=max_steps,
+                node_id=node_id.strip(),
+                component=component.strip(),
+                with_json=with_json,
+                without_json=without_json,
+            )
+        finally:
+            conn.close()
+    except CrucibleError as exc:
+        log.info("crucible_trial failed: %s", exc.code)
+        raise _tool_error(exc) from exc
+
+
+def _remote_sandbox(backend: str) -> object | None:
+    """Build a remote sandbox for the backend, or None for the local default.
+
+    The local default is None so the runner creates + cleans up its own
+    disposable sandbox; remote backends go through make_sandbox (the
+    [sandbox] guard fires here, before any network).
+    """
+    if backend == "local":
+        return None
+    return make_sandbox(backend)
+
+
+def _run_trial_operation(
+    conn: sqlite3.Connection,
+    root: Path,
+    session_id: str,
+    *,
+    operation: str,
+    trial_id: str,
+    stage: str,
+    items_path: str,
+    script_path: str,
+    timeout_seconds: float,
+    backend: str,
+    plan_json: str,
+    specs_json: str,
+    materials_json: str,
+    reproduce_script: str,
+    decisions_json: str,
+    num_drafts: int,
+    max_debug_depth: int,
+    debug_prob: float,
+    max_steps: int,
+    node_id: str,
+    component: str,
+    with_json: str,
+    without_json: str,
+) -> TrialToolOutput:
+    """Dispatch one crucible_trial operation (kept out of the tool body)."""
+    if operation == "status":
+        if not trial_id:
+            raise CrucibleError.trial_invalid("trial_id is required for operation='status'")
+        status = trial.trial_status(conn, root, session_id, trial_id)
+        return TrialToolOutput(
+            operation="status",
+            trial_id=status.trial_id,
+            technique=status.technique,
+            status=status.status,
+            artifact_path=status.artifact_dir,
+            nodes=len(status.nodes),
+            result_json=status.result_json,
+        )
+    if operation == "exec-script":
+        if not items_path or not script_path:
+            raise CrucibleError.trial_invalid(
+                "items_path and script_path are required for operation='exec-script'"
+            )
+        summary = trial.run_exec_script(
+            conn,
+            root,
+            session_id,
+            items_path,
+            script_path,
+            timeout_seconds=timeout_seconds,
+            sandbox=_remote_sandbox(backend),  # type: ignore[arg-type]
+        )
+        return TrialToolOutput(
+            operation="exec-script",
+            trial_id=summary.trial_id,
+            technique="exec-script",
+            status="completed",
+            artifact_path=summary.artifact_path,
+            items_total=summary.items_total,
+            processed=summary.processed,
+            failed=summary.failed,
+            timed_out=summary.timed_out,
+            stdout_preview=summary.stdout_preview,
+            stderr_preview=summary.stderr_preview,
+        )
+    if operation == "replicate":
+        return _run_replicate_stage(
+            conn,
+            root,
+            session_id,
+            trial_id=trial_id,
+            stage=stage,
+            timeout_seconds=timeout_seconds,
+            plan_json=plan_json,
+            specs_json=specs_json,
+            materials_json=materials_json,
+            reproduce_script=reproduce_script,
+        )
+    if operation == "bfts":
+        return _run_bfts_stage(
+            conn,
+            root,
+            session_id,
+            trial_id=trial_id,
+            stage=stage,
+            backend=backend,
+            decisions_json=decisions_json,
+            num_drafts=num_drafts,
+            max_debug_depth=max_debug_depth,
+            debug_prob=debug_prob,
+            max_steps=max_steps,
+            node_id=node_id,
+            component=component,
+            with_json=with_json,
+            without_json=without_json,
+        )
+    raise CrucibleError.trial_invalid(f"unknown trial operation {operation!r}")
+
+
+def _run_replicate_stage(
+    conn: sqlite3.Connection,
+    root: Path,
+    session_id: str,
+    *,
+    trial_id: str,
+    stage: str,
+    timeout_seconds: float,
+    plan_json: str,
+    specs_json: str,
+    materials_json: str,
+    reproduce_script: str,
+) -> TrialToolOutput:
+    """Drive one replicate stage over caller-scripted inputs."""
+    if stage == "plan":
+        policy = trial.StaticReplicatePolicy(plan=_parse_plan(plan_json))
+        new_trial_id = trial.replicate_plan(conn, root, session_id, {}, policy=policy)
+        return TrialToolOutput(
+            operation="replicate",
+            trial_id=new_trial_id,
+            technique="replicate",
+            status="planned",
+            artifact_path=f"trials/{new_trial_id}/plan.json",
+        )
+    if not trial_id:
+        raise CrucibleError.trial_invalid(f"trial_id is required for replicate stage={stage!r}")
+    if stage == "spec":
+        policy = trial.StaticReplicatePolicy(specs=_parse_specs(specs_json))
+        spec_paths = trial.replicate_spec(conn, root, session_id, trial_id, policy=policy)
+        return TrialToolOutput(
+            operation="replicate",
+            trial_id=trial_id,
+            technique="replicate",
+            status="specified",
+            artifact_path=spec_paths[0] if spec_paths else "",
+            result_json=json.dumps({"spec_paths": spec_paths}, sort_keys=True),
+        )
+    if stage == "reproduce":
+        materials = _parse_json_object(materials_json, "materials_json")
+        policy = trial.StaticReplicatePolicy(
+            materials={str(k): str(v) for k, v in materials.items()},
+            reproduce_script=reproduce_script,
+        )
+        result = trial.replicate_reproduce(
+            conn,
+            root,
+            session_id,
+            trial_id,
+            policy=policy,
+            timeout_seconds=timeout_seconds,
+        )
+        return TrialToolOutput(
+            operation="replicate",
+            trial_id=result.trial_id,
+            technique="replicate",
+            status=result.status,
+            classification=result.classification,
+            artifact_path=result.artifact_path,
+            stdout_preview=result.stdout_preview,
+            stderr_preview=result.stderr_preview,
+        )
+    raise CrucibleError.trial_invalid(
+        f"unknown replicate stage {stage!r}; expected plan|spec|reproduce"
+    )
+
+
+def _run_bfts_stage(
+    conn: sqlite3.Connection,
+    root: Path,
+    session_id: str,
+    *,
+    trial_id: str,
+    stage: str,
+    backend: str,
+    decisions_json: str,
+    num_drafts: int,
+    max_debug_depth: int,
+    debug_prob: float,
+    max_steps: int,
+    node_id: str,
+    component: str,
+    with_json: str,
+    without_json: str,
+) -> TrialToolOutput:
+    """Drive one bfts stage over caller-scripted decision queues."""
+    if stage == "preliminary":
+        drafts = [
+            _metric_record(item, "decisions_json")
+            for item in _parse_json_array(decisions_json, "decisions_json")
+        ]
+        policy = trial.QueueBFTSPolicy(drafts=drafts)
+        new_trial_id = trial.bfts_preliminary(
+            conn,
+            root,
+            session_id,
+            num_drafts=num_drafts,
+            policy=policy,
+            sandbox=_remote_sandbox(backend),  # type: ignore[arg-type]
+        )
+        return TrialToolOutput(
+            operation="bfts",
+            trial_id=new_trial_id,
+            technique="bfts",
+            status="preliminary",
+            artifact_path=f"trials/{new_trial_id}",
+            nodes=num_drafts,
+        )
+    if not trial_id:
+        raise CrucibleError.trial_invalid(f"trial_id is required for bfts stage={stage!r}")
+    if stage == "tuning":
+        debug_metrics = [
+            _metric_record(item, "decisions_json")
+            for item in _parse_json_array(decisions_json, "decisions_json")
+        ]
+        policy = trial.QueueBFTSPolicy(debug_metrics=debug_metrics)
+        trial.bfts_tuning(
+            conn,
+            root,
+            session_id,
+            trial_id,
+            max_debug_depth=max_debug_depth,
+            debug_prob=debug_prob,
+            policy=policy,
+        )
+        nodes = trial.list_trial_nodes(conn, session_id, trial_id)
+        return TrialToolOutput(
+            operation="bfts",
+            trial_id=trial_id,
+            technique="bfts",
+            status="tuning",
+            artifact_path=f"trials/{trial_id}",
+            nodes=len(nodes),
+        )
+    if stage == "agenda":
+        expansions = [
+            [_metric_record(child, "decisions_json") for child in item]
+            for item in _parse_json_array(decisions_json, "decisions_json")
+            if isinstance(item, list)
+        ]
+        policy = trial.QueueBFTSPolicy(expansions=expansions)
+        trial.bfts_agenda(conn, root, session_id, trial_id, max_steps=max_steps, policy=policy)
+        nodes = trial.list_trial_nodes(conn, session_id, trial_id)
+        return TrialToolOutput(
+            operation="bfts",
+            trial_id=trial_id,
+            technique="bfts",
+            status="agenda",
+            artifact_path=f"trials/{trial_id}",
+            nodes=len(nodes),
+        )
+    if stage == "ablation":
+        if not node_id or not component:
+            raise CrucibleError.trial_invalid(
+                "node_id and component are required for bfts stage='ablation'"
+            )
+        with_metrics = _metric_record(_parse_json_object(with_json, "with_json"), "with_json")
+        without_metrics = _metric_record(
+            _parse_json_object(without_json, "without_json"), "without_json"
+        )
+        policy = trial.QueueBFTSPolicy(ablation=(with_metrics, without_metrics))
+        result = trial.bfts_ablation(
+            conn,
+            root,
+            session_id,
+            trial_id,
+            node_id=node_id,
+            component=component,
+            policy=policy,
+        )
+        return TrialToolOutput(
+            operation="bfts",
+            trial_id=result.trial_id,
+            technique="bfts",
+            status="completed",
+            artifact_path=f"trials/{trial_id}",
+            delta=result.delta,
+        )
+    raise CrucibleError.trial_invalid(
+        f"unknown bfts stage {stage!r}; expected preliminary|tuning|agenda|ablation"
+    )
 
 
 def main() -> None:

@@ -32,7 +32,8 @@ SCRUBBED_ENV_VARS = (
 )
 
 REAL_TOOLS = ("crucible_search", "crucible_fetch", "crucible_enrich", "crucible_corpus")
-STILL_STUBBED = ("crucible_session", "crucible_claim", "crucible_trial")
+# M4 wired crucible_trial real; the remaining stubs are session + claim (M5).
+STILL_STUBBED = ("crucible_session", "crucible_claim")
 
 
 @pytest.fixture()
@@ -113,7 +114,6 @@ def test_remaining_tools_stay_stubbed(mcp_client: McpClient) -> None:
     calls = {
         "crucible_session": {"session_id": "s1", "action": "status"},
         "crucible_claim": {"session_id": "s1", "source_id": "src-x", "quote": "q"},
-        "crucible_trial": {"session_id": "s1", "technique": "t"},
     }
     for index, name in enumerate(STILL_STUBBED):
         result = call_tool(mcp_client, 20 + index, name, calls[name])

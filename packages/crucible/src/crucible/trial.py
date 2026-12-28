@@ -1321,6 +1321,120 @@ def bfts_ablation(
     )
 
 
+# ---------------------------------------------------------------------------
+# Caller-scriptable policy adapters (the MCP/M5 wiring seam)
+# ---------------------------------------------------------------------------
+
+
+class StaticReplicatePolicy:
+    """A ReplicatePolicy from FIXED caller-provided stage inputs.
+
+    The MCP tool and M5 CLI wire stage inputs through this adapter: the
+    calling agent scripts the plan/specs/materials/reproduce script in
+    the tool call, and the runner enforces validation, persistence, and
+    the clean-room execution. No LLM inside the tool.
+    """
+
+    def __init__(
+        self,
+        *,
+        plan: ReplicatePlan | None = None,
+        specs: Sequence[FileSpec] = (),
+        materials: Mapping[str, str] | None = None,
+        reproduce_script: str = "",
+    ) -> None:
+        self._plan = plan
+        self._specs = list(specs)
+        self._materials = dict(materials or {})
+        self._reproduce_script = reproduce_script
+
+    def plan(self, config: Mapping[str, Any]) -> ReplicatePlan:
+        if self._plan is None:
+            raise CrucibleError.trial_invalid(
+                "static replicate policy has no plan; pass plan_json for the plan stage"
+            )
+        return self._plan
+
+    def specs(self, plan: ReplicatePlan) -> list[FileSpec]:
+        if not self._specs:
+            raise CrucibleError.trial_invalid(
+                "static replicate policy has no specs; pass specs_json for the spec stage"
+            )
+        return list(self._specs)
+
+    def materials(self, plan: ReplicatePlan, specs: Sequence[FileSpec]) -> Mapping[str, str]:
+        return dict(self._materials)
+
+    def reproduce_script(self, plan: ReplicatePlan, specs: Sequence[FileSpec]) -> str:
+        if not self._reproduce_script:
+            raise CrucibleError.trial_invalid(
+                "static replicate policy has no reproduce script; pass reproduce_script"
+            )
+        return self._reproduce_script
+
+
+class QueueBFTSPolicy:
+    """A BFTSPolicy consuming caller-scripted metric queues in order.
+
+    Each queue is consumed in deterministic node order (node_id ascending
+    for tuning; best-first order for agenda); an exhausted queue raises
+    ``CRUCIBLE_TRIAL_INVALID`` — the caller must script enough decisions.
+    No LLM inside the tool; the bounds enforcement stays in the runner.
+    """
+
+    def __init__(
+        self,
+        *,
+        drafts: Sequence[Mapping[str, float]] = (),
+        debug_metrics: Sequence[Mapping[str, float]] = (),
+        expansions: Sequence[Sequence[Mapping[str, float]]] = (),
+        ablation: tuple[Mapping[str, float], Mapping[str, float]] | None = None,
+    ) -> None:
+        self._drafts = [dict(d) for d in drafts]
+        self._debug_metrics = [dict(d) for d in debug_metrics]
+        self._expansions = [[dict(m) for m in child] for child in expansions]
+        self._ablation = ablation
+        self._debug_index = 0
+        self._expansion_index = 0
+
+    def draft(self, trial_id: str, index: int) -> Mapping[str, float]:
+        if index >= len(self._drafts):
+            raise CrucibleError.trial_invalid(
+                f"draft decisions exhausted at index {index}; script one metric "
+                "record per root draft"
+            )
+        return self._drafts[index]
+
+    def debug(self, node: BFTSNode) -> Mapping[str, float]:
+        if self._debug_index >= len(self._debug_metrics):
+            raise CrucibleError.trial_invalid(
+                "debug decisions exhausted; script one metric record per debug "
+                "generation (or lower debug_prob / max_debug_depth)"
+            )
+        metrics = self._debug_metrics[self._debug_index]
+        self._debug_index += 1
+        return metrics
+
+    def expand(self, node: BFTSNode) -> list[Mapping[str, float]]:
+        if self._expansion_index >= len(self._expansions):
+            raise CrucibleError.trial_invalid(
+                "expansion decisions exhausted; script one child-metric list per "
+                "agenda step (or lower max_steps)"
+            )
+        children: list[Mapping[str, float]] = list(self._expansions[self._expansion_index])
+        self._expansion_index += 1
+        return children
+
+    def ablate(
+        self, node: BFTSNode, component: str
+    ) -> tuple[Mapping[str, float], Mapping[str, float]]:
+        if self._ablation is None:
+            raise CrucibleError.trial_invalid(
+                "ablation decisions missing; pass with_json/without_json"
+            )
+        return self._ablation
+
+
 __all__ = [
     "MAX_DEBUG_DEPTH_BOUND",
     "MAX_DRAFTS",
@@ -1335,9 +1449,11 @@ __all__ = [
     "ExecScriptSummary",
     "FileSpec",
     "PlanFile",
+    "QueueBFTSPolicy",
     "ReplicatePlan",
     "ReplicatePolicy",
     "ReproduceResult",
+    "StaticReplicatePolicy",
     "TrialEvent",
     "TrialRecord",
     "TrialStatus",

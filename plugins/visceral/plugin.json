@@ -33,7 +33,7 @@
           "Read",
           "Write"
         ],
-        "brandColor": "#1A73E8",
+        "brandColor": "#7F49EC",
         "logo": "./assets/logo.png",
         "defaultPrompt": [
           "Run visceral_doctor to verify the local sqlite coordination state",

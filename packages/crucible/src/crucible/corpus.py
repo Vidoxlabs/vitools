@@ -58,18 +58,22 @@ Storage and search
 - :func:`semantic_search` derives sentences from the stored chunk text with
   the same :func:`split_sentences`, scores them, and groups the scored
   sentence clues by parent chunk (chunk score = max clue score; ties broken
-  by ``chunk_id`` ascending; clues with score <= 0 are omitted). Backend
+  by ``chunk_id`` ascending). Backend
   ``tfidf`` (default): pure-Python TF-IDF over the session corpus — terms are
   the M2 tokens of the casefolded text; ``tf(t,s) = count(t in s)/len(tokens
   of s)``; ``idf(t) = ln((N+1)/(df(t)+1)) + 1`` over the session's N
   sentences; vectors are L2-normalized and the score is the cosine dot
   product; query terms absent from the corpus contribute nothing; a zero
-  query vector yields no hits. Scores are rounded to 6 decimals. Backend
+  query vector yields no hits. Scores are rounded to 6 decimals and
+  non-positive rounded scores are omitted. Backend
   ``lancedb``: the :class:`VectorIndex` seam — an injected index (tests: a
   fake) is used as-is; otherwise the real :class:`LanceDbVectorIndex` is
   constructed lazily AFTER :func:`require_vectors_extra` fails fast with
   ``CRUCIBLE_VECTORS_NOT_INSTALLED`` (exit 6) when lancedb/fastembed are not
-  importable — BEFORE any indexing work.
+  importable — BEFORE any indexing work. The index's top-k nearest-neighbor
+  hits are kept as-is (only stale sentence ids are skipped):
+  :class:`LanceDbVectorIndex` scores are negated L2 distances (higher =
+  better, always <= 0), so no positive-score filter applies to this backend.
 - :func:`chunk_read` returns a chunk plus its +/- 1 neighbors (same source
   only — never across source boundaries) and records every returned chunk in
   the per-agent ``read_chunks`` Context Tracker inside one write transaction.
@@ -786,9 +790,12 @@ def semantic_search(
         sentence = by_sentence_id.get(hit.sentence_id)
         if sentence is None:
             continue  # stale index row for a since-reindexed sentence
-        score = round(hit.score, SEMANTIC_SCORE_DECIMALS)
-        if score > 0:
-            scored_lancedb.append((sentence, score))
+        # Keep every hit: the index already returned its top-k nearest
+        # neighbors. LanceDbVectorIndex scores are negated L2 distances
+        # (higher = better, always <= 0), so no positive-score filter applies
+        # here — the tfidf backend filters its own non-positive cosine scores
+        # inside tfidf_scores.
+        scored_lancedb.append((sentence, round(hit.score, SEMANTIC_SCORE_DECIMALS)))
     scored_lancedb.sort(key=lambda pair: (-pair[1], pair[0].sentence_id))
     return SemanticSearchResult(
         backend="lancedb",

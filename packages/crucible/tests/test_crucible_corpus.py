@@ -692,6 +692,84 @@ def test_semantic_search_lancedb_limit_passed_through(tmp_path: Path) -> None:
         conn.close()
 
 
+class NegatedL2FakeVectorIndex:
+    """VectorIndex fake with the REAL backend's score shape: negated L2 (<= 0).
+
+    LanceDbVectorIndex returns negated L2 distances (higher = better, always
+    <= 0); this fake returns canned hits with exactly that score shape.
+    """
+
+    def __init__(self, hits: list[VectorHit]) -> None:
+        self._hits = hits
+        self.synced: dict[str, list[SentenceRecord]] = {}
+
+    def sync(self, *, session_id: str, sentences: Sequence[SentenceRecord]) -> None:
+        self.synced[session_id] = list(sentences)
+
+    def search(self, *, session_id: str, query: str, limit: int) -> list[VectorHit]:
+        return self._hits[:limit]
+
+
+def test_semantic_search_lancedb_keeps_negated_l2_hits(tmp_path: Path) -> None:
+    """Real-backend score shape: negated-L2 (<= 0) hits must NOT be dropped.
+
+    Regression (cursor bot finding, PR #7): the lancedb branch kept hits only
+    ``if score > 0``, which discards every negated-L2 score, so real
+    backend='lancedb' searches always returned zero hits.
+    """
+    from crucible.corpus import derive_sentences, semantic_search
+
+    conn = _conn(tmp_path)
+    try:
+        src_cats = _register(conn, tmp_path, "s1", "https://a.example/cats")
+        src_quantum = _register(conn, tmp_path, "s1", "https://b.example/quantum")
+        chunks = index_source_text(conn, "s1", src_cats, "the cat sat on the mat. the cat slept.")
+        chunks += index_source_text(
+            conn, "s1", src_quantum, "quantum chromodynamics lattice theory."
+        )
+        sentences = derive_sentences(chunks)
+        assert len(sentences) == 3
+        by_text = {sentence.text: sentence for sentence in sentences}
+        cat_sat = by_text["the cat sat on the mat."]
+        cat_slept = by_text["the cat slept."]
+        quantum = by_text["quantum chromodynamics lattice theory."]
+        fake = NegatedL2FakeVectorIndex(
+            [
+                VectorHit(cat_sat.sentence_id, cat_sat.chunk_id, src_cats, -0.5),
+                VectorHit(quantum.sentence_id, quantum.chunk_id, src_quantum, -1.2),
+                VectorHit(cat_slept.sentence_id, cat_slept.chunk_id, src_cats, -0.0),
+                # Stale row: sentence id not in the current sentence set.
+                VectorHit("snt-stale000000000", "chk-stale", src_cats, -0.1),
+            ]
+        )
+        result = semantic_search(
+            conn, tmp_path, "s1", "cat", backend="lancedb", vector_index=fake
+        )
+        assert result.backend == "lancedb"
+        # All three real negated-L2 hits survive, grouped into two chunks.
+        assert len(result.hits) == 2
+        # Chunk score = max clue score; the -0.0 perfect match beats -1.2.
+        assert result.hits[0].chunk_id == cat_sat.chunk_id
+        assert result.hits[0].score == 0.0  # -0.0 == 0.0
+        assert result.hits[1].chunk_id == quantum.chunk_id
+        assert result.hits[1].score == -1.2
+        # Clues keep the negated-L2 scores, sorted score desc then sentence_id.
+        top_clues = result.hits[0].clues
+        assert [clue.sentence_id for clue in top_clues] == [
+            cat_slept.sentence_id,
+            cat_sat.sentence_id,
+        ]
+        assert [clue.score for clue in top_clues] == [0.0, -0.5]
+        # The stale sentence id is still skipped (existing behavior).
+        assert all(
+            clue.sentence_id != "snt-stale000000000"
+            for hit in result.hits
+            for clue in hit.clues
+        )
+    finally:
+        conn.close()
+
+
 def test_lancedb_guard_fires_before_any_indexing_work(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

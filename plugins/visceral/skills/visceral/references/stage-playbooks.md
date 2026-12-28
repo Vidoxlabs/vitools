@@ -27,8 +27,10 @@ All diagnostics go to stderr; `--json` payloads go to stdout.
 **Behavior (exact)**
 
 - Walks the root with blocked folders (`.git`, `.claude`, `.codex`,
-  `.cursor`, `.agents`, `.vibe`, `.opencode`, `.ssh`), `.visceral`, and
-  symlinked directories pruned; symlinked files are skipped.
+  `.cursor`, `.agents`, `.vibe`, `.opencode`, `.ssh`, `.visceral`) and
+  symlinked directories pruned; symlinked files are skipped. `.visceral`
+  (the coordination state directory) is also a blocked lease-pattern
+  target: patterns naming it are rejected at plan/claim time.
 - Creates the `runs` row when missing (mode `pending`, status `recon`) so
   findings satisfy their foreign key; re-running recon on the same run
   REPLACES its findings.
@@ -134,8 +136,11 @@ All diagnostics go to stderr; `--json` payloads go to stdout.
 **Behavior (exact)**
 
 - Claim acquires one lease per pattern atomically; an overlapping active
-  lease raises `VISCERAL_LEASE_CONFLICT` (exit 4) and releases any patterns
-  already acquired for that claim (compensation). The status update is
+  lease held by a different task/holder raises `VISCERAL_LEASE_CONFLICT`
+  (exit 4) and releases any patterns already acquired for that claim
+  (compensation). A task's own self-overlapping patterns never conflict
+  with each other (same `run_id`+`task_id`+`holder` is excluded from the
+  overlap check). The status update is
   conditional (`pending -> claimed`, rowcount-checked) so concurrent claims
   serialize with exactly one winner; a lost race releases the leases and
   raises `VISCERAL_TASK_STATE` (exit 3).

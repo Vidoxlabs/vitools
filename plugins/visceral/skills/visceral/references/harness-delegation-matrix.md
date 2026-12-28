@@ -84,6 +84,6 @@ explicit target ignores detection entirely.
   byte-identical files are reported `unchanged` and not rewritten (the
   result lists each file as `written` or `unchanged`).
 - Blocked folders (`.git`, `.claude`, `.codex`, `.cursor`, `.agents`,
-  `.vibe`, `.opencode`, `.ssh`, matched after NFKC+casefold folding) are
-  never valid lease-pattern targets, so role files are never overwritten by
-  swarm work.
+  `.vibe`, `.opencode`, `.ssh`, `.visceral`, matched after NFKC+casefold
+  folding) are never valid lease-pattern targets, so role files and the
+  coordination state directory are never overwritten by swarm work.

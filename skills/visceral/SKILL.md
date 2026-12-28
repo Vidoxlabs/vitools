@@ -150,14 +150,20 @@ visceral --version
   already acquired for the losing claim are released (compensation). A
   claim also requires a `pending` task; a lost status race releases the
   just-acquired leases and raises `VISCERAL_TASK_STATE`.
+- A task's own patterns never conflict with each other: the overlap check
+  excludes leases held by the same `(run_id, task_id, holder)`, so
+  self-overlapping patterns (e.g. `src/**` plus `src/auth/login.py`) claim
+  cleanly; only leases held by a different task/holder block.
 - Terminal task statuses (`completed`, `failed`, `skipped`, `verified`)
   release the task's leases on entry. `visceral unlock-stale` reaps expired
   leases and reports the count.
 - Patterns must be relative POSIX globs: no absolute paths, no `..` or `.`
   segments, no empty segments, no blocked folders (`.git`, `.claude`,
-  `.codex`, `.cursor`, `.agents`, `.vibe`, `.opencode`, `.ssh` — matched
-  after NFKC+casefold folding), and no literal prefix escaping the root
-  through a symlink.
+  `.codex`, `.cursor`, `.agents`, `.vibe`, `.opencode`, `.ssh`, `.visceral`
+  — matched after NFKC+casefold folding), and no literal prefix escaping
+  the root through a symlink. `.visceral` is the tool's own coordination
+  state directory: workers must never lease or write it (enforced, not
+  just template guidance).
 
 ## The fail-closed blocker gate
 
@@ -216,7 +222,7 @@ path — has no critiques and finalizes clean.
 | `VISCERAL_TASK_UNKNOWN` | 2 | Unknown run_id or task_id passed to a stage |
 | `VISCERAL_UNRESOLVED_BLOCKERS` | 3 | Plan finalize refused: unresolved blocker-severity critiques (full_swarm) |
 | `VISCERAL_TASK_STATE` | 3 | Invalid task status transition, or a stage called in the wrong predecessor state |
-| `VISCERAL_LEASE_CONFLICT` | 4 | Claim refused by an overlapping active lease held by another holder |
+| `VISCERAL_LEASE_CONFLICT` | 4 | Claim refused by an overlapping active lease held by a different task/holder |
 | `VISCERAL_DOCTOR_FAILED` | 5 | One or more offline doctor checks failed (CLI; the MCP tool returns the report instead) |
 | `VISCERAL_NOT_A_REPO`, `VISCERAL_INVALID_GITFILE` | 2 | Coordination-root resolution failed (path errors) |
 | `VISCERAL_PATTERN_EMPTY` / `_ABSOLUTE` / `_TRAVERSAL` / `_DOT` / `_BLOCKED` / `_ESCAPE` | 2 | Lease-pattern validation failed (surfaced directly or wrapped in `VISCERAL_PLAN_INVALID`) |

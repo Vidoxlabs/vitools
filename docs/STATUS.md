@@ -1,6 +1,6 @@
 # ViTools build status
 
-Last updated: 2026-12-28 (Part A1 public site-export readiness on branch `feat/site-export-a`; Crucible M6 Option 3 visuals + site guide + full DoD evidence on branch `crucible/m6`; M5b stale-docstring audit + explicit-init-only session creation on `crucible/m5b`; M5 full CLI + real session/claim MCP tools + four canonical skills on `crucible/m5`; M4 sandboxed trial runner + otel tracing + Hake-gain evaluator on `crucible/m4`; M3 A-RAG corpus + [vectors] guard on `crucible/m3`; M2 retrieval/enrichment on `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
+Last updated: 2026-12-28 (Part A2 visceral Option 3 site presence on branch `feat/site-export-b`; Part A1 public site-export readiness on branch `feat/site-export-a`; Crucible M6 Option 3 visuals + site guide + full DoD evidence on branch `crucible/m6`; M5b stale-docstring audit + explicit-init-only session creation on `crucible/m5b`; M5 full CLI + real session/claim MCP tools + four canonical skills on `crucible/m5`; M4 sandboxed trial runner + otel tracing + Hake-gain evaluator on `crucible/m4`; M3 A-RAG corpus + [vectors] guard on `crucible/m3`; M2 retrieval/enrichment on `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
 Current branch: `crucible/m6` (M6 worktree on top of M5b head `c1506c3`; other milestone work lands on worktree branches merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
@@ -785,3 +785,65 @@ stage), visuals/ (20 files), files/ (131 allow-listed sources;
 (Actions still account-blocked) and the workflow's dispatch step (secret
 unset locally). Full decision record with reverse paths: docs/decisions.md
 "2026-12-28 (Part A1: public site-export readiness)".
+
+## Part A2: visceral Option 3 site presence (branch `feat/site-export-b`, 2026-12-28)
+
+Public-release prep part A2 on top of the `feat/crucible` integration head
+`4d126c6` (which already contains yt-md + visceral + crucible M1-M6 and the
+Part A1 commits); commits are local on `feat/site-export-b` (orchestrator
+integrates; nothing pushed, tagged, or merged). The `visceral` site-export
+opt-out is removed, so `vitools site export --visibility public` now covers
+all shipped tools:
+
+- **Four hand-written dual-theme SVGs** under `site/visuals/visceral/`:
+  cover pair (1280x720) with the Vioxniv mark, 64px title, two-line tagline,
+  five-bar stripe (light variant seated on the `#121214` chip), and a flat
+  lease-hub motif (four worker tiles, border spokes, accent coordination
+  plate with pattern-lease pills, three-pill wave strip, one surgical accent
+  rule); pipeline pair (1120x340) with four 228x166 stage cards using the
+  real stage names Recon / Plan / Claim + Run / Verify + Learn (violet top
+  rule on Claim + Run), border arrows, and the eight MCP tool chips below.
+  Full Option 3 token parity, forced-colors blocks, zero forbidden
+  constructs; the diagram pair omits the stripe, matching the
+  vitools/yt-md/crucible reference pattern.
+- **Manifest**: 4 new entries (20 -> 24) with exact SHA-256/size/dimensions,
+  date 2026-12-28, `how_made = "hand-written-svg"`.
+- **Guide** `site/guides/visceral.md`: 8 sections with real offline CLI
+  captures (doctor, recon, plan, claim, checkpoint, verify, learn, status,
+  run, init-agents, plus three real error captures) from a temp git repo on
+  2026-12-28; zero em-dashes and zero banned cliches (the
+  `VISCERAL_LEASE_CONFLICT` remediation is paraphrased because the verbatim
+  line names the stale-lease reaper subcommand, whose name matches the
+  banned cliche stem `unlock\w*`; root paths shortened to `<tmp-root>`).
+- **Opt-out removed**: the `[tools.visceral]` block and its M6 comment are
+  deleted from `site/export.toml`.
+- **Icons**: the scaffold placeholder tiles (`#1A73E8`) were replaced with
+  Option 3 Nocturne emblems (opaque `#10121A` plate, `#656876` rx=44 frame,
+  flat lease-hub motif, mini five-bar stripe; antigravity variant with the
+  `#7F49EC` rim over a 50px transparent margin) via an ad-hoc deterministic
+  stdlib-zlib encoder (crucible M6 precedent; encoder not committed), and
+  `brand_color` aligned `#1A73E8` -> `#7F49EC`; `vitools sync` regenerated
+  the 6 affected `plugins/visceral/` files.
+- **Tests**: `packages/visceral/tests/test_visceral_visuals.py`, 42 tests
+  (geometry parity, accessibility, forced-colors, forbidden constructs,
+  tokens, stripe/chip, PNG conformance, manifest integrity, guide
+  frontmatter/copy-bar/privacy, export-config opt-out removal), written
+  first and observed red (28 failed / 6 passed) before implementation.
+
+Gate evidence on commit `ea51ff9` (local, macOS arm64): `uv lock --check` +
+`uv sync --all-packages` exit 0; ruff check clean + format clean (248
+files); mypy strict clean (23 files vitools-core-only; 71 files CI-shape);
+**1414 tests passed** (vitools-core + yt-md + visceral + crucible, 59.17s);
+`vitools sync` twice, both runs 0 written (103 unchanged);
+`validate --strict --check-drift` 0 errors / 0 warnings; `vitools check`
+7/7 PASS (smoke 6 passed, 1 skipped); **double public export zero-diff**:
+161 files per export (guides=4 including visceral.md, visuals=24,
+source_files=131), identical trees; index.json lists visceral with
+status pre-release, site_excluded=false, guide attached, 4 visuals,
+9 extracted error codes, 8 MCP tools; no-arg
+`scripts/release.py --dry-run --verify-install` exit 0 rehearsing all three
+tools (crucible wheel 129,087 bytes, visceral 64,684 bytes, yt-md 36,860
+bytes) with clean-venv install + MCP handshake proofs (`dist/` cleaned).
+NOT VERIFIED: any CI run (Actions account-blocked). Full decision record
+with reverse paths: docs/decisions.md "2026-12-28 (Part A2: visceral
+Option 3 site presence)".

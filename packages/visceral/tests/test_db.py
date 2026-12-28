@@ -6,6 +6,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -56,6 +57,53 @@ def test_gitignore_write_is_idempotent(tmp_path: Path) -> None:
     db.connect(root).close()
     second = (root / ".visceral" / ".gitignore").read_bytes()
     assert first == second
+
+
+def test_existing_operator_edited_gitignore_is_respected(tmp_path: Path) -> None:
+    """WO-V3b finding 4: an existing .gitignore — including operator-edited
+    content — is respected byte-for-byte and connect returns fast; the old
+    code stalled ~2s on a read-retry loop and then REWROTE the file."""
+    root = tmp_path / "repo"
+    state = root / ".visceral"
+    state.mkdir(parents=True)
+    gitignore = state / ".gitignore"
+    operator_content = b"# operator rules\n*.log\n"
+    gitignore.write_bytes(operator_content)
+    started = time.monotonic()
+    db.connect(root).close()
+    elapsed = time.monotonic() - started
+    assert gitignore.read_bytes() == operator_content
+    assert elapsed < 1.0, f"connect stalled {elapsed:.2f}s on an existing .gitignore"
+
+
+def test_existing_unreadable_gitignore_does_not_fail_connect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WO-V3b finding 4: an existing-but-unreadable .gitignore (Windows
+    indexer/AV lock) must not fail the connect — the old code read-retried
+    ~2s and then tried to REWRITE via os.replace, which the same lock
+    denies, failing the whole connect. Simulated deterministically on every
+    OS: Path.read_text raises OSError and os.replace raises PermissionError."""
+    root = tmp_path / "repo"
+    state = root / ".visceral"
+    state.mkdir(parents=True)
+    gitignore = state / ".gitignore"
+    operator_content = b"# operator rules\n*.log\n"
+    gitignore.write_bytes(operator_content)
+
+    def raising_read_text(self: Path, *args: object, **kwargs: object) -> str:
+        raise OSError("simulated indexer/AV lock")
+
+    def denied_replace(src: str, dst: str) -> None:
+        raise PermissionError(13, "Access is denied", dst)
+
+    monkeypatch.setattr(Path, "read_text", raising_read_text)
+    monkeypatch.setattr(os, "replace", denied_replace)
+    started = time.monotonic()
+    db.connect(root).close()
+    elapsed = time.monotonic() - started
+    assert elapsed < 1.0, f"connect stalled {elapsed:.2f}s on an unreadable .gitignore"
+    assert gitignore.read_bytes() == operator_content
 
 
 def test_connection_pragmas(tmp_path: Path) -> None:

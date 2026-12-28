@@ -34,9 +34,12 @@ docs/decisions.md, 2026-12-27 R2-M4). The pipeline:
    drafts — publishing is an owner-only manual action.
 
 The tag comes from the positional argument, else from the tag-event
-environment (``GITHUB_REF_TYPE=tag`` + ``GITHUB_REF_NAME``), else — in
-``--dry-run`` only — it is derived from the first tool manifest (a synthetic
-tag name used as a string argument only; no git tag is created).
+environment (``GITHUB_REF_TYPE=tag`` + ``GITHUB_REF_NAME``) — a single target
+writing flat into ``--out-dir``. In ``--dry-run`` only, with no tag given, the
+pipeline runs ONCE PER TOOL MANIFEST (every tool, sorted by slug — not just the
+first): each tool's synthetic tag (a string argument only; no git tag is
+created) is verified and built into its own ``<out-dir>/<tool>/`` subdirectory
+so per-tool artifacts never collide.
 
 Every subprocess call uses an argument list (never ``shell=True``), always has
 a timeout, and detaches stdin (``DEVNULL``). Exit codes: 0 success, 1 any
@@ -100,6 +103,14 @@ class ReleaseArtifacts:
     digests: Path
 
 
+@dataclass(frozen=True)
+class ReleaseTarget:
+    """One (tag, out_dir) pair the release pipeline will process."""
+
+    tag: str
+    out_dir: Path
+
+
 def _run(
     command: Sequence[str], *, cwd: Path, timeout: float
 ) -> subprocess.CompletedProcess[bytes]:
@@ -126,25 +137,45 @@ def _run(
     return completed
 
 
-def resolve_tag(argv_tag: str | None, *, dry_run: bool, root: Path, env: Mapping[str, str]) -> str:
-    """Resolve the tag: argv, then the tag-event environment, then (dry-run) the manifest."""
+def resolve_targets(
+    argv_tag: str | None,
+    *,
+    dry_run: bool,
+    root: Path,
+    env: Mapping[str, str],
+    out_dir: Path,
+) -> list[ReleaseTarget]:
+    """Resolve the (tag, out_dir) targets for this run.
+
+    Resolution order:
+    1. An explicit argv tag, or the tag-event environment (GITHUB_REF_TYPE=tag
+       with GITHUB_REF_NAME): a SINGLE target writing flat into ``out_dir``.
+    2. No tag + ``--dry-run``: ONE target PER tool manifest (every tool, sorted
+       by slug — not just the first), each writing into ``out_dir/<slug>/`` so
+       per-tool artifacts never collide. The synthetic tag is a string used as
+       an argument only; no git tag is created.
+    3. No tag + real mode: UsageError (a real release always names its tag).
+    """
     if argv_tag:
-        return argv_tag
+        return [ReleaseTarget(argv_tag, out_dir)]
     if env.get("GITHUB_REF_TYPE") == "tag" and env.get("GITHUB_REF_NAME"):
-        return str(env["GITHUB_REF_NAME"])
+        return [ReleaseTarget(str(env["GITHUB_REF_NAME"]), out_dir)]
     if dry_run:
         units, errors = load_units(root)
         if errors:
             raise ReleaseError("manifest errors: " + "; ".join(str(error) for error in errors))
         tools = sorted((unit for unit in units if unit.kind == "tool"), key=lambda u: u.slug)
         if not tools:
-            raise ReleaseError("no tool manifests found; cannot derive a synthetic tag")
-        derived = f"{tools[0].slug}-v{tools[0].version}"
-        print(
-            f"no tag given; derived synthetic tag {derived!r} from {tools[0].manifest_path}",
-            file=sys.stderr,
-        )
-        return derived
+            raise ReleaseError("no tool manifests found; cannot derive synthetic tags")
+        targets: list[ReleaseTarget] = []
+        for unit in tools:
+            tag = f"{unit.slug}-v{unit.version}"
+            print(
+                f"no tag given; derived synthetic tag {tag!r} from {unit.manifest_path}",
+                file=sys.stderr,
+            )
+            targets.append(ReleaseTarget(tag, out_dir / unit.slug))
+        return targets
     raise UsageError(
         "no tag given: pass TAG as an argument, or run on a tag push "
         "(GITHUB_REF_TYPE=tag with GITHUB_REF_NAME set)"
@@ -317,9 +348,19 @@ def _append_github_output(env: Mapping[str, str], unit: Unit, package: str) -> N
         handle.write(f"tool={unit.slug}\npackage={package}\nversion={unit.version}\n")
 
 
-def run_release(root: Path, options: Options, env: Mapping[str, str]) -> ReleaseArtifacts:
-    """Run the full pipeline; raise UsageError/ReleaseError on any failure."""
-    tag = resolve_tag(options.tag, dry_run=options.dry_run, root=root, env=env)
+def run_release(root: Path, options: Options, env: Mapping[str, str]) -> list[ReleaseArtifacts]:
+    """Run the full pipeline for every resolved target; raise on any failure."""
+    targets = resolve_targets(
+        options.tag, dry_run=options.dry_run, root=root, env=env, out_dir=options.out_dir
+    )
+    return [_run_target(root, target, options, env) for target in targets]
+
+
+def _run_target(
+    root: Path, target: ReleaseTarget, options: Options, env: Mapping[str, str]
+) -> ReleaseArtifacts:
+    """Run the pipeline for ONE (tag, out_dir) target."""
+    tag = target.tag
     verification = verify_tag(root, tag)
     if not verification.ok or verification.unit is None:
         raise ReleaseError(str(verification.error))
@@ -328,7 +369,7 @@ def run_release(root: Path, options: Options, env: Mapping[str, str]) -> Release
     print(f"tag {tag!r} verified: tool={unit.slug} package={package} version={unit.version}")
     _append_github_output(env, unit, package)
 
-    out_dir = options.out_dir
+    out_dir = target.out_dir
     wheel = build_wheel(root, package, out_dir)
     sbom = export_sbom(root, package, unit.slug, out_dir)
     digests = write_digests([wheel, sbom], out_dir)

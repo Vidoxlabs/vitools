@@ -72,6 +72,22 @@ def fixture_repo(tmp_path: Path) -> Path:
     return root
 
 
+@pytest.fixture()
+def two_tool_repo(tmp_path: Path) -> Path:
+    """A hermetic repo with TWO tools (alpha-tool 0.1.0, beta-tool 0.2.0)."""
+    root = tmp_path / "repo"
+    make_base(root)
+    make_skill(root, "alpha-skill")
+    make_tool(
+        root, "alpha-tool", "0.1.0", skills=[("alpha-skill", "skills/alpha-skill", "tool-usage")]
+    )
+    make_skill(root, "beta-skill")
+    make_tool(
+        root, "beta-tool", "0.2.0", skills=[("beta-skill", "skills/beta-skill", "tool-usage")]
+    )
+    return root
+
+
 # ---------------------------------------------------------------------------
 # Tag parsing and verification (scripts/verify_release_tag.py logic)
 # ---------------------------------------------------------------------------
@@ -210,6 +226,38 @@ def _make_fake_run(
     return fake_run
 
 
+def _make_fake_run_per_package(
+    calls: list[list[str]],
+) -> Callable[..., subprocess.CompletedProcess[bytes]]:
+    """A subprocess.run fake that names each built wheel after its ``--package``.
+
+    Lets a multi-tool dry-run produce a distinct wheel per tool so tests can
+    tell the per-tool output directories apart.
+    """
+
+    def fake_run(command: Any, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        argv = list(command)
+        calls.append(argv)
+        assert isinstance(command, list), "subprocess calls must use argument lists"
+        assert kwargs.get("stdin") is subprocess.DEVNULL, "stdin must be detached"
+        assert kwargs.get("timeout") is not None, "every call needs a timeout"
+        assert kwargs.get("shell") in (None, False), "shell=True is forbidden"
+        if argv[:2] == ["uv", "build"]:
+            package = argv[argv.index("--package") + 1]
+            out_dir = Path(argv[argv.index("--out-dir") + 1])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / f"{package}-py3-none-any.whl").write_bytes(b"wheel:" + package.encode())
+            return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+        if argv[:2] == ["uv", "export"]:
+            output = Path(argv[argv.index("--output-file") + 1])
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(b'{"bomFormat": "CycloneDX"}')
+            return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+        raise AssertionError(f"unexpected command: {argv}")
+
+    return fake_run
+
+
 def test_dry_run_produces_all_artifacts(
     release_module: ModuleType,
     fixture_repo: Path,
@@ -290,6 +338,76 @@ def test_dry_run_derives_synthetic_tag_from_manifest(
     assert "derived synthetic tag 'demo-tool-v0.1.0'" in capsys.readouterr().err
 
 
+def test_resolve_targets_no_arg_dry_run_derives_all_tools(
+    release_module: ModuleType, two_tool_repo: Path, tmp_path: Path
+) -> None:
+    """No-arg dry-run resolves ONE target per tool manifest (every tool, slug order)."""
+    targets = release_module.resolve_targets(
+        None, dry_run=True, root=two_tool_repo, env={}, out_dir=tmp_path / "dist"
+    )
+    assert [target.tag for target in targets] == ["alpha-tool-v0.1.0", "beta-tool-v0.2.0"]
+    # Each tool writes into its OWN subdirectory so artifacts never collide.
+    assert [target.out_dir for target in targets] == [
+        tmp_path / "dist" / "alpha-tool",
+        tmp_path / "dist" / "beta-tool",
+    ]
+
+
+def test_resolve_targets_explicit_tag_is_single_and_flat(
+    release_module: ModuleType, two_tool_repo: Path, tmp_path: Path
+) -> None:
+    """An explicit tag resolves to a SINGLE target writing flat into out_dir."""
+    targets = release_module.resolve_targets(
+        "beta-tool-v0.2.0", dry_run=True, root=two_tool_repo, env={}, out_dir=tmp_path / "dist"
+    )
+    assert [target.tag for target in targets] == ["beta-tool-v0.2.0"]
+    assert targets[0].out_dir == tmp_path / "dist"
+
+
+def test_resolve_targets_no_tag_real_mode_is_usage_error(
+    release_module: ModuleType, two_tool_repo: Path, tmp_path: Path
+) -> None:
+    """No tag and not a dry-run: UsageError (real mode always needs a tag)."""
+    with pytest.raises(release_module.UsageError):
+        release_module.resolve_targets(
+            None, dry_run=False, root=two_tool_repo, env={}, out_dir=tmp_path / "dist"
+        )
+
+
+def test_dry_run_no_arg_processes_every_tool(
+    release_module: ModuleType,
+    two_tool_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No-arg dry-run runs the full pipeline for EVERY tool, not just tools[0]."""
+    calls: list[list[str]] = []
+    monkeypatch.setattr(subprocess, "run", _make_fake_run_per_package(calls))
+    monkeypatch.delenv("GITHUB_REF_TYPE", raising=False)
+    monkeypatch.delenv("GITHUB_REF_NAME", raising=False)
+    out_dir = tmp_path / "dist"
+
+    exit_code = release_module.main(
+        ["release.py", "--root", str(two_tool_repo), "--dry-run", "--out-dir", str(out_dir)]
+    )
+
+    assert exit_code == 0
+    err = capsys.readouterr().err
+    assert "alpha-tool-v0.1.0" in err, "first tool's synthetic tag is derived"
+    assert "beta-tool-v0.2.0" in err, "second tool's tag is derived too (not just tools[0])"
+    # Each tool produced wheel + SBOM + digests in its OWN subdirectory.
+    for slug in ("alpha-tool", "beta-tool"):
+        tool_dir = out_dir / slug
+        assert len(list(tool_dir.glob("*.whl"))) == 1, f"{slug}: expected one wheel in {tool_dir}"
+        assert (tool_dir / f"{slug}.sbom.cdx.json").is_file(), f"{slug}: SBOM present"
+        assert (tool_dir / "SHA256SUMS").is_file(), f"{slug}: digests present"
+    # Both packages were built, in slug order; dry-run never calls gh.
+    built = [c[c.index("--package") + 1] for c in calls if c[:2] == ["uv", "build"]]
+    assert built == ["vitools-alpha-tool", "vitools-beta-tool"]
+    assert not any(c[0] == "gh" for c in calls), f"dry-run must not call gh: {calls}"
+
+
 def test_dry_run_refuses_wrong_tag_before_building(
     release_module: ModuleType,
     fixture_repo: Path,
@@ -332,17 +450,26 @@ def test_real_mode_without_tag_is_usage_error(
     assert exit_code == 2
 
 
-def test_tag_from_tag_event_environment(release_module: ModuleType, fixture_repo: Path) -> None:
+def test_tag_from_tag_event_environment(
+    release_module: ModuleType, fixture_repo: Path, tmp_path: Path
+) -> None:
     """GITHUB_REF_TYPE=tag + GITHUB_REF_NAME supplies the tag when argv has none."""
     env = {"GITHUB_REF_TYPE": "tag", "GITHUB_REF_NAME": "demo-tool-v0.1.0"}
-    tag = release_module.resolve_tag(None, dry_run=False, root=fixture_repo, env=env)
-    assert tag == "demo-tool-v0.1.0"
+    targets = release_module.resolve_targets(
+        None, dry_run=False, root=fixture_repo, env=env, out_dir=tmp_path / "d"
+    )
+    assert [target.tag for target in targets] == ["demo-tool-v0.1.0"]
+    assert targets[0].out_dir == tmp_path / "d"  # single explicit tag: flat out_dir
 
 
-def test_argv_tag_wins_over_environment(release_module: ModuleType, fixture_repo: Path) -> None:
+def test_argv_tag_wins_over_environment(
+    release_module: ModuleType, fixture_repo: Path, tmp_path: Path
+) -> None:
     env = {"GITHUB_REF_TYPE": "tag", "GITHUB_REF_NAME": "demo-tool-v9.9.9"}
-    tag = release_module.resolve_tag("demo-tool-v0.1.0", dry_run=False, root=fixture_repo, env=env)
-    assert tag == "demo-tool-v0.1.0"
+    targets = release_module.resolve_targets(
+        "demo-tool-v0.1.0", dry_run=False, root=fixture_repo, env=env, out_dir=tmp_path / "d"
+    )
+    assert [target.tag for target in targets] == ["demo-tool-v0.1.0"]
 
 
 # ---------------------------------------------------------------------------

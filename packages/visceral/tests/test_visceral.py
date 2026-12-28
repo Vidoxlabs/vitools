@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import tomllib
+from pathlib import Path
 
 import visceral
 from visceral.cli import main
@@ -13,6 +15,14 @@ SEMVER_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 def test_version_is_semver() -> None:
     """The package version is a semver triple."""
     assert SEMVER_RE.fullmatch(visceral.__version__) is not None
+
+
+def test_version_matches_pyproject() -> None:
+    """``__init__.__version__`` is pinned to packages/visceral/pyproject.toml."""
+    pyproject = Path(__file__).parents[1] / "pyproject.toml"
+    with pyproject.open("rb") as handle:
+        data = tomllib.load(handle)
+    assert data["project"]["version"] == visceral.__version__
 
 
 def test_cli_help_exits_zero() -> None:

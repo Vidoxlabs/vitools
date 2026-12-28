@@ -1,23 +1,472 @@
-"""Command-line interface for visceral.
+"""The ``visceral`` command-line interface (WO-V1b).
 
-WO-V0 stub: the entry point resolves so packaging and manifest checks pass.
-WO-V1 replaces this module with the real orchestrator CLI.
+Subcommands: ``doctor``, ``status``, ``init-agents``, ``unlock-stale``,
+``recon``, ``plan``, ``run``, ``claim``, ``checkpoint``, ``verify``,
+``learn``; plus ``--version``. Exit codes follow
+:mod:`visceral.errors` (0 success, 1 internal, 2 usage-class, 3 domain
+blocked state, 4 lease contention, 5 doctor failures); argparse usage
+errors exit 2. All diagnostics go to stderr; stdout carries only command
+output (``--json`` payloads or the human-readable summary). Domain
+failures print ``error [CODE] message`` + ``remediation: ...`` — never a
+traceback.
+
+LAZY IMPORTS (mirroring yt-md's cli, correction 16): module level imports
+are stdlib-only plus the light visceral modules (``visceral``,
+``visceral.errors``, ``visceral.paths`` — all stdlib-only themselves), so
+``visceral --version`` / ``--help`` stay fast and work even in a bare
+install; every heavy module (orchestrator/planner/learning/bootstrap/
+doctor, and through them pydantic) is imported INSIDE the command
+functions. ``tests/test_visceral_lazy_imports.py`` proves it in a
+subprocess with a meta-path import blocker.
+
+argv choices (documented)
+-------------------------
+- Every subcommand takes ``--root PATH`` (default: the coordination root
+  resolved from the cwd via ``VISCERAL_ROOT``/``.git`` discovery — never
+  the user home) and ``--json`` where a structured payload exists.
+- ``plan`` takes tasks as repeatable ``--task '<json object>'`` and/or
+  ``--tasks-file <path>`` (a JSON list of task objects with keys
+  task_id/title/patterns/depends_on/acceptance). Triage inputs default to
+  ``--estimated-files 5 --cross-module 1 --ambiguity-level 1 --risk-level 1``
+  (complexity score 4 -> ``lite_swarm``).
+- ``run`` executes stage 3 with the no-op WorkerFn seam (plug a real seam
+  via the Python API); ``verify`` likewise uses the no-op VerifierFn.
+- ``init-agents --target`` defaults to ``auto`` (detect from env/config
+  markers; see :mod:`visceral.bootstrap`).
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
+import json
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 from visceral import __version__
+from visceral.errors import EXIT_CODE_INTERNAL, VisceralError
+from visceral.paths import VisceralPathError, resolve_coordination_root
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from visceral.planner import TaskSpec
+
+#: ``init-agents --target`` choices (drift-guarded against bootstrap.HARNESSES).
+INIT_AGENTS_TARGETS: tuple[str, ...] = (
+    "auto",
+    "claude-code",
+    "codex",
+    "cursor",
+    "mistral-vibe",
+    "antigravity",
+    "opencode",
+)
+
+#: ``checkpoint --status`` choices (drift-guarded against orchestrator.TASK_STATUSES).
+CHECKPOINT_STATUSES: tuple[str, ...] = (
+    "pending",
+    "claimed",
+    "completed",
+    "failed",
+    "skipped",
+    "verified",
+)
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Run the ``visceral`` command and return the exit code."""
-    parser = argparse.ArgumentParser(prog="visceral")
+def _build_parser() -> argparse.ArgumentParser:
+    """Build the argument parser (stdlib-only; no heavy imports)."""
+    parser = argparse.ArgumentParser(
+        prog="visceral",
+        description=(
+            "Zero-daemon multi-harness subagent swarm orchestrator with "
+            "sqlite3 coordination under .visceral/."
+        ),
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    parser.parse_args(argv)
+    subparsers = parser.add_subparsers(dest="command")
+
+    def add_root_and_json(sub: argparse.ArgumentParser, json_flag: bool = True) -> None:
+        sub.add_argument(
+            "--root",
+            default=None,
+            help="coordination root (default: resolved from cwd; never the home)",
+        )
+        if json_flag:
+            sub.add_argument("--json", action="store_true", help="emit the result as JSON")
+
+    doctor = subparsers.add_parser("doctor", help="run offline environment checks")
+    add_root_and_json(doctor)
+
+    status = subparsers.add_parser("status", help="read-only run/task/lease summary")
+    status.add_argument("--run-id", default=None, help="filter to one run")
+    add_root_and_json(status)
+
+    init_agents = subparsers.add_parser(
+        "init-agents", help="materialize least-privilege subagent files per harness"
+    )
+    init_agents.add_argument(
+        "--target",
+        choices=list(INIT_AGENTS_TARGETS),
+        default="auto",
+        help="harness target (default: auto-detect from env/config markers)",
+    )
+    add_root_and_json(init_agents)
+
+    unlock_stale = subparsers.add_parser(
+        "unlock-stale", help="reap expired leases and report the count"
+    )
+    add_root_and_json(unlock_stale)
+
+    recon = subparsers.add_parser("recon", help="stage 1: scan the workspace, record findings")
+    recon.add_argument("--run-id", required=True)
+    recon.add_argument(
+        "--pattern",
+        action="append",
+        default=None,
+        metavar="GLOB",
+        help="restrict the scan to matching repo-relative globs (repeatable)",
+    )
+    add_root_and_json(recon)
+
+    plan = subparsers.add_parser("plan", help="stage 2: triage, create and finalize a plan")
+    plan.add_argument("--run-id", required=True)
+    plan.add_argument(
+        "--task",
+        action="append",
+        default=None,
+        metavar="JSON",
+        help="one task spec as a JSON object (repeatable)",
+    )
+    plan.add_argument("--tasks-file", default=None, help="JSON file with a list of task specs")
+    plan.add_argument("--estimated-files", type=int, default=5)
+    plan.add_argument("--cross-module", type=int, default=1)
+    plan.add_argument("--ambiguity-level", type=int, default=1)
+    plan.add_argument("--risk-level", type=int, default=1)
+    add_root_and_json(plan)
+
+    run = subparsers.add_parser("run", help="stage 3: execute waves with the worker seam")
+    run.add_argument("--run-id", required=True)
+    run.add_argument("--holder-prefix", default="worker")
+    add_root_and_json(run)
+
+    claim = subparsers.add_parser("claim", help="stage 3: lease a task's patterns")
+    claim.add_argument("--run-id", required=True)
+    claim.add_argument("--task-id", required=True)
+    claim.add_argument("--holder", required=True)
+    claim.add_argument("--ttl-seconds", type=float, default=300.0)
+    add_root_and_json(claim)
+
+    checkpoint = subparsers.add_parser(
+        "checkpoint", help="stage 3: record a task status transition"
+    )
+    checkpoint.add_argument("--run-id", required=True)
+    checkpoint.add_argument("--task-id", required=True)
+    checkpoint.add_argument("--status", required=True, choices=list(CHECKPOINT_STATUSES))
+    checkpoint.add_argument("--summary", default="")
+    add_root_and_json(checkpoint)
+
+    verify = subparsers.add_parser("verify", help="stage 4: verify completed tasks")
+    verify.add_argument("--run-id", required=True)
+    verify.add_argument("--verifier-id", default="visceral-verifier")
+    add_root_and_json(verify)
+
+    learn = subparsers.add_parser("learn", help="stage 4: record outcome-derived learnings")
+    learn.add_argument("--run-id", required=True)
+    learn.add_argument("--export", action="store_true", help="also export learnings.jsonl")
+    add_root_and_json(learn)
+
+    return parser
+
+
+def _resolve_root(root_arg: str | None) -> Path:
+    """The coordination root: explicit --root, else resolved from the cwd."""
+    if root_arg is not None:
+        return Path(root_arg).expanduser().resolve()
+    return resolve_coordination_root(Path.cwd())
+
+
+def _emit_json(payload: object) -> None:
+    """Print a structured payload (pydantic model, dataclass, or dict)."""
+    if hasattr(payload, "model_dump"):
+        data = payload.model_dump(mode="json")
+    elif dataclasses.is_dataclass(payload) and not isinstance(payload, type):
+        data = dataclasses.asdict(payload)
+    else:
+        data = payload
+    print(json.dumps(data, indent=2, ensure_ascii=False))
+
+
+def _format_validation_error(exc: Exception) -> str:
+    """Compact one-line summary of a pydantic ValidationError."""
+    parts = []
+    for error in exc.errors():  # type: ignore[attr-defined]
+        location = ".".join(str(part) for part in error["loc"])
+        parts.append(f"{location}: {error['msg']}")
+    return "; ".join(parts)
+
+
+def _parse_tasks(args: argparse.Namespace) -> list[TaskSpec]:
+    """Parse --task/--tasks-file into validated TaskSpec models (lazy imports)."""
+    from pydantic import ValidationError
+
+    from visceral.planner import TaskSpec
+
+    raw: list[object] = []
+    for text in args.task or []:
+        try:
+            raw.append(json.loads(text))
+        except json.JSONDecodeError as exc:
+            raise VisceralError.plan_invalid(f"--task is not valid JSON: {exc}") from exc
+    if args.tasks_file is not None:
+        try:
+            data = json.loads(Path(args.tasks_file).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise VisceralError.plan_invalid(f"--tasks-file unreadable: {exc}") from exc
+        if not isinstance(data, list):
+            raise VisceralError.plan_invalid(
+                "--tasks-file must contain a JSON list of task objects"
+            )
+        raw.extend(data)
+    tasks: list[TaskSpec] = []
+    for item in raw:
+        try:
+            tasks.append(TaskSpec.model_validate(item))
+        except ValidationError as exc:
+            raise VisceralError.plan_invalid(
+                f"invalid task spec: {_format_validation_error(exc)}"
+            ) from exc
+    if not tasks:
+        raise VisceralError.plan_invalid(
+            "no tasks given: pass --task '<json>' or --tasks-file <path>"
+        )
+    return tasks
+
+
+# --- command implementations (heavy imports live INSIDE these) ------------------------
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    from visceral.doctor import report_summary, run_doctor
+
+    root = Path(args.root).expanduser().resolve() if args.root else None
+    report = run_doctor(root=root)
+    if args.json:
+        _emit_json(report)
+    else:
+        print(report_summary(report))
+    if not report.healthy:
+        failing = [check.name for check in report.checks if not check.ok]
+        error = VisceralError.doctor_failed(
+            f"doctor found {len(failing)} failing check(s): {', '.join(failing)}"
+        )
+        print(f"error [{error.code}] {error.message}", file=sys.stderr)
+        print(f"remediation: {error.remediation}", file=sys.stderr)
+        return error.exit_code
     return 0
 
 
+def _cmd_status(args: argparse.Namespace) -> int:
+    from visceral.orchestrator import status
+
+    report = status(_resolve_root(args.root), run_id=args.run_id)
+    if args.json:
+        _emit_json(report)
+        return 0
+    print(f"root: {report.root}")
+    for run in report.runs:
+        print(f"run {run.run_id}: mode={run.mode} status={run.status}")
+        for task in run.tasks:
+            assignee = f" assignee={task.assignee}" if task.assignee else ""
+            print(f"  wave {task.wave} {task.task_id}: {task.status}{assignee}")
+    for lease in report.leases:
+        print(f"lease {lease.path_pattern} held by {lease.holder} until {lease.expires_at}")
+    print(f"verifications: {report.verifications}")
+    return 0
+
+
+def _cmd_init_agents(args: argparse.Namespace) -> int:
+    from visceral.bootstrap import init_agents
+
+    result = init_agents(_resolve_root(args.root), target=args.target)
+    if args.json:
+        _emit_json(result)
+        return 0
+    for written in result.files:
+        print(f"{written.status}: {written.path}")
+    print(f"targets: {', '.join(result.targets)}")
+    return 0
+
+
+def _cmd_unlock_stale(args: argparse.Namespace) -> int:
+    from visceral.orchestrator import reap_stale_leases
+
+    root = _resolve_root(args.root)
+    reaped = reap_stale_leases(root)
+    if args.json:
+        _emit_json({"root": str(root), "reaped": reaped})
+    else:
+        print(f"reaped {reaped} expired lease(s)")
+    return 0
+
+
+def _cmd_recon(args: argparse.Namespace) -> int:
+    from visceral.orchestrator import recon
+
+    summary = recon(_resolve_root(args.root), run_id=args.run_id, patterns=args.pattern)
+    if args.json:
+        _emit_json(summary)
+    else:
+        print(
+            f"recon {summary.run_id}: {summary.files_scanned} files scanned, "
+            f"{summary.findings_recorded} findings recorded"
+        )
+    return 0
+
+
+def _cmd_plan(args: argparse.Namespace) -> int:
+    from visceral.orchestrator import plan
+
+    tasks = _parse_tasks(args)
+    result = plan(
+        _resolve_root(args.root),
+        run_id=args.run_id,
+        tasks=tasks,
+        estimated_files=args.estimated_files,
+        cross_module=args.cross_module,
+        ambiguity_level=args.ambiguity_level,
+        risk_level=args.risk_level,
+    )
+    if args.json:
+        _emit_json(result)
+    else:
+        print(
+            f"plan {result.run_id}: mode={result.mode} score={result.score}/12 "
+            f"tasks={len(result.tasks)} file={result.plan_file}"
+        )
+    return 0
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    from visceral.orchestrator import noop_worker, run
+
+    summary = run(
+        _resolve_root(args.root),
+        run_id=args.run_id,
+        worker=noop_worker,
+        holder_prefix=args.holder_prefix,
+    )
+    if args.json:
+        _emit_json(summary)
+    else:
+        print(
+            f"run {summary.run_id}: executed={summary.executed} "
+            f"failed={summary.failed} skipped={summary.skipped}"
+        )
+    return 0
+
+
+def _cmd_claim(args: argparse.Namespace) -> int:
+    from visceral.orchestrator import claim
+
+    result = claim(
+        _resolve_root(args.root),
+        run_id=args.run_id,
+        task_id=args.task_id,
+        holder=args.holder,
+        ttl_seconds=args.ttl_seconds,
+    )
+    if args.json:
+        _emit_json(result)
+    else:
+        patterns = [lease.path_pattern for lease in result.leases]
+        print(f"claimed {result.task_id} by {result.holder}: leases={patterns}")
+    return 0
+
+
+def _cmd_checkpoint(args: argparse.Namespace) -> int:
+    from visceral.orchestrator import checkpoint
+
+    state = checkpoint(
+        _resolve_root(args.root),
+        run_id=args.run_id,
+        task_id=args.task_id,
+        status=args.status,
+        summary=args.summary,
+    )
+    if args.json:
+        _emit_json(state)
+    else:
+        print(f"task {state.task_id}: {state.status}")
+    return 0
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    from visceral.orchestrator import noop_verifier, verify
+
+    summary = verify(
+        _resolve_root(args.root),
+        run_id=args.run_id,
+        verifier=noop_verifier,
+        verifier_id=args.verifier_id,
+    )
+    if args.json:
+        _emit_json(summary)
+    else:
+        print(
+            f"verify {summary.run_id}: verified={summary.verified} "
+            f"failed={summary.failed} skipped={summary.skipped}"
+        )
+    return 0
+
+
+def _cmd_learn(args: argparse.Namespace) -> int:
+    from visceral.orchestrator import learn
+
+    summary = learn(_resolve_root(args.root), run_id=args.run_id, export=args.export)
+    if args.json:
+        _emit_json(summary)
+    else:
+        print(f"learn {summary.run_id}: recorded={summary.recorded} patterns={summary.patterns}")
+        if summary.export_path is not None:
+            print(f"exported: {summary.export_path}")
+    return 0
+
+
+_COMMANDS = {
+    "doctor": _cmd_doctor,
+    "status": _cmd_status,
+    "init-agents": _cmd_init_agents,
+    "unlock-stale": _cmd_unlock_stale,
+    "recon": _cmd_recon,
+    "plan": _cmd_plan,
+    "run": _cmd_run,
+    "claim": _cmd_claim,
+    "checkpoint": _cmd_checkpoint,
+    "verify": _cmd_verify,
+    "learn": _cmd_learn,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point; returns the process exit code."""
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if args.command is None:
+        parser.print_help(sys.stderr)
+        return 2
+    try:
+        return _COMMANDS[args.command](args)
+    except VisceralError as exc:
+        print(f"error [{exc.code}] {exc.message}", file=sys.stderr)
+        print(f"remediation: {exc.remediation}", file=sys.stderr)
+        return exc.exit_code
+    except VisceralPathError as exc:
+        print(f"error [{exc.code}] {exc.message}", file=sys.stderr)
+        return 2
+    except Exception as exc:  # top-level internal error boundary
+        print(f"internal error ({type(exc).__name__}): {exc}", file=sys.stderr)
+        return EXIT_CODE_INTERNAL
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

@@ -1,0 +1,143 @@
+schema_version = "1.0"
+
+[tool]
+name = "crucible"
+display_name = "Crucible"
+version = "0.1.0"
+short_description = "Zero-daemon deep-research blackboard, multi-provider evidence retrieval, A-RAG corpus, and sandboxed technique trial runner."
+description = "Zero-daemon deep-research blackboard, multi-provider evidence retrieval, A-RAG corpus, and sandboxed technique trial runner. Crucible coordinates deep-research sessions through a shared stdlib sqlite3 blackboard under .crucible/, with a DAG of research nodes, an atomic claim ledger with deterministic conflict scoring, a local A-RAG corpus, and sandboxed technique trials — no daemon, no required network service."
+license = "MIT"
+category = "Developer Tools"
+keywords = ["deep-research", "blackboard", "rag", "citations", "evidence", "sqlite", "trials"]
+homepage = "https://github.com/Vioxniv/vitools/tree/main/packages/crucible"
+repository = "https://github.com/Vioxniv/vitools"
+logo = "assets/logo.png"
+antigravity_logo = "assets/logo-antigravity.png"
+brand_color = "#B45309"
+suggested_prompts = [
+  "Run crucible_doctor to verify crucible readiness",
+  "Start a crucible session for the current research question",
+  "Log evidence claims and score aspect conflicts with Psi"
+]
+
+[author]
+name = "Vioxniv"
+url = "https://github.com/Vioxniv"
+
+[runtime]
+language = "python"
+requires_python = ">=3.12"
+package_name = "vitools-crucible"
+package_dir = "packages/crucible"
+launch_strategy = "uvx-git"
+git_repo = "https://github.com/Vioxniv/vitools.git"
+git_ref = "crucible-v0.1.0" # correction 20: per-tool tag <name>-v<version>
+
+# M1: optional extras are DECLARED now (pyproject [project.optional-dependencies]);
+# the find_spec guards that raise the exit-6 errors land in M3 (vectors) and
+# M4 (sandbox, otel). Size basis: INSTALLED size the extra adds, measured
+# 2026-12-28 on macOS arm64 as the du -sk delta between a fresh with-extra
+# venv and a fresh base venv (base delta vs an empty venv: 29.4 MiB, under
+# the ~65 MiB target). See docs/decisions.md (2026-12-28, Crucible M1).
+# NOTE: the schema's ExtraSpec accepts only name/purpose/
+# approximate_installed_size_mb (additionalProperties: false) — extras-level
+# permissions fields do not exist in schemas/vitool.schema.json, so every
+# network/secret/env declaration lives in the top-level [permissions] below.
+[runtime.extras.vectors]
+name = "Vector corpus (LanceDB + FastEmbed)"
+purpose = "Local A-RAG vector search over the session corpus (lancedb + ONNX-based fastembed, NO torch); without the extra, vector queries fail fast with CRUCIBLE_VECTORS_NOT_INSTALLED (exit 6) before any model download. Lands in M3."
+approximate_installed_size_mb = 462.9
+
+[runtime.extras.sandbox]
+name = "Sandboxed trial runners (E2B + Modal)"
+purpose = "Sandboxed technique trial execution against the corpus (e2b and modal providers); without the extra, trial requests fail fast with CRUCIBLE_SANDBOX_NOT_INSTALLED (exit 6). Lands in M4; requires network outbound to the provider APIs."
+approximate_installed_size_mb = 22.7
+
+[runtime.extras.otel]
+name = "OpenTelemetry tracing (OTLP)"
+purpose = "OpenTelemetry traces exported over OTLP HTTP to a user-configured OTEL_EXPORTER_OTLP_ENDPOINT; without the extra, tracing is a no-op. Lands in M4; requires network outbound to the configured collector."
+approximate_installed_size_mb = 7.4
+
+[entrypoints.cli]
+binary = "crucible"
+module = "crucible.cli:main"
+
+[entrypoints.mcp]
+server_name = "crucible"
+binary = "crucible-mcp"
+module = "crucible.mcp_server:main"
+transport = "stdio"
+startup_timeout_seconds = 60
+timeout_seconds = 600
+tools = [
+  "crucible_doctor",
+  "crucible_session",
+  "crucible_search",
+  "crucible_fetch",
+  "crucible_enrich",
+  "crucible_corpus",
+  "crucible_claim",
+  "crucible_trial",
+]
+
+[permissions]
+# Provider/collector hosts are declared here (top-level) because the
+# schema's extras carry no permissions fields. CRUCIBLE_SEARXNG_URL and
+# OTEL_EXPORTER_OTLP_ENDPOINT are user-configured hosts (env_optional below).
+network_outbound = [
+  "api.parallel.ai",
+  "api.exa.ai",
+  "api.search.brave.com",
+  "r.jina.ai",
+  "api.firecrawl.dev",
+  "api.semanticscholar.org",
+  "api.openalex.org",
+  "api.e2b.dev",
+  "api.modal.com",
+]
+filesystem_read = ["workspace", "tempdir"]
+filesystem_write = ["workspace", "tempdir"]
+executes_subprocesses = [] # M4 adds the sandbox provider CLIs
+secrets_required = []
+secrets_optional = [
+  "PARALLEL_API_KEY",
+  "EXA_API_KEY",
+  "BRAVE_API_KEY",
+  "JINA_API_KEY",
+  "FIRECRAWL_API_KEY",
+  "SEMANTIC_SCHOLAR_API_KEY",
+  "OPENALEX_API_KEY",
+  "E2B_API_KEY",
+  "MODAL_TOKEN_ID",
+  "MODAL_TOKEN_SECRET",
+  "OTEL_EXPORTER_OTLP_HEADERS",
+]
+env_optional = ["CRUCIBLE_ROOT", "CRUCIBLE_SEARXNG_URL", "OTEL_EXPORTER_OTLP_ENDPOINT"]
+untrusted_output = true
+capabilities = ["Read", "Write"]
+
+[[skills]]
+name = "crucible"
+path = "skills/crucible"
+role = "tool-usage"
+
+[[skills]]
+name = "crucible-orchestrator"
+path = "skills/crucible-orchestrator"
+role = "domain-workflow"
+
+[[skills]]
+name = "crucible-worker"
+path = "skills/crucible-worker"
+role = "domain-workflow"
+
+[[skills]]
+name = "crucible-trial"
+path = "skills/crucible-trial"
+role = "domain-workflow"
+
+[adapters]
+targets = [
+  "claude-code", "codex", "cursor", "mistral-vibe",
+  "antigravity", "opencode", "agent-plugins", "skills-sh",
+]

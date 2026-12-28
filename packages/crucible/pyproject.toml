@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vitools-crucible"
+version = "0.1.0"
+description = "Zero-daemon deep-research blackboard, multi-provider evidence retrieval, A-RAG corpus, and sandboxed technique trial runner."
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+    "mcp>=2.2.0,<3.0.0",
+    "pydantic>=2.9.0,<3.0.0",
+    "pyyaml>=6.0.2,<7.0.0",
+    "httpx>=0.27.0,<1.0.0",
+]
+
+# Standalone isolation: ZERO [tool.uv.sources] workspace entries — every
+# dependency below is PyPI-resolvable with explicit lower AND upper bounds
+# (uvx-git installs resolve from the tagged snapshot, not the workspace
+# lockfile; see docs/security.md). Optional extras are declared now; the
+# find_spec guards that raise the exit-6 errors come in M3 (vectors) and
+# M4 (sandbox, otel).
+[project.optional-dependencies]
+vectors = [
+    "lancedb>=0.14.0,<1.0.0",
+    "fastembed>=0.4.0,<1.0.0",
+]
+sandbox = [
+    "e2b>=1.0.0,<2.0.0",
+    "modal>=0.64.0,<1.0.0",
+]
+otel = [
+    "opentelemetry-api>=1.30.0,<2.0.0",
+    "opentelemetry-sdk>=1.30.0,<2.0.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.30.0,<2.0.0",
+]
+
+[project.scripts]
+crucible = "crucible.cli:main"
+crucible-mcp = "crucible.mcp_server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/crucible"]

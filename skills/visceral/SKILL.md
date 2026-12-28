@@ -138,18 +138,23 @@ visceral --version
 
 ## Lease semantics
 
-- A claim acquires one lease per task pattern (`--ttl-seconds`, default
-  300) inside one atomic `BEGIN IMMEDIATE` transaction.
+- A claim is ONE atomic `BEGIN IMMEDIATE` transaction (`--ttl-seconds`,
+  default 300): it acquires one lease per task pattern, flips the task
+  `pending` -> `claimed`, and records the `task_claimed` event — all
+  commit together or not at all. A concurrent re-plan (itself one write
+  transaction) can only land entirely before or entirely after a claim,
+  never in between.
 - Overlap is decided by segment-aware `patterns_overlap`: `*` matches
   within one path segment, `**` matches across directories (zero or more
   whole segments). Both patterns are NFKC+casefold folded before comparison,
   and the check is conservative — it may report overlap for patterns that
   are disjoint on a case-sensitive filesystem, never the reverse.
 - Concurrent claims over overlapping patterns serialize with exactly one
-  winner; losers receive `VISCERAL_LEASE_CONFLICT` (exit 4) and any patterns
-  already acquired for the losing claim are released (compensation). A
-  claim also requires a `pending` task; a lost status race releases the
-  just-acquired leases and raises `VISCERAL_TASK_STATE`.
+  winner; losers receive `VISCERAL_LEASE_CONFLICT` (exit 4) — the failed
+  claim's transaction rolls back, so any patterns it already acquired are
+  released with it (no leftovers). A claim also requires a `pending`
+  task; claiming a non-pending task raises `VISCERAL_TASK_STATE` before
+  any lease is written.
 - A task's own patterns never conflict with each other: the overlap check
   excludes leases held by the same `(run_id, task_id, holder)`, so
   self-overlapping patterns (e.g. `src/**` plus `src/auth/login.py`) claim

@@ -135,15 +135,19 @@ All diagnostics go to stderr; `--json` payloads go to stdout.
 
 **Behavior (exact)**
 
-- Claim acquires one lease per pattern atomically; an overlapping active
-  lease held by a different task/holder raises `VISCERAL_LEASE_CONFLICT`
-  (exit 4) and releases any patterns already acquired for that claim
-  (compensation). A task's own self-overlapping patterns never conflict
+- Claim is one atomic `BEGIN IMMEDIATE` transaction: one lease per
+  pattern, the conditional `pending -> claimed` status update
+  (rowcount-checked), and the `task_claimed` event all commit together
+  or not at all. An overlapping active lease held by a different
+  task/holder raises `VISCERAL_LEASE_CONFLICT` (exit 4); the rolled-back
+  transaction releases any patterns already acquired for that claim (no
+  leftovers). A task's own self-overlapping patterns never conflict
   with each other (same `run_id`+`task_id`+`holder` is excluded from the
-  overlap check). The status update is
-  conditional (`pending -> claimed`, rowcount-checked) so concurrent claims
-  serialize with exactly one winner; a lost race releases the leases and
-  raises `VISCERAL_TASK_STATE` (exit 3).
+  overlap check). Concurrent claims serialize at `BEGIN IMMEDIATE` with
+  exactly one winner; a claim on a non-`pending` task raises
+  `VISCERAL_TASK_STATE` (exit 3) before any lease is written. A
+  concurrent re-plan (itself one write transaction) can only land
+  entirely before or entirely after a claim — never in between.
 - Checkpoint validates transitions against the graph: `pending -> skipped`;
   `pending -> claimed` only via claim; `claimed -> completed`/`failed`;
   `completed -> verified`; terminal statuses (`completed`, `failed`,

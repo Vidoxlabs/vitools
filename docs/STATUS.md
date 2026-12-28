@@ -1,10 +1,10 @@
 # ViTools build status
 
-Last updated: 2026-12-28 (Visceral WO-V3b; CI green on draft PR #6; Round 2 M6 status below unchanged)
+Last updated: 2026-12-28 (Visceral WO-V3c; CI green on draft PR #6; Round 2 M6 status below unchanged)
 Current branch: `build/foundation` (round-1 head `9d17246` at round-2 start; round-2 milestone work lands on worktree branches such as `r2/m1-findings`, merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
-## Visceral tool (WO-V0..WO-V3b, branch `feat/visceral` — draft PR #6)
+## Visceral tool (WO-V0..WO-V3c, branch `feat/visceral` — draft PR #6)
 
 `packages/visceral` — **Visceral**: a zero-daemon multi-harness subagent swarm
 orchestrator with sqlite3 coordination. It coordinates fleets of harness
@@ -14,8 +14,8 @@ with file-pattern leases, wave plans, checkpoints, verification, and learnings
 stdio MCP server (8 tools: `visceral_doctor`, `visceral_run`, `visceral_recon`,
 `visceral_plan`, `visceral_claim`, `visceral_checkpoint`, `visceral_verify`,
 `visceral_learn`) plus two skills (`visceral`, `visceral-verify`).
-Test count: **289** visceral tests (838 workspace-wide = 320 vitools-core +
-229 yt-md + 289 visceral).
+Test count: **291** visceral tests (840 workspace-wide = 320 vitools-core +
+229 yt-md + 291 visceral).
 
 **CI status (2026-12-28):** the round began LOCAL-ONLY per owner decision,
 then was pushed for verification as draft PR #6
@@ -40,6 +40,7 @@ docs/decisions.md (WO-V3b entry).
 | WO-V3 final monorepo wiring | `d296390`..`6d5479b` + docs commit | local gate green; **CI not run (local-only)** | mypy strict override + ci.yml mypy/pytest steps for visceral; no-arg release dry-run now rehearses EVERY tool manifest (per-tool out-dirs); full gate green (817 tests), `vitools check` 7/7, concurrency suites 10x green; release dry-run evidence for both tools |
 | CI fix: Windows replace-denial | `9411193` | **CI green** (runs 52208495502 + 52208489398, all 7 jobs, 3 OSes) | exclusive-create `.gitignore` (`open "x"` + content verify) + bounded `os.replace` retry in `write_file_atomic`; 4 regression tests simulate the Windows denial deterministically on every OS |
 | WO-V3b automated-review findings (4, all verified real) | `7b7e01a`..`67af718` | local gate green (838 tests); CI observed after push | self-overlap claim exclusion in `_find_conflicts` (same run/task/holder); re-plan deletes the run's leases+verifications (events kept); `.visceral` added to BLOCKED_FOLDER_NAMES (literal + drift-guard test, lazy-import safe); `_ensure_gitignore` returns on FileExistsError (operator edits respected, no stall/overwrite); skill docs updated + re-vendored |
+| WO-V3c automated-review finding 5 (verified real) | `e39e962`..`075ce64` + docs commit | local gate green (840 tests); **CI not run (local-only)** | claim is now ONE atomic `BEGIN IMMEDIATE` transaction (all pattern leases + pending->claimed update + event) via new `leases.acquire_lease_in_transaction` helper — a concurrent re-plan can no longer tear claim into claimed-without-leases (torn state reproduced by a deterministic interleaving test before the fix); rollback is the compensation; same-hazard search of run/checkpoint/verify/learn/recon/plan found no other instance (documented in decisions.md); skill docs updated + re-vendored |
 
 Gate evidence (WO-V3 + WO-V3b head `67af718`, 2026-12-28, macOS arm64): `uv lock --check` +
 `uv sync --all-packages` exit 0; `ruff check` + `ruff format --check` clean;
@@ -56,6 +57,15 @@ now covers BOTH `visceral-v0.1.0` and `yt-md-v0.1.0` (per-tool `dist/<tool>/`
 dirs). Refusal spot-check `visceral-v9.9.9` exits 1 (version mismatch). Both
 workflow files parse as valid YAML. Full detail in docs/decisions.md
 (2026-12-28 Visceral WO-V3 entry).
+
+Gate evidence (WO-V3c head, 2026-12-28, macOS arm64, local-only): full gate
+green — `uv lock --check` + `uv sync --all-packages` exit 0; `ruff check` +
+`ruff format --check` clean; `mypy --strict packages/visceral/src` clean;
+combined `pytest packages/visceral packages/vitools-core packages/yt-md` 840
+passed; `vitools sync` x2 idempotent; `validate --strict --check-drift` 0
+errors / 0 warnings; `vitools check` green; both concurrency suites 10/10
+green (now including the two WO-V3c claim-vs-re-plan interleaving tests).
+Full detail in docs/decisions.md (2026-12-28 Visceral WO-V3c entry).
 
 ## Environment (recorded 2026-12-26)
 

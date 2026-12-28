@@ -138,3 +138,68 @@ def test_vectors_install_command_stays_in_sync_with_vitool_manifest() -> None:
     assert manifest["entrypoints"]["mcp"]["binary"] in command
     assert "vectors" in runtime["extras"]
     assert f"{runtime['package_name']}[vectors]" in command
+
+
+# --- M4 codes (sandboxed trial runner, otel tracing, evaluator) ---
+
+
+def test_m4_error_codes_map_to_exit_codes() -> None:
+    """The M4 codes follow the taxonomy: usage=2, blocked=3, prerequisite=6."""
+    assert ERROR_EXIT_CODES["CRUCIBLE_TRIAL_INVALID"] == 2
+    assert ERROR_EXIT_CODES["CRUCIBLE_SANDBOX_TIMEOUT"] == 3
+    assert ERROR_EXIT_CODES["CRUCIBLE_REPRODUCTION_FAILED"] == 3
+    assert ERROR_EXIT_CODES["CRUCIBLE_EVAL_INVALID"] == 2
+
+
+def test_m4_convenience_constructors() -> None:
+    assert CrucibleError.trial_invalid("bad items file").code == "CRUCIBLE_TRIAL_INVALID"
+    assert CrucibleError.trial_invalid("x").exit_code == 2
+    assert CrucibleError.sandbox_timeout("hang").code == "CRUCIBLE_SANDBOX_TIMEOUT"
+    assert CrucibleError.sandbox_timeout("x").exit_code == 3
+    assert CrucibleError.reproduction_failed("build broke").code == "CRUCIBLE_REPRODUCTION_FAILED"
+    assert CrucibleError.reproduction_failed("x").exit_code == 3
+    assert CrucibleError.eval_invalid("pass_without=1.0").code == "CRUCIBLE_EVAL_INVALID"
+    assert CrucibleError.eval_invalid("x").exit_code == 2
+
+
+def test_m4_remediations_present_and_key_sets_equal() -> None:
+    """Drift guard: every M4 code has a remediation; key sets stay equal."""
+    for code in (
+        "CRUCIBLE_TRIAL_INVALID",
+        "CRUCIBLE_SANDBOX_TIMEOUT",
+        "CRUCIBLE_REPRODUCTION_FAILED",
+        "CRUCIBLE_EVAL_INVALID",
+    ):
+        assert DEFAULT_REMEDIATIONS[code], code
+    assert set(DEFAULT_REMEDIATIONS) == set(ERROR_EXIT_CODES)
+
+
+def test_sandbox_remediation_names_the_exact_install_command() -> None:
+    """M4: the remediation names the uvx [sandbox] direct-reference form."""
+    from crucible.errors import SANDBOX_EXTRA_INSTALL_COMMAND
+
+    remediation = DEFAULT_REMEDIATIONS["CRUCIBLE_SANDBOX_NOT_INSTALLED"]
+    assert SANDBOX_EXTRA_INSTALL_COMMAND in remediation
+    assert 'uvx --from "vitools-crucible[sandbox] @ git+' in SANDBOX_EXTRA_INSTALL_COMMAND
+    assert "#subdirectory=packages/crucible" in SANDBOX_EXTRA_INSTALL_COMMAND
+
+
+def test_sandbox_install_command_stays_in_sync_with_vitool_manifest() -> None:
+    """The remediation's package/ref/subdirectory/binary must match vitool.toml."""
+    import tomllib
+    from pathlib import Path
+
+    from crucible.errors import SANDBOX_EXTRA_INSTALL_COMMAND
+
+    repo_root = Path(__file__).resolve().parents[3]
+    manifest = tomllib.loads(
+        (repo_root / "packages" / "crucible" / "vitool.toml").read_text(encoding="utf-8")
+    )
+    runtime = manifest["runtime"]
+    command = SANDBOX_EXTRA_INSTALL_COMMAND
+    assert runtime["package_name"] in command
+    assert runtime["git_ref"] in command
+    assert runtime["package_dir"] in command
+    assert manifest["entrypoints"]["mcp"]["binary"] in command
+    assert "sandbox" in runtime["extras"]
+    assert f"{runtime['package_name']}[sandbox]" in command

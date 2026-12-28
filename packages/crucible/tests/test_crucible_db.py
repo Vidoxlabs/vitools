@@ -88,10 +88,10 @@ def test_connect_at_creates_all_tables_and_stamps_version(tmp_path: Path) -> Non
 
 
 def test_schema_version_and_migrations_pattern() -> None:
-    """user_version + MIGRATIONS pattern; v3 (M3) adds the corpus tables."""
-    assert db.SCHEMA_VERSION == 3
+    """user_version + MIGRATIONS pattern; v4 (M4) adds the trial tables."""
+    assert db.SCHEMA_VERSION == 4
     assert isinstance(db.MIGRATIONS, dict)
-    assert set(db.MIGRATIONS) == {1, 2}
+    assert set(db.MIGRATIONS) == {1, 2, 3}
     joined_v2 = " ".join(db.MIGRATIONS[1])
     assert "search_queries" in joined_v2
     assert "fetch_attempts" in joined_v2
@@ -99,10 +99,13 @@ def test_schema_version_and_migrations_pattern() -> None:
     assert "corpus_chunks" in joined_v3
     assert "fts5" in joined_v3
     assert "token_count" in joined_v3
+    joined_v4 = " ".join(db.MIGRATIONS[3])
+    assert "trial_nodes" in joined_v4
+    assert "trial_events" in joined_v4
 
 
 def test_migration_v2_to_v3_adds_corpus_tables_and_preserves_rows(tmp_path: Path) -> None:
-    """A genuine v2 database walks MIGRATIONS[2]; existing rows survive.
+    """A genuine v2 database walks MIGRATIONS[2] (+ later steps); rows survive.
 
     Builds the v2 shape by hand (read_chunks WITHOUT token_count, no corpus
     tables), stamps user_version=2, then connects: the migration must add
@@ -153,7 +156,7 @@ def test_migration_v2_to_v3_adds_corpus_tables_and_preserves_rows(tmp_path: Path
     again = db.connect_at(path)
     try:
         version = again.execute("PRAGMA user_version").fetchone()[0]
-        assert int(version) == 3
+        assert int(version) == db.SCHEMA_VERSION
         names = {
             str(row[0])
             for row in again.execute(
@@ -181,14 +184,14 @@ def test_migration_v2_to_v3_adds_corpus_tables_and_preserves_rows(tmp_path: Path
     # Reconnect is a no-op (idempotent): same version, rows intact.
     third = db.connect_at(path)
     try:
-        assert int(third.execute("PRAGMA user_version").fetchone()[0]) == 3
+        assert int(third.execute("PRAGMA user_version").fetchone()[0]) == db.SCHEMA_VERSION
         assert third.execute("SELECT COUNT(*) FROM read_chunks").fetchone()[0] == 1
     finally:
         third.close()
 
 
 def test_migration_v1_to_v3_walks_both_steps(tmp_path: Path) -> None:
-    """A hand-built v1 database walks MIGRATIONS[1] then [2] at connect.
+    """A hand-built v1 database walks MIGRATIONS[1] then [2] (+ later) at connect.
 
     The v1 shape is built by hand (no M2/M3 tables, read_chunks WITHOUT
     token_count) because rewinding a fresh v3 database by dropping columns
@@ -230,7 +233,7 @@ def test_migration_v1_to_v3_walks_both_steps(tmp_path: Path) -> None:
     again = db.connect_at(path)
     try:
         version = again.execute("PRAGMA user_version").fetchone()[0]
-        assert int(version) == 3
+        assert int(version) == db.SCHEMA_VERSION
         names = {
             str(row[0])
             for row in again.execute(
@@ -488,5 +491,125 @@ def test_read_chunks_token_count_column_defaults_zero(tmp_path: Path) -> None:
             )
         row = conn.execute("SELECT token_count FROM read_chunks WHERE chunk_id = 'rc1'").fetchone()
         assert int(row[0]) == 0
+    finally:
+        conn.close()
+
+
+# --- M4: schema v4 (trial_nodes BFTS tree state + trial_events transitions) ---
+
+
+def test_schema_version_and_migrations_pattern_m4() -> None:
+    """user_version + MIGRATIONS pattern; v4 (M4) adds the trial tables."""
+    assert db.SCHEMA_VERSION == 4
+    assert set(db.MIGRATIONS) == {1, 2, 3}
+    joined_v4 = " ".join(db.MIGRATIONS[3])
+    assert "trial_nodes" in joined_v4
+    assert "trial_events" in joined_v4
+
+
+def test_migration_v3_to_v4_adds_trial_tables_and_preserves_rows(tmp_path: Path) -> None:
+    """A genuine v3 database walks MIGRATIONS[3]; existing rows survive.
+
+    Builds the v3 shape by hand (all M1-M3 tables, NO trial_nodes /
+    trial_events), stamps user_version=3, then connects: the migration must
+    add trial_nodes + trial_events (+ indexes), keep every pre-existing row
+    (including trials rows), and be idempotent on reconnect.
+    """
+    path = tmp_path / "state.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE sessions (session_id TEXT PRIMARY KEY, root TEXT NOT NULL, "
+        "objective TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'active', "
+        "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
+        "meta_json TEXT NOT NULL DEFAULT '{}')"
+    )
+    conn.execute(
+        "CREATE TABLE trials (trial_id TEXT PRIMARY KEY, "
+        "session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE, "
+        "node_id TEXT, technique TEXT NOT NULL, "
+        "sandbox_provider TEXT NOT NULL DEFAULT '', "
+        "status TEXT NOT NULL DEFAULT 'pending', "
+        "config_json TEXT NOT NULL DEFAULT '{}', "
+        "result_json TEXT NOT NULL DEFAULT '{}', "
+        "created_at TEXT NOT NULL, finished_at TEXT)"
+    )
+    conn.execute(
+        "INSERT INTO sessions (session_id, root, created_at, updated_at) "
+        "VALUES ('s1', '/root', 't0', 't0')"
+    )
+    conn.execute(
+        "INSERT INTO trials (trial_id, session_id, technique, status, created_at) "
+        "VALUES ('tr1', 's1', 'exec-script', 'pending', 't0')"
+    )
+    conn.execute("PRAGMA user_version = 3")
+    conn.commit()
+    conn.close()
+
+    again = db.connect_at(path)
+    try:
+        version = again.execute("PRAGMA user_version").fetchone()[0]
+        assert int(version) == 4
+        names = {
+            str(row[0])
+            for row in again.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('table', 'index')"
+            ).fetchall()
+        }
+        assert "trial_nodes" in names
+        assert "trial_events" in names
+        node_cols = {str(row[1]) for row in again.execute("PRAGMA table_info(trial_nodes)")}
+        assert {
+            "node_id",
+            "trial_id",
+            "session_id",
+            "parent_id",
+            "stage",
+            "status",
+            "metrics_json",
+            "debug_depth",
+            "created_at",
+            "updated_at",
+        } <= node_cols
+        event_cols = {str(row[1]) for row in again.execute("PRAGMA table_info(trial_events)")}
+        assert {
+            "event_id",
+            "trial_id",
+            "session_id",
+            "from_status",
+            "to_status",
+            "detail_json",
+            "created_at",
+        } <= event_cols
+        # Every pre-existing row survived the migration.
+        assert again.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1
+        row = again.execute(
+            "SELECT trial_id, technique, status FROM trials WHERE trial_id = 'tr1'"
+        ).fetchone()
+        assert row is not None
+        assert (str(row[0]), str(row[1]), str(row[2])) == ("tr1", "exec-script", "pending")
+    finally:
+        again.close()
+    # Reconnect is a no-op (idempotent): same version, rows intact.
+    third = db.connect_at(path)
+    try:
+        assert int(third.execute("PRAGMA user_version").fetchone()[0]) == 4
+        assert third.execute("SELECT COUNT(*) FROM trials").fetchone()[0] == 1
+    finally:
+        third.close()
+
+
+def test_fresh_database_has_trial_tables(tmp_path: Path) -> None:
+    """A fresh v4 database creates trial_nodes + trial_events directly."""
+    conn = db.connect_at(tmp_path / "state.db")
+    try:
+        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 4
+        names = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        assert "trial_nodes" in names
+        assert "trial_events" in names
     finally:
         conn.close()

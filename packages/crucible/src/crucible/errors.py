@@ -5,10 +5,11 @@ that maps deterministically to a CLI exit code and to an MCP ``ToolError``.
 The taxonomy mirrors the visceral/yt-md errors.py conventions:
 
 Exit codes: 0 success, 1 unexpected internal error, 2 usage-class input
-errors (unsafe paths, invalid session/claim input, duplicate queries, bad
-URLs/seeds/notes), 3 domain blocked state (a milestone-gated capability not
-yet implemented, or a retrieval blocked by external conditions — an upstream
-provider failure or an exhausted fetch waterfall), 4 conflict (a claim or
+errors (unsafe paths, invalid session/claim/trial/eval input, duplicate
+queries, bad URLs/seeds/notes), 3 domain blocked state (a milestone-gated
+capability not yet implemented, a retrieval blocked by external conditions
+— an upstream provider failure or an exhausted fetch waterfall — or an M4
+sandbox timeout / failed clean-room reproduction), 4 conflict (a claim or
 aspect contest that fails closed), 5 doctor failures (one or more offline
 environment checks failed), 6 missing optional prerequisite (the ``vectors``
 or ``sandbox`` extra is not installed — M3/M4 — or a requested provider's
@@ -36,6 +37,16 @@ VECTORS_EXTRA_INSTALL_COMMAND = (
     '#subdirectory=packages/crucible" crucible-mcp'
 )
 
+#: The exact uvx install command for the [sandbox] extra (M4). Keep the
+#: package name, git ref, subdirectory, and MCP binary in sync with
+#: packages/crucible/vitool.toml (a test in tests/test_crucible_errors.py
+#: enforces this, mirroring the [vectors] command test).
+SANDBOX_EXTRA_INSTALL_COMMAND = (
+    'uvx --from "vitools-crucible[sandbox] @ '
+    "git+https://github.com/Vioxniv/vitools.git@crucible-v0.1.0"
+    '#subdirectory=packages/crucible" crucible-mcp'
+)
+
 #: Deterministic mapping of every error code to its CLI exit code.
 ERROR_EXIT_CODES: dict[str, int] = {
     "CRUCIBLE_PATH_UNSAFE": 2,
@@ -53,6 +64,11 @@ ERROR_EXIT_CODES: dict[str, int] = {
     "CRUCIBLE_DUPLICATE_QUERY": 2,
     "CRUCIBLE_INPUT_INVALID": 2,
     "CRUCIBLE_NOTE_INVALID": 2,
+    # M4 codes (sandboxed trial runner, otel tracing, Hake-gain evaluator).
+    "CRUCIBLE_TRIAL_INVALID": 2,
+    "CRUCIBLE_SANDBOX_TIMEOUT": 3,
+    "CRUCIBLE_REPRODUCTION_FAILED": 3,
+    "CRUCIBLE_EVAL_INVALID": 2,
 }
 
 #: Default remediation guidance per error code.
@@ -92,7 +108,9 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
     ),
     "CRUCIBLE_SANDBOX_NOT_INSTALLED": (
         "Install the sandbox extra (vitools-crucible[sandbox]: e2b or modal) "
-        "to run technique trials; the base install cannot execute trials."
+        "to run technique trials against a remote provider; the base install "
+        "runs trials only on the zero-dep local clean-env sandbox. Install "
+        "with: " + SANDBOX_EXTRA_INSTALL_COMMAND
     ),
     "CRUCIBLE_PROVIDER_NOT_CONFIGURED": (
         "Set the provider's credential environment variable (PARALLEL_API_KEY, "
@@ -128,6 +146,30 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
         "source_url, title, sha256; body hash must match) and, when present, "
         "a well-formed <note-stem>.timeline.json beside it. The error names "
         "the offending file."
+    ),
+    # M4 remediations.
+    "CRUCIBLE_TRIAL_INVALID": (
+        "Pass a valid trial input: an existing trial id, a readable items "
+        "file (JSON array or JSONL, 1-100 items), a script path inside the "
+        "session root, and stage transitions in order (no skipping)."
+    ),
+    "CRUCIBLE_SANDBOX_TIMEOUT": (
+        "The sandboxed child exceeded its wall-clock timeout and its whole "
+        "process tree was killed. Raise the timeout for legitimately long "
+        "running scripts, or fix the hang in the script under trial."
+    ),
+    "CRUCIBLE_REPRODUCTION_FAILED": (
+        "The clean-room reproduce.sh run failed; read the recorded "
+        "classification (author_ambiguity_or_missing_data vs "
+        "extraction_or_build_error) and the wrapped stdout/stderr artifact "
+        "to see whether the paper authors left data ambiguous or the "
+        "extraction/build produced broken code."
+    ),
+    "CRUCIBLE_EVAL_INVALID": (
+        "Pass well-formed evaluator input: hake-gain needs two result files "
+        "with disjoint-case pass rates where pass_without < 1.0 (g is "
+        "undefined at 1.0), and fact-check needs a report whose [claim:...] "
+        "citations resolve against the session ledger."
     ),
 }
 
@@ -242,6 +284,28 @@ class CrucibleError(Exception):
     def note_invalid(cls, message: str) -> CrucibleError:
         """A malformed yt-md note or timeline file (exit 2, M2)."""
         return cls.of("CRUCIBLE_NOTE_INVALID", message)
+
+    # M4 convenience constructors.
+
+    @classmethod
+    def trial_invalid(cls, message: str) -> CrucibleError:
+        """Invalid trial input or an out-of-order stage transition (exit 2, M4)."""
+        return cls.of("CRUCIBLE_TRIAL_INVALID", message)
+
+    @classmethod
+    def sandbox_timeout(cls, message: str) -> CrucibleError:
+        """A sandboxed child exceeded its wall-clock timeout (exit 3, M4)."""
+        return cls.of("CRUCIBLE_SANDBOX_TIMEOUT", message)
+
+    @classmethod
+    def reproduction_failed(cls, message: str) -> CrucibleError:
+        """The clean-room reproduction run failed (exit 3, M4)."""
+        return cls.of("CRUCIBLE_REPRODUCTION_FAILED", message)
+
+    @classmethod
+    def eval_invalid(cls, message: str) -> CrucibleError:
+        """Invalid evaluator input (hake-gain edge, malformed results; exit 2, M4)."""
+        return cls.of("CRUCIBLE_EVAL_INVALID", message)
 
 
 class MissingPrerequisiteError(CrucibleError):

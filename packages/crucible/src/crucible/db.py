@@ -68,7 +68,20 @@ on repo-root ``schemas/``):
   so per-agent accounting can SUM it without double-counting re-reads.
 - ``trials(trial_id PK, session_id FK CASCADE, node_id, technique,
   sandbox_provider, status, config_json, result_json, created_at,
-  finished_at)`` — sandboxed technique trial runs (M4 fills these).
+  finished_at)`` — sandboxed technique trial runs (M4 fills these; see
+  :mod:`crucible.trial`). ``technique`` is the trial kind
+  (``exec-script`` | ``replicate`` | ``bfts``), ``status`` the persisted
+  state-machine state, ``config_json``/``result_json`` the run's
+  parameters and structured summary.
+- ``trial_nodes(node_id PK, trial_id FK->trials CASCADE, session_id FK
+  CASCADE, parent_id, stage, status, metrics_json, debug_depth,
+  created_at, updated_at)`` — the BFTS best-first tree state (schema v4,
+  M4; see :mod:`crucible.trial`). ``parent_id`` is NULL for root drafts;
+  ``debug_depth`` counts tuning-stage debug generations below a node;
+  ``metrics_json`` holds the node's deterministic metric record.
+- ``trial_events(event_id PK, trial_id FK->trials CASCADE, session_id FK
+  CASCADE, from_status, to_status, detail_json, created_at)`` — every
+  validated trial stage transition, recorded in order (schema v4, M4).
 - ``compressions(compression_id PK, session_id FK CASCADE, node_id,
   conclusions, verified_provenance, pruned_dead_end_queries, created_at)``
   — RE-TRAC 3-facet trajectory compression: facet 1 conclusions, facet 2
@@ -122,7 +135,7 @@ DB_FILENAME = "state.db"
 GITIGNORE_FILENAME = ".gitignore"
 
 #: Current schema version, stored in ``PRAGMA user_version``.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 #: Incremental migrations keyed by the version being upgraded FROM. Each
 #: entry holds the statements that bring a database from version N to N+1;
@@ -132,7 +145,9 @@ SCHEMA_VERSION = 3
 #: (M2) adds the ``search_queries`` and ``fetch_attempts`` tables; v2->v3
 #: (M3) adds the A-RAG corpus tables (``corpus_chunks`` + the external-content
 #: FTS5 virtual table ``corpus_chunks_fts`` with its sync triggers) and the
-#: ``read_chunks.token_count`` column for Context Tracker token accounting.
+#: ``read_chunks.token_count`` column for Context Tracker token accounting;
+#: v3->v4 (M4) adds the sandboxed-trial tables (``trial_nodes`` for the BFTS
+#: tree state + ``trial_events`` for recorded stage transitions).
 MIGRATIONS: dict[int, tuple[str, ...]] = {
     1: (
         """CREATE TABLE IF NOT EXISTS search_queries (
@@ -190,6 +205,33 @@ MIGRATIONS: dict[int, tuple[str, ...]] = {
             INSERT INTO corpus_chunks_fts(rowid, text) VALUES (new.rowid, new.text);
         END""",
         """ALTER TABLE read_chunks ADD COLUMN token_count INTEGER NOT NULL DEFAULT 0""",
+    ),
+    3: (
+        """CREATE TABLE IF NOT EXISTS trial_nodes (
+            node_id TEXT PRIMARY KEY,
+            trial_id TEXT NOT NULL REFERENCES trials(trial_id) ON DELETE CASCADE,
+            session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+            parent_id TEXT,
+            stage TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            metrics_json TEXT NOT NULL DEFAULT '{}',
+            debug_depth INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""",
+        """CREATE INDEX IF NOT EXISTS trial_nodes_trial_idx
+            ON trial_nodes(trial_id, stage)""",
+        """CREATE TABLE IF NOT EXISTS trial_events (
+            event_id TEXT PRIMARY KEY,
+            trial_id TEXT NOT NULL REFERENCES trials(trial_id) ON DELETE CASCADE,
+            session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+            from_status TEXT NOT NULL DEFAULT '',
+            to_status TEXT NOT NULL,
+            detail_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL
+        )""",
+        """CREATE INDEX IF NOT EXISTS trial_events_trial_idx
+            ON trial_events(trial_id, created_at)""",
     ),
 }
 
@@ -315,6 +357,31 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         created_at TEXT NOT NULL,
         finished_at TEXT
     )""",
+    """CREATE TABLE IF NOT EXISTS trial_nodes (
+        node_id TEXT PRIMARY KEY,
+        trial_id TEXT NOT NULL REFERENCES trials(trial_id) ON DELETE CASCADE,
+        session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+        parent_id TEXT,
+        stage TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        metrics_json TEXT NOT NULL DEFAULT '{}',
+        debug_depth INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    """CREATE INDEX IF NOT EXISTS trial_nodes_trial_idx
+        ON trial_nodes(trial_id, stage)""",
+    """CREATE TABLE IF NOT EXISTS trial_events (
+        event_id TEXT PRIMARY KEY,
+        trial_id TEXT NOT NULL REFERENCES trials(trial_id) ON DELETE CASCADE,
+        session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+        from_status TEXT NOT NULL DEFAULT '',
+        to_status TEXT NOT NULL,
+        detail_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL
+    )""",
+    """CREATE INDEX IF NOT EXISTS trial_events_trial_idx
+        ON trial_events(trial_id, created_at)""",
     """CREATE TABLE IF NOT EXISTS compressions (
         compression_id TEXT PRIMARY KEY,
         session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,

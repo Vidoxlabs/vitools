@@ -61,13 +61,13 @@ jobs:
       - name: Format check
         run: uv run ruff format --check .
 
-      - name: Type-check vitools-core, yt-md, and the repo scripts (strict)
+      - name: Type-check vitools-core, yt-md, visceral, and the repo scripts (strict)
         run: >-
-          uv run mypy packages/vitools-core/src packages/yt-md/src
+          uv run mypy packages/vitools-core/src packages/yt-md/src packages/visceral/src
           scripts/release.py scripts/verify_release_tag.py scripts/ci_verify.py
 
-      - name: Test vitools-core and yt-md (offline)
-        run: uv run pytest packages/vitools-core packages/yt-md
+      - name: Test vitools-core, yt-md, and visceral (offline)
+        run: uv run pytest packages/vitools-core packages/yt-md packages/visceral
 
       - name: Validate repository (incl. generated-file drift, correction 22)
         run: uv run vitools validate --strict --check-drift

@@ -54,6 +54,58 @@
       "width": 1120
     },
     {
+      "alt": "Visceral dark cover showing four subagent worker tiles connected by lease lines to a central sqlite coordination plate holding pattern-lease pills, with a three-pill wave strip below.",
+      "date": "2026-12-28",
+      "height": 720,
+      "how_made": "hand-written-svg",
+      "path": "visceral/cover-dark.svg",
+      "sha256": "af3a6fcbd6c6cff1a98cca907c27c9c36d2a030a359c83895795aec8b297deb5",
+      "size_bytes": 6286,
+      "theme": "dark",
+      "tool": "visceral",
+      "type": "cover",
+      "width": 1280
+    },
+    {
+      "alt": "Visceral light cover showing four subagent worker tiles connected by lease lines to a central sqlite coordination plate holding pattern-lease pills, with a three-pill wave strip below.",
+      "date": "2026-12-28",
+      "height": 720,
+      "how_made": "hand-written-svg",
+      "path": "visceral/cover-light.svg",
+      "sha256": "ddf32cd2fcaee42d1d36942d3e2f1e485cf0be198a496ea60082e39b1a4ebb02",
+      "size_bytes": 6374,
+      "theme": "light",
+      "tool": "visceral",
+      "type": "cover",
+      "width": 1280
+    },
+    {
+      "alt": "Visceral dark pipeline diagram: Recon (workspace walk, blocked folders and symlinks pruned, findings rows in state.db), Plan (triage score to mode, wave DAG with handoff packets, blocker gate fails closed), Claim + Run (atomic write transaction, pattern leases plus claim, waves run in order), and Verify + Learn (verifier on completed tasks, per-pattern learnings).",
+      "date": "2026-12-28",
+      "height": 340,
+      "how_made": "hand-written-svg",
+      "path": "visceral/how-it-works-dark.svg",
+      "sha256": "6bd10e9deb48be87750259a6b0961c372b622bf6fa5765c18c5d280ff2dc6165",
+      "size_bytes": 6869,
+      "theme": "dark",
+      "tool": "visceral",
+      "type": "diagram",
+      "width": 1120
+    },
+    {
+      "alt": "Visceral light pipeline diagram: Recon (workspace walk, blocked folders and symlinks pruned, findings rows in state.db), Plan (triage score to mode, wave DAG with handoff packets, blocker gate fails closed), Claim + Run (atomic write transaction, pattern leases plus claim, waves run in order), and Verify + Learn (verifier on completed tasks, per-pattern learnings).",
+      "date": "2026-12-28",
+      "height": 340,
+      "how_made": "hand-written-svg",
+      "path": "visceral/how-it-works-light.svg",
+      "sha256": "08df4f3ac4502e54991074080e996bafed69814576d88410a266cbd9f31cc6ca",
+      "size_bytes": 6874,
+      "theme": "light",
+      "tool": "visceral",
+      "type": "diagram",
+      "width": 1120
+    },
+    {
       "alt": "ViTools dark README banner with the Vioxniv cat-ear V mark, tagline One authored core compiled for eight harnesses, five-bar accent stripe, and monoline eight-harness fan-out glyph.",
       "date": "2026-12-27",
       "height": 320,

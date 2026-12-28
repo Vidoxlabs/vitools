@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 340" width="1120" height="340" role="img" aria-labelledby="visceral-flow-light-title visceral-flow-light-desc">
+  <title id="visceral-flow-light-title">Visceral pipeline (light theme)</title>
+  <desc id="visceral-flow-light-desc">Four-stage Visceral pipeline diagram: Recon (workspace walk with blocked folders and symlinks pruned, findings rows in state.db), Plan (triage score to mode, wave DAG with handoff packets, blocker gate fails closed), Claim + Run (atomic write transaction, pattern leases plus claim, waves run in order), and Verify + Learn (verifier on completed tasks, per-pattern learnings).</desc>
+  <style>
+    .t-sans { font-family: "Familjen Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .t-mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
+    @media (forced-colors: active) {
+      .fc-canvas { fill: Canvas; }
+      .fc-plate { fill: Canvas; stroke: CanvasText; }
+      .fc-card { fill: Canvas; stroke: CanvasText; }
+      .fc-chip { fill: Canvas; stroke: CanvasText; }
+      .fc-ink { fill: CanvasText; }
+      .fc-muted { fill: CanvasText; }
+      .fc-accent-fill { fill: Highlight; }
+      .fc-accent-stroke { stroke: Highlight; }
+      .fc-line { stroke: CanvasText; }
+    }
+  </style>
+  <rect class="fc-canvas" x="0" y="0" width="1120" height="340" fill="#F3F4F9"/>
+  <rect class="fc-plate" x="16" y="16" width="1088" height="308" rx="16" fill="#FFFFFF" stroke="#7D808B" stroke-width="1.5"/>
+  <rect class="fc-card" x="50" y="54" width="228" height="166" rx="10" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.5"/>
+  <text class="t-sans fc-ink" x="72" y="98" font-size="22" font-weight="680" letter-spacing="-0.3" fill="#10121B">Recon</text>
+  <text class="t-mono fc-muted" x="72" y="138" font-size="13" fill="#41434E">walk root, prune blocked</text>
+  <text class="t-mono fc-muted" x="72" y="164" font-size="13" fill="#41434E">dirs, symlinks skipped</text>
+  <text class="t-mono fc-muted" x="72" y="190" font-size="13" fill="#41434E">findings rows in state.db</text>
+  <line class="fc-line" x1="284" y1="137" x2="305" y2="137" stroke="#7D808B" stroke-width="2" stroke-linecap="round"/>
+  <polyline class="fc-line" points="300,131 306,137 300,143" fill="none" stroke="#7D808B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect class="fc-card" x="314" y="54" width="228" height="166" rx="10" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.5"/>
+  <text class="t-sans fc-ink" x="336" y="98" font-size="22" font-weight="680" letter-spacing="-0.3" fill="#10121B">Plan</text>
+  <text class="t-mono fc-muted" x="336" y="138" font-size="13" fill="#41434E">triage score to mode</text>
+  <text class="t-mono fc-muted" x="336" y="164" font-size="13" fill="#41434E">wave DAG, handoff packets</text>
+  <text class="t-mono fc-muted" x="336" y="190" font-size="13" fill="#41434E">blocker gate fails closed</text>
+  <line class="fc-line" x1="548" y1="137" x2="569" y2="137" stroke="#7D808B" stroke-width="2" stroke-linecap="round"/>
+  <polyline class="fc-line" points="564,131 570,137 564,143" fill="none" stroke="#7D808B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect class="fc-card" x="578" y="54" width="228" height="166" rx="10" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.5"/>
+  <line class="fc-accent-stroke" x1="590" y1="55" x2="794" y2="55" stroke="#6519CE" stroke-width="3"/>
+  <text class="t-sans fc-ink" x="600" y="98" font-size="22" font-weight="680" letter-spacing="-0.3" fill="#10121B">Claim + Run</text>
+  <text class="t-mono fc-muted" x="600" y="138" font-size="13" fill="#41434E">atomic write txn, leases</text>
+  <text class="t-mono fc-muted" x="600" y="164" font-size="13" fill="#41434E">plus claim status update</text>
+  <text class="t-mono fc-muted" x="600" y="190" font-size="13" fill="#41434E">waves run in order</text>
+  <line class="fc-line" x1="812" y1="137" x2="833" y2="137" stroke="#7D808B" stroke-width="2" stroke-linecap="round"/>
+  <polyline class="fc-line" points="828,131 834,137 828,143" fill="none" stroke="#7D808B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect class="fc-card" x="842" y="54" width="228" height="166" rx="10" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.5"/>
+  <text class="t-sans fc-ink" x="864" y="98" font-size="22" font-weight="680" letter-spacing="-0.3" fill="#10121B">Verify + Learn</text>
+  <text class="t-mono fc-muted" x="864" y="138" font-size="13" fill="#41434E">verifier on completed</text>
+  <text class="t-mono fc-muted" x="864" y="164" font-size="13" fill="#41434E">tasks, per-pattern</text>
+  <text class="t-mono fc-muted" x="864" y="190" font-size="13" fill="#41434E">learnings recorded</text>
+  <line class="fc-line" x1="50" y1="236" x2="1070" y2="236" stroke="#7D808B" stroke-width="1"/>
+  <rect class="fc-card" x="50" y="252" width="120" height="38" rx="6" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.25"/>
+  <text class="t-mono fc-ink" x="110" y="275.5" font-size="11.5" text-anchor="middle" fill="#10121B">visceral_doctor</text>
+  <rect class="fc-card" x="180" y="252" width="100" height="38" rx="6" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.25"/>
+  <text class="t-mono fc-ink" x="230" y="275.5" font-size="11.5" text-anchor="middle" fill="#10121B">visceral_run</text>
+  <rect class="fc-card" x="290" y="252" width="114" height="38" rx="6" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.25"/>
+  <text class="t-mono fc-ink" x="347" y="275.5" font-size="11.5" text-anchor="middle" fill="#10121B">visceral_recon</text>
+  <rect class="fc-card" x="414" y="252" width="106" height="38" rx="6" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.25"/>
+  <text class="t-mono fc-ink" x="467" y="275.5" font-size="11.5" text-anchor="middle" fill="#10121B">visceral_plan</text>
+  <rect class="fc-card" x="530" y="252" width="114" height="38" rx="6" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.25"/>
+  <text class="t-mono fc-ink" x="587" y="275.5" font-size="11.5" text-anchor="middle" fill="#10121B">visceral_claim</text>
+  <rect class="fc-card" x="654" y="252" width="160" height="38" rx="6" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.25"/>
+  <text class="t-mono fc-ink" x="734" y="275.5" font-size="11.5" text-anchor="middle" fill="#10121B">visceral_checkpoint</text>
+  <rect class="fc-card" x="824" y="252" width="120" height="38" rx="6" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.25"/>
+  <text class="t-mono fc-ink" x="884" y="275.5" font-size="11.5" text-anchor="middle" fill="#10121B">visceral_verify</text>
+  <rect class="fc-card" x="954" y="252" width="116" height="38" rx="6" fill="#F3F4F9" stroke="#7D808B" stroke-width="1.25"/>
+  <text class="t-mono fc-ink" x="1012" y="275.5" font-size="11.5" text-anchor="middle" fill="#10121B">visceral_learn</text>
+</svg>

@@ -220,6 +220,7 @@ def test_corpus_index_search_read_flow_over_stdio(mcp_client: McpClient, tmp_pat
     hits = found["structuredContent"]["hits"]
     assert len(hits) == 1
     assert hits[0]["source_id"] == source_id
+    assert hits[0]["source_path"] == f"corpus/fetched/{source_id}.md"  # disk pointer
     assert hits[0]["score"] > 0
     chunk_id = hits[0]["chunk_id"]
     assert chunk_id == chunk_id_for(source_id, 0)

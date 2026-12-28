@@ -144,7 +144,7 @@ class CorpusClueModel(BaseModel):
 
 
 class CorpusHitModel(BaseModel):
-    """One search hit: chunk identity + score (+ sentence clues when semantic)."""
+    """One search hit: chunk identity + disk pointer + score (+ clues when semantic)."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -153,6 +153,7 @@ class CorpusHitModel(BaseModel):
     chunk_index: int
     token_count: int
     score: float
+    source_path: str = ""
     clues: list[CorpusClueModel] = []
 
 
@@ -520,6 +521,7 @@ def crucible_corpus(
                             chunk_index=hit.chunk_index,
                             token_count=hit.token_count,
                             score=hit.score,
+                            source_path=hit.source_path,
                         )
                         for hit in hits
                     ],
@@ -538,6 +540,7 @@ def crucible_corpus(
                             chunk_index=hit.chunk_index,
                             token_count=hit.token_count,
                             score=hit.score,
+                            source_path=hit.source_path,
                             clues=[
                                 CorpusClueModel(
                                     sentence_id=clue.sentence_id,

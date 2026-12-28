@@ -2,7 +2,8 @@
 
 Proves that ``crucible --version`` and ``crucible --help`` never import the
 heavy modules (doctor, db, claims, handoff, mcp_server, sources, search,
-fetch, enrich, pydantic, mcp, httpx, yaml): the CLI's module level is
+fetch, enrich, corpus, the optional lancedb/fastembed vector deps, pydantic,
+mcp, httpx, yaml): the CLI's module level is
 stdlib + the light crucible modules only, and heavy imports happen INSIDE
 command functions. The import blocker uses ``find_spec`` (the 3.12 hook); a
 negative control proves the blocker actually blocks.
@@ -23,6 +24,9 @@ HEAVY_MODULES = (
     "crucible.search",
     "crucible.fetch",
     "crucible.enrich",
+    "crucible.corpus",
+    "lancedb",
+    "fastembed",
     "pydantic",
     "mcp",
     "httpx",
@@ -42,6 +46,9 @@ HEAVY = (
     "crucible.search",
     "crucible.fetch",
     "crucible.enrich",
+    "crucible.corpus",
+    "lancedb",
+    "fastembed",
     "pydantic",
     "mcp",
     "httpx",

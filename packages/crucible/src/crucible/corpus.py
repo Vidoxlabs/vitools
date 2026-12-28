@@ -297,13 +297,14 @@ def index_source_text(
 
 @dataclass(frozen=True)
 class ChunkHit:
-    """One keyword-search hit: chunk identity + negated-BM25 score."""
+    """One keyword-search hit: chunk identity + disk pointer + BM25 score."""
 
     chunk_id: str
     source_id: str
     chunk_index: int
     token_count: int
     score: float
+    source_path: str = ""
 
 
 def _match_expression(query: str) -> str:
@@ -354,9 +355,10 @@ def keyword_search(
     expression = _match_expression(query)
     rows = conn.execute(
         "SELECT c.chunk_id, c.source_id, c.chunk_index, c.token_count, "
-        "bm25(corpus_chunks_fts) AS rank "
+        "bm25(corpus_chunks_fts) AS rank, COALESCE(s.local_path, '') "
         "FROM corpus_chunks_fts "
         "JOIN corpus_chunks c ON c.rowid = corpus_chunks_fts.rowid "
+        "JOIN sources s ON s.source_id = c.source_id "
         "WHERE corpus_chunks_fts MATCH ? AND c.session_id = ? "
         "ORDER BY rank ASC, c.chunk_id ASC LIMIT ?",
         (expression, session_id, limit),
@@ -368,6 +370,7 @@ def keyword_search(
             chunk_index=int(row[2]),
             token_count=int(row[3]),
             score=round(-float(row[4]), KEYWORD_SCORE_DECIMALS),
+            source_path=str(row[5]),
         )
         for row in rows
     ]
@@ -547,7 +550,7 @@ class SentenceClue:
 
 @dataclass(frozen=True)
 class SemanticChunkHit:
-    """One parent-chunk hit: identity + max clue score + its sentence clues."""
+    """One parent-chunk hit: identity + disk pointer + max clue score + clues."""
 
     chunk_id: str
     source_id: str
@@ -555,6 +558,7 @@ class SemanticChunkHit:
     token_count: int
     score: float
     clues: list[SentenceClue]
+    source_path: str = ""
 
 
 @dataclass(frozen=True)
@@ -673,9 +677,19 @@ class LanceDbVectorIndex:
         ]
 
 
+def _source_path_map(conn: sqlite3.Connection, session_id: str) -> dict[str, str]:
+    """source_id -> session-relative local_path (disk pointer) for a session."""
+    rows = conn.execute(
+        "SELECT source_id, COALESCE(local_path, '') FROM sources WHERE session_id = ?",
+        (session_id,),
+    ).fetchall()
+    return {str(row[0]): str(row[1]) for row in rows}
+
+
 def _group_by_chunk(
     scored: Sequence[tuple[SentenceRecord, float]],
     chunks_by_id: dict[str, Chunk],
+    source_paths: dict[str, str],
     limit: int,
 ) -> list[SemanticChunkHit]:
     """Group scored sentence clues by parent chunk (max score wins).
@@ -709,6 +723,7 @@ def _group_by_chunk(
                 token_count=chunk.token_count,
                 score=max(clue.score for clue in clue_models),
                 clues=clue_models,
+                source_path=source_paths.get(chunk.source_id, ""),
             )
         )
     hits.sort(key=lambda hit: (-hit.score, hit.chunk_id))
@@ -751,11 +766,14 @@ def semantic_search(
             index = LanceDbVectorIndex(root, session_id)
     chunks = _load_session_chunks(conn, session_id)
     chunks_by_id = {chunk.chunk_id: chunk for chunk in chunks}
+    source_paths = _source_path_map(conn, session_id)
     sentences = derive_sentences(chunks)
     if backend == "tfidf":
         scored = tfidf_scores(query, sentences)
         return SemanticSearchResult(
-            backend="tfidf", query=query, hits=_group_by_chunk(scored, chunks_by_id, limit)
+            backend="tfidf",
+            query=query,
+            hits=_group_by_chunk(scored, chunks_by_id, source_paths, limit),
         )
     assert index is not None  # resolved above for the lancedb backend
     index.sync(session_id=session_id, sentences=sentences)
@@ -775,7 +793,7 @@ def semantic_search(
     return SemanticSearchResult(
         backend="lancedb",
         query=query,
-        hits=_group_by_chunk(scored_lancedb, chunks_by_id, limit),
+        hits=_group_by_chunk(scored_lancedb, chunks_by_id, source_paths, limit),
     )
 
 

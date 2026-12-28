@@ -989,6 +989,13 @@ def test_indexer_indexes_fetched_file_and_strips_markers(tmp_path: Path) -> None
         assert "foo_bar()" in text
         hits = keyword_search(conn, "s1", "foo_bar()")
         assert [hit.source_id for hit in hits] == [src]
+        assert hits[0].source_path == f"corpus/fetched/{src}.md"  # disk pointer
+        # Semantic hits carry the same disk pointer.
+        from crucible.corpus import semantic_search
+
+        sem = semantic_search(conn, tmp_path, "s1", "foo_bar HTTP")
+        assert sem.hits
+        assert sem.hits[0].source_path == f"corpus/fetched/{src}.md"
     finally:
         conn.close()
 

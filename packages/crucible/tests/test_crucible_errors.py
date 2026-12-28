@@ -65,3 +65,42 @@ def test_convenience_constructors_map_codes() -> None:
 def test_custom_remediation_overrides_default() -> None:
     err = CrucibleError.of("CRUCIBLE_CONFLICT", "m", remediation="custom")
     assert err.remediation == "custom"
+
+
+# --- M2 codes (bounded search, fetch waterfall, scholar/yt-md enrichment) ---
+
+
+def test_m2_error_codes_map_to_exit_codes() -> None:
+    """The M2 codes follow the taxonomy: usage=2, blocked=3, prerequisite=6."""
+    assert ERROR_EXIT_CODES["CRUCIBLE_PROVIDER_NOT_CONFIGURED"] == 6
+    assert ERROR_EXIT_CODES["CRUCIBLE_PROVIDER_ERROR"] == 3
+    assert ERROR_EXIT_CODES["CRUCIBLE_FETCH_FAILED"] == 3
+    assert ERROR_EXIT_CODES["CRUCIBLE_DUPLICATE_QUERY"] == 2
+    assert ERROR_EXIT_CODES["CRUCIBLE_INPUT_INVALID"] == 2
+    assert ERROR_EXIT_CODES["CRUCIBLE_NOTE_INVALID"] == 2
+
+
+def test_m2_convenience_constructors() -> None:
+    not_configured = CrucibleError.provider_not_configured("set EXA_API_KEY")
+    assert not_configured.code == "CRUCIBLE_PROVIDER_NOT_CONFIGURED"
+    assert not_configured.exit_code == 6
+    assert isinstance(not_configured, MissingPrerequisiteError)
+    assert CrucibleError.provider_error("upstream 500").exit_code == 3
+    assert CrucibleError.fetch_failed("all tiers failed").exit_code == 3
+    assert CrucibleError.duplicate_query("dup").exit_code == 2
+    assert CrucibleError.input_invalid("bad url").exit_code == 2
+    assert CrucibleError.note_invalid("bad note").exit_code == 2
+
+
+def test_m2_remediations_present_and_key_sets_equal() -> None:
+    """Drift guard: every M2 code has a remediation; key sets stay equal."""
+    for code in (
+        "CRUCIBLE_PROVIDER_NOT_CONFIGURED",
+        "CRUCIBLE_PROVIDER_ERROR",
+        "CRUCIBLE_FETCH_FAILED",
+        "CRUCIBLE_DUPLICATE_QUERY",
+        "CRUCIBLE_INPUT_INVALID",
+        "CRUCIBLE_NOTE_INVALID",
+    ):
+        assert DEFAULT_REMEDIATIONS[code], code
+    assert set(DEFAULT_REMEDIATIONS) == set(ERROR_EXIT_CODES)

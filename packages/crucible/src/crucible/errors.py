@@ -5,11 +5,14 @@ that maps deterministically to a CLI exit code and to an MCP ``ToolError``.
 The taxonomy mirrors the visceral/yt-md errors.py conventions:
 
 Exit codes: 0 success, 1 unexpected internal error, 2 usage-class input
-errors (unsafe paths, invalid session/claim input), 3 domain blocked state
-(a milestone-gated capability not yet implemented), 4 conflict (a claim or
+errors (unsafe paths, invalid session/claim input, duplicate queries, bad
+URLs/seeds/notes), 3 domain blocked state (a milestone-gated capability not
+yet implemented, or a retrieval blocked by external conditions — an upstream
+provider failure or an exhausted fetch waterfall), 4 conflict (a claim or
 aspect contest that fails closed), 5 doctor failures (one or more offline
 environment checks failed), 6 missing optional prerequisite (the ``vectors``
-or ``sandbox`` extra is not installed; raised from M3/M4).
+or ``sandbox`` extra is not installed — M3/M4 — or a requested provider's
+credential is absent from the environment — M2).
 
 The taxonomy is extensible: add a code to :data:`ERROR_EXIT_CODES` and
 :data:`DEFAULT_REMEDIATIONS` (both key sets must stay equal — a test
@@ -33,6 +36,13 @@ ERROR_EXIT_CODES: dict[str, int] = {
     "CRUCIBLE_DOCTOR_FAILED": 5,
     "CRUCIBLE_VECTORS_NOT_INSTALLED": EXIT_CODE_MISSING_PREREQUISITE,
     "CRUCIBLE_SANDBOX_NOT_INSTALLED": EXIT_CODE_MISSING_PREREQUISITE,
+    # M2 codes (bounded search, fetch waterfall, scholar/yt-md enrichment).
+    "CRUCIBLE_PROVIDER_NOT_CONFIGURED": EXIT_CODE_MISSING_PREREQUISITE,
+    "CRUCIBLE_PROVIDER_ERROR": 3,
+    "CRUCIBLE_FETCH_FAILED": 3,
+    "CRUCIBLE_DUPLICATE_QUERY": 2,
+    "CRUCIBLE_INPUT_INVALID": 2,
+    "CRUCIBLE_NOTE_INVALID": 2,
 }
 
 #: Default remediation guidance per error code.
@@ -74,6 +84,41 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
     "CRUCIBLE_SANDBOX_NOT_INSTALLED": (
         "Install the sandbox extra (vitools-crucible[sandbox]: e2b or modal) "
         "to run technique trials; the base install cannot execute trials."
+    ),
+    "CRUCIBLE_PROVIDER_NOT_CONFIGURED": (
+        "Set the provider's credential environment variable (PARALLEL_API_KEY, "
+        "EXA_API_KEY, BRAVE_API_KEY, CRUCIBLE_SEARXNG_URL for search; "
+        "OPENALEX_API_KEY / SEMANTIC_SCHOLAR_API_KEY are optional for "
+        "enrichment) or choose a configured provider. Run crucible doctor to "
+        "see which providers are configured (boolean presence only)."
+    ),
+    "CRUCIBLE_PROVIDER_ERROR": (
+        "The upstream provider request failed (network error, non-2xx status, "
+        "or malformed payload). Retry later, check the provider status page, "
+        "or switch to another configured provider; no credential values are "
+        "ever included in error text."
+    ),
+    "CRUCIBLE_FETCH_FAILED": (
+        "Every fetch tier failed for the URL (Jina Reader, Firecrawl when "
+        "configured, local fallback). Inspect the recorded fetch_attempts "
+        "rows for per-tier outcomes, verify the URL is reachable, or fetch a "
+        "different source."
+    ),
+    "CRUCIBLE_DUPLICATE_QUERY": (
+        "This query duplicates (exactly or near-exactly, token-Jaccard >= "
+        "0.8) a query already run in this session. Rephrase the query, or "
+        "reuse the sources the earlier query already registered."
+    ),
+    "CRUCIBLE_INPUT_INVALID": (
+        "Pass a valid input: an http(s) URL for fetch, a non-empty DOI / "
+        "OpenAlex id / Semantic Scholar paper id seed for snowball, a known "
+        "provider name, and a limit within 1..50."
+    ),
+    "CRUCIBLE_NOTE_INVALID": (
+        "Pass a well-formed yt-md note (YAML frontmatter with video_id, "
+        "source_url, title, sha256; body hash must match) and, when present, "
+        "a well-formed <note-stem>.timeline.json beside it. The error names "
+        "the offending file."
     ),
 }
 
@@ -152,11 +197,49 @@ class CrucibleError(Exception):
             EXIT_CODE_MISSING_PREREQUISITE,
         )
 
+    # M2 convenience constructors.
+
+    @classmethod
+    def provider_not_configured(cls, message: str) -> MissingPrerequisiteError:
+        """A requested provider's credential is absent (exit 6, M2)."""
+        return MissingPrerequisiteError(
+            "CRUCIBLE_PROVIDER_NOT_CONFIGURED",
+            message,
+            DEFAULT_REMEDIATIONS["CRUCIBLE_PROVIDER_NOT_CONFIGURED"],
+            EXIT_CODE_MISSING_PREREQUISITE,
+        )
+
+    @classmethod
+    def provider_error(cls, message: str) -> CrucibleError:
+        """An upstream provider request failed (exit 3, M2)."""
+        return cls.of("CRUCIBLE_PROVIDER_ERROR", message)
+
+    @classmethod
+    def fetch_failed(cls, message: str) -> CrucibleError:
+        """Every fetch waterfall tier failed for a URL (exit 3, M2)."""
+        return cls.of("CRUCIBLE_FETCH_FAILED", message)
+
+    @classmethod
+    def duplicate_query(cls, message: str) -> CrucibleError:
+        """A query duplicates one already run in this session (exit 2, M2)."""
+        return cls.of("CRUCIBLE_DUPLICATE_QUERY", message)
+
+    @classmethod
+    def input_invalid(cls, message: str) -> CrucibleError:
+        """Invalid M2 input (bad URL/seed/provider/limit; exit 2)."""
+        return cls.of("CRUCIBLE_INPUT_INVALID", message)
+
+    @classmethod
+    def note_invalid(cls, message: str) -> CrucibleError:
+        """A malformed yt-md note or timeline file (exit 2, M2)."""
+        return cls.of("CRUCIBLE_NOTE_INVALID", message)
+
 
 class MissingPrerequisiteError(CrucibleError):
-    """A required optional extra is not installed (exit 6; raised from M3/M4).
+    """A required optional prerequisite is missing (exit 6).
 
-    Shared class for ``CRUCIBLE_VECTORS_NOT_INSTALLED`` and
-    ``CRUCIBLE_SANDBOX_NOT_INSTALLED`` so callers can catch every
+    Covers the not-installed extras (``CRUCIBLE_VECTORS_NOT_INSTALLED`` M3,
+    ``CRUCIBLE_SANDBOX_NOT_INSTALLED`` M4) and the absent provider credential
+    (``CRUCIBLE_PROVIDER_NOT_CONFIGURED`` M2) so callers can catch every
     missing-prerequisite failure with one ``except`` clause.
     """

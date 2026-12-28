@@ -74,6 +74,17 @@ on repo-root ``schemas/``):
   Chosen as a SEPARATE table (rather than columns on ``dag_nodes``) so one
   node can accumulate multiple compression generations without widening the
   hot node row; recorded in docs/decisions.md.
+- ``search_queries(query_id PK, session_id FK CASCADE, normalized, raw,
+  provider, created_at, UNIQUE(session_id, normalized))`` — per-session
+  record of every EXECUTED search query in normalized form (M2); the
+  UNIQUE constraint is the race-safe backstop for near-duplicate query
+  blocking (see :mod:`crucible.search`).
+- ``fetch_attempts(attempt_id PK, session_id FK CASCADE, source_id, url,
+  tier, outcome, detail, created_at)`` — one row per fetch waterfall tier
+  attempt (M2; see :mod:`crucible.fetch`). ``source_id`` is plain TEXT (no
+  FK): on total failure no source row exists yet. ``outcome`` vocabulary:
+  ok | http_error | empty_body | challenge | network_error |
+  malformed_payload | skipped_not_configured.
 """
 
 from __future__ import annotations
@@ -96,16 +107,39 @@ DB_FILENAME = "state.db"
 GITIGNORE_FILENAME = ".gitignore"
 
 #: Current schema version, stored in ``PRAGMA user_version``.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 #: Incremental migrations keyed by the version being upgraded FROM. Each
 #: entry holds the statements that bring a database from version N to N+1;
 #: they run inside ONE write transaction at connect time (see
 #: :func:`_apply_schema`). Fresh databases (version 0) skip migrations
-#: entirely: SCHEMA_STATEMENTS already describes the latest shape. v1 is the
-#: initial schema, so the map is empty — the PATTERN exists from M1 so later
-#: milestones add entries instead of inventing a mechanism.
-MIGRATIONS: dict[int, tuple[str, ...]] = {}
+#: entirely: SCHEMA_STATEMENTS already describes the latest shape. v1->v2
+#: (M2) adds the ``search_queries`` and ``fetch_attempts`` tables.
+MIGRATIONS: dict[int, tuple[str, ...]] = {
+    1: (
+        """CREATE TABLE IF NOT EXISTS search_queries (
+            query_id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+            normalized TEXT NOT NULL,
+            raw TEXT NOT NULL DEFAULT '',
+            provider TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            UNIQUE (session_id, normalized)
+        )""",
+        """CREATE TABLE IF NOT EXISTS fetch_attempts (
+            attempt_id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+            source_id TEXT NOT NULL DEFAULT '',
+            url TEXT NOT NULL,
+            tier TEXT NOT NULL,
+            outcome TEXT NOT NULL,
+            detail TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )""",
+        """CREATE INDEX IF NOT EXISTS fetch_attempts_session_idx
+            ON fetch_attempts(session_id, created_at)""",
+    ),
+}
 
 #: ``busy_timeout`` pragma value in milliseconds (owner contract: 5000).
 BUSY_TIMEOUT_MS = 5000
@@ -238,6 +272,27 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         created_at TEXT NOT NULL
     )""",
     """CREATE INDEX IF NOT EXISTS compressions_node_idx ON compressions(session_id, node_id)""",
+    """CREATE TABLE IF NOT EXISTS search_queries (
+        query_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+        normalized TEXT NOT NULL,
+        raw TEXT NOT NULL DEFAULT '',
+        provider TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        UNIQUE (session_id, normalized)
+    )""",
+    """CREATE TABLE IF NOT EXISTS fetch_attempts (
+        attempt_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+        source_id TEXT NOT NULL DEFAULT '',
+        url TEXT NOT NULL,
+        tier TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    )""",
+    """CREATE INDEX IF NOT EXISTS fetch_attempts_session_idx
+        ON fetch_attempts(session_id, created_at)""",
 )
 
 

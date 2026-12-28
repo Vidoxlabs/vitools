@@ -20,6 +20,8 @@ ALL_TABLES = (
     "read_chunks",
     "trials",
     "compressions",
+    "search_queries",
+    "fetch_attempts",
 )
 
 
@@ -84,10 +86,41 @@ def test_connect_at_creates_all_tables_and_stamps_version(tmp_path: Path) -> Non
 
 
 def test_schema_version_and_migrations_pattern() -> None:
-    """user_version + MIGRATIONS pattern exists from the start (v1: empty)."""
-    assert db.SCHEMA_VERSION == 1
+    """user_version + MIGRATIONS pattern; v2 (M2) adds search_queries/fetch_attempts."""
+    assert db.SCHEMA_VERSION == 2
     assert isinstance(db.MIGRATIONS, dict)
-    assert db.MIGRATIONS == {}
+    assert set(db.MIGRATIONS) == {1}
+    joined = " ".join(db.MIGRATIONS[1])
+    assert "search_queries" in joined
+    assert "fetch_attempts" in joined
+
+
+def test_migration_v1_to_v2_adds_m2_tables(tmp_path: Path) -> None:
+    """A v1 database walks MIGRATIONS[1] inside one transaction at connect."""
+    path = tmp_path / "state.db"
+    conn = db.connect_at(path)
+    # Rewind to a genuine v1 shape: drop the M2 tables and stamp version 1.
+    conn.execute("DROP TABLE fetch_attempts")
+    conn.execute("DROP TABLE search_queries")
+    conn.execute("PRAGMA user_version = 1")
+    conn.close()
+    again = db.connect_at(path)
+    try:
+        version = again.execute("PRAGMA user_version").fetchone()[0]
+        assert int(version) == 2
+        names = {
+            str(row[0])
+            for row in again.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            ).fetchall()
+        }
+        assert "search_queries" in names
+        assert "fetch_attempts" in names
+        # The pre-existing v1 tables survived the migration.
+        assert "sources" in names
+        assert "claims" in names
+    finally:
+        again.close()
 
 
 def test_newer_database_used_as_is_forward_compatible(tmp_path: Path) -> None:

@@ -91,9 +91,11 @@ check maps to a real Visceral surface: the `visceral` CLI, the 8 MCP tools
 
 - [ ] `visceral_learn` ran after verification; `events` contains
       `learnings_recorded` with the count and pattern list.
-- [ ] Learnings were derived only from `completed`/`verified` (success) and
-      `failed` (failure) tasks; per pattern, `failure_rate` = failures /
-      total and polarity is `positive` iff failure_rate < 0.5.
+- [ ] Learnings were derived per the outcome rule: a task counts as
+      failure when its status is `failed` OR its latest verification
+      verdict is `failed`; success only for `completed`/`verified` tasks
+      with no failed latest verification; per pattern, `failure_rate` =
+      failures / total and polarity is `positive` iff failure_rate < 0.5.
 - [ ] With `--export`, `.visceral/learnings.jsonl` exists (one JSON object
       per line, ordered by `(pattern, polarity)`, with effective fields) and
       stays trackable — the state-dir `.gitignore` ignores only `state.db*`.

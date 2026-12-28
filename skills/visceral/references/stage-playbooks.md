@@ -192,11 +192,14 @@ All diagnostics go to stderr; `--json` payloads go to stdout.
   no-op verifier seam passes without running checks; plug a real
   `VerifierFn` via the Python API. See the companion skill `visceral-verify`
   and its `references/verification-checklists.md`.
-- Learn derives per-pattern outcomes from task statuses: `completed` and
-  `verified` count as success, `failed` as failure (other statuses
-  excluded); per pattern, `failure_rate` = failures / total (rounded to 3
-  decimals), polarity `positive` iff failure_rate < 0.5, confidence =
-  majority share (rounded to 3). Records via `record_learning` (upsert by
+- Learn derives per-pattern outcomes from task statuses plus each task's
+  latest verification verdict: a task counts as failure when its status is
+  `failed` OR its latest `verifications` verdict is `failed`; it counts as
+  success only when `completed`/`verified` with no failed latest
+  verification (other statuses excluded); per pattern, `failure_rate` =
+  failures / total (rounded to 3 decimals), polarity `positive` iff
+  failure_rate < 0.5, confidence = majority share (rounded to 3). Records
+  via `record_learning` (upsert by
   `(pattern, polarity)`), emits `learnings_recorded`, and optionally exports
   `.visceral/learnings.jsonl` (trackable; the state-dir `.gitignore`
   ignores only `state.db*`).
@@ -207,7 +210,7 @@ All diagnostics go to stderr; `--json` payloads go to stdout.
 
 - Unknown run -> `VISCERAL_TASK_UNKNOWN` (exit 2).
 - Verification failures do not roll back the run: the evidence stays in
-  `verifications` and the events log; the task remains `completed` and
-  still counts as a success in the learn derivation (only `failed` tasks
-  count as failures there). A stored learning whose `failure_rate` is
+  `verifications` and the events log; the task remains `completed` but
+  counts as a FAILURE in the learn derivation (its latest verification
+  verdict is `failed`). A stored learning whose `failure_rate` is
   strictly greater than 0.60 has its effective polarity inverted at recall.

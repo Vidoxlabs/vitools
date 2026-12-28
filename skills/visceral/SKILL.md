@@ -173,10 +173,14 @@ path — has no critiques and finalizes clean.
 
 ## Learning rules
 
-- `visceral_learn` derives per-pattern outcomes from task statuses:
-  `completed`/`verified` count as success, `failed` as failure (other
-  statuses are excluded); `failure_rate` = failures / total, polarity is
-  `positive` iff failure_rate < 0.5, confidence = the majority share.
+- `visceral_learn` derives per-pattern outcomes from task statuses plus
+  each task's latest verification verdict: a task counts as failure when
+  its status is `failed` OR its latest `verifications` verdict is
+  `failed`; it counts as success only when `completed`/`verified` with no
+  failed latest verification (other statuses are excluded). A failed
+  verification leaves the task `completed` yet still counts as failure.
+  `failure_rate` = failures / total, polarity is `positive` iff
+  failure_rate < 0.5, confidence = the majority share.
 - Recall uses the `learnings_fts` FTS5 table: the free-text query is
   tokenized into word tokens, each phrase-quoted and OR-ed into a
   metacharacter-safe MATCH expression, ranked by raw `bm25()` ascending

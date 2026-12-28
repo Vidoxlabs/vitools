@@ -81,11 +81,13 @@ tasks it verifies must have been planned and executed first.
   already released when it entered `completed` (a terminal status).
   Verification holds no leases.
 - **Learnings**: `visceral_learn` derives per-pattern outcomes from task
-  statuses — `completed`/`verified` count as success, `failed` as failure
-  (other statuses excluded). A task whose verification failed remains
-  `completed`, so it still counts as a success in that derivation; only
-  tasks checkpointed `failed` feed the failure side. The derived
-  `failure_rate` (failures / total) is stored per `(pattern, polarity)`;
+  statuses plus each task's latest verification verdict — a task counts as
+  failure when its status is `failed` OR its latest `verifications`
+  verdict is `failed`; success only when `completed`/`verified` with no
+  failed latest verification (other statuses excluded). A task whose
+  verification failed remains `completed`, yet counts as a failure in
+  that derivation. The derived `failure_rate` (failures / total) is
+  stored per `(pattern, polarity)`;
   at recall, a stored `failure_rate` STRICTLY greater than 0.60 inverts the
   learning's effective polarity (exactly 0.60 does not), and confidence
   decays with a 90-day half-life aged from `last_seen`.

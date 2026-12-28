@@ -364,7 +364,7 @@ M1 entry.
 
 | Milestone | State | Last commit | What is left |
 | :-- | :-- | :-- | :-- |
-| R3-M2 resumable batch mode (`yt-md batch`) | in progress (local gate green; CI pending) | `4848de7` `88eb0cf` `b782503` `6d6e83e` + this docs commit on top (branch head at handoff per `git log`) | orchestrator merge + push; CI green; flip to done and add the CI run link |
+| R3-M2 resumable batch mode (`yt-md batch`) | done (local gate green; CI run [52190673144](https://github.com/Vioxniv/vitools/actions/runs/52190673144) all 7 jobs success on head `222173d`; the intermediate windows-only failure on `872b838`, run 52190058395, was fixed by `222173d` and is recorded in decisions.md) | `222173d` (branch head per `git log`) | none — recorded done per orchestrator |
 
 Delivered on branch `fp/m2` (cut from `feat/yt-md-proxy-rrt` at `f0b89a1`,
 includes the completed M1 proxy-correctness work): `yt-md batch <source>` —
@@ -390,3 +390,36 @@ failed video's code; progress + summary on stderr. Everything proven offline
 `os.replace` spy) — zero YouTube calls. 37 new tests (649 total vs 612
 baseline), each shown failing before its fix. Full evidence: docs/decisions.md
 2026-12-27 Round 3 M2 entry. Commits are local on `fp/m2`; never pushed.
+
+## Round 3 M4: yt-md index RRT generator (branch `fp/m4`, worktree `vitools-fp-m4`)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| R3-M4 Research Reference Table generator (`yt-md index`) | in progress (local gate green; CI pending) | `4048321` `713f254` `491588f` `d4fd094` + this docs commit on top (branch head at handoff per `git log`) | orchestrator merge + push; CI green; flip to done and add the CI run link |
+
+Delivered on branch `fp/m4` (cut from `feat/yt-md-proxy-rrt` at `222173d`,
+includes the completed M1 proxy-correctness and M2 batch-mode work):
+`yt-md index <source>` — CLI-only in M4 (no MCP tool; the MCP contract test
+still asserts exactly `yt_transcribe`/`yt_metadata`/`yt_doctor`), FULLY
+OFFLINE (booby-trapped socket/urllib test proves zero network I/O). (1) The
+manifest uses the SAME formats and the SAME parser as `yt-md batch`
+(`batch.load_manifest`: text/JSON/CSV with optional
+`ref_id`/`title`/`url`/`video_id`/`date_added`), joined with
+`--output-dir`/*.md notes by frontmatter `video_id` (read via
+`formatter.split_note`). (2) Rows: every manifest row in manifest order
+(duplicates kept), pending rows included; Ref ID from the manifest else
+position-based `RRT-001`…; status precedence note-on-disk →
+`Transcript Ready`, batch-state `ip_blocked` → `IP Blocked`, else `Pending`;
+Date Added: manifest `date_added` → note `extracted_at_utc` → `upload_date`
+→ empty. (3) Transcript File Link: local RELATIVE POSIX path from the output
+file's directory (cwd on stdout), empty for pending rows. (4) Output: static
+HTML (heading + subtitle + five RRT columns, hyperlinked titles, all
+untrusted text HTML-escaped, hrefs always the canonical https watch URL),
+Markdown (`[title](url)`), or CSV (six plain columns: title and URL split);
+`--format` or extension inference, `--output` (atomic write) or stdout
+(default HTML); deterministic output (no timestamp). (5) Orphan notes warn
+to stderr and are excluded (manifest is the source of truth). (6) Errors:
+shared `YT_BATCH_MANIFEST_INVALID` / `YT_OUTPUT_PATH_UNSAFE` (exit 2), clean
+messages, never a traceback. 52 new tests (701 total vs 649 baseline), each
+shown failing before its fix. Full evidence: docs/decisions.md 2026-12-27
+Round 3 M4 entry. Commits are local on `fp/m4`; never pushed.

@@ -23,9 +23,9 @@ from visceral.planner import (
     CritiqueInput,
     CritiqueRecord,
     HandoffPacket,
+    PlannedTask,
     PlanResult,
     PlanSpec,
-    PlannedTask,
     TaskSpec,
     assign_waves,
     create_plan,
@@ -43,13 +43,9 @@ T0 = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
 def _triage(mode: str) -> TriageResult:
     """A triage result in the requested mode band (fast 0-2, lite 3-5, full 6-12)."""
     if mode == "fast_path":
-        return assess_complexity(
-            estimated_files=1, cross_module=0, ambiguity_level=0, risk_level=0
-        )
+        return assess_complexity(estimated_files=1, cross_module=0, ambiguity_level=0, risk_level=0)
     if mode == "lite_swarm":
-        return assess_complexity(
-            estimated_files=9, cross_module=2, ambiguity_level=1, risk_level=0
-        )
+        return assess_complexity(estimated_files=9, cross_module=2, ambiguity_level=1, risk_level=0)
     if mode == "full_swarm":
         return assess_complexity(
             estimated_files=21, cross_module=3, ambiguity_level=3, risk_level=0
@@ -88,9 +84,7 @@ def _conn(root: Path) -> sqlite3.Connection:
 
 def test_linear_chain_gets_increasing_waves() -> None:
     """a -> b -> c assigns waves 0, 1, 2 (dependencies in earlier waves)."""
-    planned = assign_waves(
-        [_task("a"), _task("b", depends_on=["a"]), _task("c", depends_on=["b"])]
-    )
+    planned = assign_waves([_task("a"), _task("b", depends_on=["a"]), _task("c", depends_on=["b"])])
     assert _waves(planned) == {"a": 0, "b": 1, "c": 2}
 
 
@@ -120,17 +114,13 @@ def test_intra_wave_overlap_defers_later_task_id() -> None:
     still assigns a=0, b=1.
     """
     overlapping = ["src/**"]
-    planned = assign_waves(
-        [_task("b", patterns=overlapping), _task("a", patterns=overlapping)]
-    )
+    planned = assign_waves([_task("b", patterns=overlapping), _task("a", patterns=overlapping)])
     assert _waves(planned) == {"a": 0, "b": 1}
 
 
 def test_overlap_deferral_chains_three_tasks() -> None:
     """Three mutually overlapping independent tasks serialize into waves 0,1,2."""
-    planned = assign_waves(
-        [_task(t, patterns=["src/**"]) for t in ("c", "a", "b")]
-    )
+    planned = assign_waves([_task(t, patterns=["src/**"]) for t in ("c", "a", "b")])
     assert _waves(planned) == {"a": 0, "b": 1, "c": 2}
 
 
@@ -298,9 +288,7 @@ def test_plan_file_bytes_are_deterministic(tmp_path: Path) -> None:
     """Same input (incl. injected now and critic) -> identical plan bytes."""
 
     def critic(request: CritiqueInput) -> list[Critique]:
-        return [
-            Critique(task_id="a", critic="red-team", verdict="info", detail="looks fine")
-        ]
+        return [Critique(task_id="a", critic="red-team", verdict="info", detail="looks fine")]
 
     spec = _spec("run-1", [_task("a"), _task("b", depends_on=["a"])], mode="full_swarm")
     root_one = tmp_path / "r1"
@@ -507,9 +495,7 @@ def test_critic_is_not_called_for_non_full_swarm(tmp_path: Path) -> None:
 
     def critic(request: CritiqueInput) -> list[Critique]:
         calls.append(request)
-        return [
-            Critique(task_id="a", critic="red-team", verdict="blocker", detail="b")
-        ]
+        return [Critique(task_id="a", critic="red-team", verdict="blocker", detail="b")]
 
     root = tmp_path / "repo"
     spec = _spec("run-1", [_task("a")], mode="lite_swarm")

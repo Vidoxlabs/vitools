@@ -100,9 +100,7 @@ def test_v1_database_migrates_preserving_rows(tmp_path: Path) -> None:
         assert critique is not None
         assert critique["verdict"] == "blocker"
         assert critique["resolved_at"] is None
-        task = conn.execute(
-            "SELECT title, meta_json FROM tasks WHERE task_id = 't1'"
-        ).fetchone()
+        task = conn.execute("SELECT title, meta_json FROM tasks WHERE task_id = 't1'").fetchone()
         assert task is not None
         assert task["title"] == "Task"
         assert task["meta_json"] == "{}"

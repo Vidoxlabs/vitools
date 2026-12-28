@@ -11,6 +11,7 @@ Rubric under test (mirrored from the module docstring):
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 from visceral.errors import VisceralError
 from visceral.triage import (
     FAST_PATH_MAX_SCORE,
@@ -62,10 +63,7 @@ def test_points_breakdown_sums_to_score() -> None:
     result = _assess(15, 2, 1, 3)
     points = result.points
     total = (
-        points.estimated_files
-        + points.cross_module
-        + points.ambiguity_level
-        + points.risk_level
+        points.estimated_files + points.cross_module + points.ambiguity_level + points.risk_level
     )
     assert total == result.score
 
@@ -117,9 +115,9 @@ def test_triage_input_model_validates_bounds() -> None:
     """TriageInput enforces non-negative files and 0-3 levels at model level."""
     inputs = TriageInput(estimated_files=5, cross_module=1, ambiguity_level=2, risk_level=3)
     assert inputs.estimated_files == 5
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         TriageInput(estimated_files=-1, cross_module=0, ambiguity_level=0, risk_level=0)
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         TriageInput(estimated_files=0, cross_module=4, ambiguity_level=0, risk_level=0)
 
 

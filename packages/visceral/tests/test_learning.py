@@ -293,9 +293,7 @@ def test_recall_exposes_effective_polarity(tmp_path: Path) -> None:
     conn = _conn(tmp_path)
     try:
         inverted = _record(conn, "src/auth/**", note="auth lease", failure_rate=0.7, now=T0)
-        boundary = _record(
-            conn, "src/api/**", note="auth token", failure_rate=0.60, now=T0
-        )
+        boundary = _record(conn, "src/api/**", note="auth token", failure_rate=0.60, now=T0)
         results = {r.learning_id: r for r in recall_learnings(conn, "auth", now=T0)}
         assert results[inverted.learning_id].polarity == "positive"
         assert results[inverted.learning_id].effective_polarity == "negative"
@@ -364,9 +362,7 @@ def test_list_learnings_returns_effective_fields(tmp_path: Path) -> None:
         by_pattern = {item.pattern: item for item in learnings}
         assert by_pattern["src/a/**"].effective_polarity == "positive"
         assert by_pattern["src/b/**"].effective_polarity == "negative"
-        assert by_pattern["src/a/**"].effective_confidence == pytest.approx(
-            0.4, rel=1e-12
-        )
+        assert by_pattern["src/a/**"].effective_confidence == pytest.approx(0.4, rel=1e-12)
     finally:
         conn.close()
 
@@ -395,7 +391,10 @@ def test_export_writes_deterministic_jsonl(tmp_path: Path) -> None:
         assert payloads[0]["effective_confidence"] == pytest.approx(0.4, rel=1e-12)
         # Atomic: no temp files left behind.
         leftovers = [
-            p.name for p in path.parent.iterdir() if p.name not in {"learnings.jsonl", ".gitignore", "state.db", "state.db-wal", "state.db-shm"}
+            p.name
+            for p in path.parent.iterdir()
+            if p.name
+            not in {"learnings.jsonl", ".gitignore", "state.db", "state.db-wal", "state.db-shm"}
         ]
         assert leftovers == []
         # Deterministic bytes across repeated exports at the same now.

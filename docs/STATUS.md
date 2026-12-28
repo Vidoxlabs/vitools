@@ -847,3 +847,52 @@ bytes) with clean-venv install + MCP handshake proofs (`dist/` cleaned).
 NOT VERIFIED: any CI run (Actions account-blocked). Full decision record
 with reverse paths: docs/decisions.md "2026-12-28 (Part A2: visceral
 Option 3 site presence)".
+
+## Part A3: cursor bot LanceDB findings on PR #7 (branch `fix/crucible-lancedb`, 2026-12-28)
+
+Two High-severity cursor[bot] review findings on draft PR #7, both in
+`packages/crucible/src/crucible/corpus.py`, verified real and fixed
+test-first (branched from integration head `f29f022`; commits `f351e2e`,
+`94b1d03`, plus the docs commit):
+
+- **Finding 1 (comment 5071030796, "LanceDB semantic hits always dropped")
+  — fixed in `f351e2e`.** `semantic_search`'s lancedb branch kept hits only
+  `if score > 0`, but `LanceDbVectorIndex.search` returns negated L2
+  distances (always <= 0), so every real `backend="lancedb"` search
+  returned zero hits. Fix: keep the index's top-k nearest neighbors as-is
+  (only stale sentence ids skipped); the `> 0` filter stays only inside
+  `tfidf_scores` (cosine path). `VectorHit.score` remains negated L2 — no
+  consumer (`_group_by_chunk`, MCP tool, CLI) assumes positive scores.
+- **Finding 2 (comment 5071030801, "Empty LanceDB table cannot be
+  created") — fixed in `94b1d03`.** `_table()` called `create_table(name,
+  data=[], schema=None)` up front, which real LanceDB rejects (no schema
+  inferable from empty data), so the first `sync()` failed. Fix: lazy
+  table creation — `sync()` no-ops when there is nothing to add, creates
+  the table from the first real batch of rows, and `search()` returns []
+  while the table does not exist. `require_vectors_extra()` and lazy
+  imports intact.
+- **Tests**: +8 crucible tests (1 in `test_crucible_corpus.py`: negated-L2
+  fake-`VectorIndex` hits kept + stale-id skip pinned, observed RED
+  `assert 0 == 2` pre-fix; 7 in new `test_crucible_lancedb.py`: fake
+  lancedb/fastembed modules in `sys.modules` mimicking real semantics, 6
+  observed RED `ValueError: Cannot infer schema from empty data` pre-fix,
+  incl. an end-to-end `semantic_search(backend="lancedb")` over the real
+  `LanceDbVectorIndex`). Crucible total now **535** (was 527); no existing
+  test weakened, skipped, or deleted. Hazard search: the only remaining
+  `score > 0` filter is the correct one in `tfidf_scores`; the only
+  `create_table` is the new lazy one; skill docs describe no lancedb score
+  semantics or first-use behavior, so no skill doc changes (sync wrote 0).
+- **Gate evidence on committed HEAD** (local, macOS arm64): `uv lock
+  --check` + `uv sync --all-packages` exit 0; ruff check + format clean
+  (249 files); mypy strict clean (23 files vitools-core-only, 71 files
+  CI-shape); combined pytest vitools-core + yt-md + visceral + crucible
+  **1422 passed** (was 1414 at Part A2); `vitools sync` twice, both 0
+  written (103 unchanged); `validate --strict --check-drift` 0/0;
+  `vitools check` all gates PASS (smoke 6 passed, 1 skipped); `vitools
+  smoke crucible` PASS; double public export zero-diff (161 files per
+  export: guides=4, visuals=24, source_files=131). NOT VERIFIED:
+  real-LanceDB/fastembed execution ([vectors] extra not installed; no
+  model downloads — fakes mimic the cited real semantics) and any CI run
+  (Actions account-blocked). Full record with reverse paths:
+  docs/decisions.md "2026-12-28 (Part A3: cursor bot LanceDB findings on
+  PR #7)".

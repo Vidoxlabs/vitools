@@ -3357,3 +3357,101 @@ below carries a one-line reverse path.
   129,087 B, visceral 64,684 B, yt-md 36,860 B; clean-venv install + MCP
   handshake proofs; `dist/` cleaned). NOT VERIFIED: any CI run (Actions
   account-blocked). Reverse: n/a (evidence record).
+
+## 2026-12-28 (Part A3: cursor bot LanceDB findings on PR #7, branch `fix/crucible-lancedb`)
+
+Two High-severity cursor[bot] review findings on draft PR #7, both in
+`packages/crucible/src/crucible/corpus.py` (the `LanceDbVectorIndex` /
+`semantic_search` lancedb backend), verified real against the code and
+fixed test-first on branch `fix/crucible-lancedb` (branched from
+integration head `f29f022`, NOT from main). Commits: `f351e2e` (finding 1),
+`94b1d03` (finding 2), plus the docs commit recording this entry.
+
+- **Finding 1 (cursor comment 5071030796, "LanceDB semantic hits always
+  dropped", High) — VERIFIED REAL, FIXED in `f351e2e`.** Evidence:
+  `semantic_search`'s lancedb branch kept hits only `if score > 0` after
+  rounding, but `LanceDbVectorIndex.search` returns negated L2 distances
+  (documented "higher = better", always <= 0; only a perfect zero-distance
+  match rounds to 0.0, still not > 0), so every real `backend="lancedb"`
+  search returned zero hits even when nearest neighbors existed. The
+  existing `FakeVectorIndex` returns positive word-overlap scores, which is
+  why no test ever caught it; the `> 0` filter is only meaningful for the
+  tfidf cosine path (non-negative vectors -> cosine in [0,1]). Fix: keep
+  the index's top-k nearest neighbors as-is (only stale sentence ids are
+  skipped, exactly as before); the `> 0` filter remains only inside
+  `tfidf_scores`. The public seam contract is UNCHANGED — `VectorHit.score`
+  stays negated L2: every consumer was checked (`_group_by_chunk`, the MCP
+  `crucible_corpus` tool layer, the CLI) and all pass scores through
+  opaquely; none assumes positive scores, so no normalization was required.
+  Test evidence: `test_semantic_search_lancedb_keeps_negated_l2_hits`
+  (injected fake `VectorIndex` returning hits scored -0.5 / -1.2 / -0.0)
+  observed RED pre-fix (`AssertionError: assert 0 == 2` — empty hits),
+  green post-fix; the same test pins the boundary that a hit whose
+  sentence_id is not in the current sentence set is still skipped as
+  stale. Reverse path: restore the `if score > 0` filter in the lancedb
+  branch (re-breaks every real lancedb search), or normalize scores at the
+  seam — rejected because no consumer requires normalization and it would
+  mean updating every consumer + test deliberately.
+- **Finding 2 (cursor comment 5071030801, "Empty LanceDB table cannot be
+  created", High) — VERIFIED REAL, FIXED in `94b1d03`.** Evidence:
+  `LanceDbVectorIndex._table()` called `create_table(name, data=[],
+  schema=None, exist_ok=True)` when the table did not exist; real LanceDB
+  cannot infer a schema from an empty data list when schema is None, so
+  the first `sync()` failed inside `_table()` before any embeddings were
+  written. The class docstring admitted the class was never exercised by
+  the test suite (Protocol fakes only) — how this shipped. Fix: defer
+  table creation until there is actual data — `_table()` now returns None
+  when the table is missing; `sync()` returns early when there is nothing
+  to add (a fresh index with zero missing sentences is a no-op that
+  creates nothing), creates the table from the first real batch of rows
+  (`create_table(name, data=rows)` — LanceDB infers the schema from real
+  rows, including the vector column dimension), and `search()` returns []
+  when the table does not exist yet instead of raising. The explicit
+  pyarrow-schema alternative was NOT chosen: inferring from real rows
+  keeps the vector dimension coupled to the embedder with no schema to
+  maintain. `require_vectors_extra()` and the lazy-import pattern are
+  intact. Test evidence: new `packages/crucible/tests/
+  test_crucible_lancedb.py` injects fake lancedb/fastembed modules into
+  `sys.modules` BEFORE constructing the index, mimicking real semantics
+  (create_table raises when data is empty and schema is None; create_table
+  with real rows infers the schema; table_names/open_table behave
+  realistically; search returns `_distance` best-first honoring where +
+  limit). Six tests observed RED pre-fix (`ValueError: Cannot infer schema
+  from empty data; pass schema or non-empty data`), all green post-fix:
+  first sync creates the table from real rows, zero-sentence sync on a
+  fresh index creates nothing, search on a never-synced index returns [],
+  second sync opens the existing table and adds only missing sentences
+  (stale rows dropped — existing behavior pinned), search scores are
+  negated L2 best-first, foreign-session rejection, plus an end-to-end
+  `semantic_search(backend="lancedb")` over the real `LanceDbVectorIndex`
+  covering both findings. Reverse path: restore the up-front empty
+  `create_table` in `_table()` (re-breaks first sync on real LanceDB), or
+  switch to an explicit pyarrow schema passed to `create_table`.
+- **Hazard search (same pattern elsewhere)**: the only remaining
+  `score > 0` filter in any package is inside `tfidf_scores`
+  (corpus.py — correct for the cosine path, pinned by existing tests);
+  the only `create_table` call repo-wide is the new lazy one; no other
+  code assumes positive semantic scores or creates lancedb tables. Skill
+  docs (`skills/crucible*/**`) mention lancedb only as "needs the
+  [vectors] extra" — no score-semantics or first-use behavior is described
+  there, so NO skill doc changes were needed and `vitools sync` regenerated
+  nothing (0 written, 103 unchanged, twice).
+- **Gate evidence (local, macOS arm64, commit `94b1d03` + docs)**: `uv
+  lock --check` + `uv sync --all-packages` exit 0; ruff check clean +
+  format clean (249 files); mypy strict clean (23 files vitools-core-only,
+  71 files CI-shape incl. crucible/scripts — the root pyproject.toml
+  lancedb/fastembed `ignore_missing_imports` override untouched and still
+  valid); combined pytest vitools-core + yt-md + visceral + crucible
+  **1422 passed** (58.66s; crucible alone 535, +8 new tests vs the 1414
+  recorded at Part A2); `vitools sync` twice, both 0 written (103
+  unchanged); `validate --strict --check-drift` 0 errors / 0 warnings;
+  `vitools check` all gates PASS (smoke 6 passed, 1 skipped); `vitools
+  smoke crucible` PASS (cli --help/--version, MCP handshake, 8 tools);
+  **double public export zero-diff**: 161 files per export (guides=4,
+  visuals=24, source_files=131), identical trees, temp dirs cleaned.
+- **NOT VERIFIED (honest list)**: real-LanceDB/fastembed execution — the
+  [vectors] extra is not installed in the test environment and no
+  embedding models were downloaded (the no-live-network rule for tests
+  stands); the fakes mimic the cited real LanceDB semantics but a live
+  `backend="lancedb"` run against real lancedb remains unverified. Any CI
+  run (GitHub Actions account-blocked). Reverse: n/a (evidence record).

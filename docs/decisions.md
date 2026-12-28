@@ -1998,3 +1998,55 @@ x2 idempotent (0 written), `validate --strict --check-drift` 0/0.
 - **docs/STATUS.md not updated.** The visceral workstream precedent
   (WO-V0/V1a) records progress in docs/decisions.md only; STATUS.md has
   no visceral section. Reverse: add one if the owner wants it.
+
+## 2026-12-28 (Visceral WO-V2: the two canonical Agent Skills, branch `wo/v2`)
+
+WO-V2 replaces the WO-V0 strict-clean placeholder SKILL.md files with real
+content for `skills/visceral/` (tool-usage) and `skills/visceral-verify/`
+(verifier role): 7 authored files, every factual claim verified against
+`packages/visceral/src/visceral/` (cli.py subcommand list, mcp_server.py's
+8 tools and input models, orchestrator.py's 4 stages and transition graph,
+triage.py's rubric, planner.py's waves/deferral/blocker gate, learning.py's
+inversion/decay, bootstrap.py's harness schemas and auto-detection,
+doctor.py's 8 checks, errors.py's ERROR_EXIT_CODES). No package code
+changed; no new test files.
+
+- **Content structure choices.** SKILL.md bodies carry the operator-facing
+  contract (what Visceral is, when to use it vs fast paths, the 4 stages,
+  the exact triage rubric, the 8 bare-named MCP tools, the 11 CLI
+  subcommands, lease semantics, the fail-closed blocker gate, learning
+  rules, the status transition graph, the error-code table); per-stage
+  detail lives in `references/stage-playbooks.md` (inputs/steps/outputs/
+  failure handling per stage) and `references/harness-delegation-matrix.md`
+  (6 targets x 4 roles: exact materialized paths, per-role least-privilege
+  tool posture, opencode permission derivation, auto-detection markers,
+  safety contract); `skills/visceral-verify/references/verification-
+  checklists.md` carries the per-stage verifier checklists. Both skills
+  keep the WO-V0 frontmatter shape (license/compatibility/metadata author +
+  category, no top-level version, no metadata.version) with new
+  third-person trigger-rich descriptions (554 and 497 chars). Reverse:
+  restore the WO-V0 placeholder SKILL.md files and delete the
+  references/ + agents/ additions.
+- **Second-person prose avoided everywhere, not just in descriptions.**
+  The strict validator's SECOND_PERSON_RE (you/your/yours/yourself/
+  yourselves, case-insensitive) is checked against the SKILL.md BODY as
+  well as the description, so all 7 authored files were written in
+  imperative/third-person prose and grep-verified clean (zero matches).
+  Reverse: none (reintroduces strict-validation failures).
+- **Doc-accuracy deviations found in package code, NOT fixed (WO-V2
+  scope)** — reported to the orchestrator: (1) the
+  `VISCERAL_UNRESOLVED_BLOCKERS` default remediation in errors.py says
+  "(visceral resolve)", but v0.1.0 has no `resolve` CLI subcommand or MCP
+  tool — blocker resolution exists only as the Python API
+  `visceral.planner.resolve_critique`; the skills document the API-only
+  reality. (2) A failed verification leaves the task `completed`, so
+  `visceral_learn` still counts it as a success (only `failed` tasks feed
+  failure_rate); the skills document this exact behavior rather than the
+  intuitive one. Reverse: n/a (documentation only).
+- **Generated outputs regenerated, not hand-edited.** `uv run vitools sync`
+  run twice (idempotent) vendored the new skill files into
+  `plugins/visceral/skills/visceral*/**` and refreshed `skills.sh.json`;
+  the generated copies are committed as-is. Reverse: re-run sync after
+  restoring the placeholders.
+- **docs/STATUS.md not updated** (visceral workstream precedent: decisions
+  only). Reverse: add a section if the owner wants it.

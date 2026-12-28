@@ -1840,3 +1840,18 @@ on `db.SCHEMA_VERSION`; `table tasks has no column named meta_json`).
   instead of `0.5 ** x` because typeshed types `float ** float` as Any
   (negative-base complex case), which fails `no-any-return` under
   `--strict`. Reverse: none needed (behavior identical for base 0.5).
+
+### WO-V1a integration fix: pytest basename collision (orchestrator)
+
+- **Found:** combined `pytest packages/visceral packages/vitools-core packages/yt-md`
+  failed collection with "import file mismatch" — both `packages/visceral/tests/test_errors.py`
+  and `packages/yt-md/tests/test_errors.py` share a basename, and pytest's
+  rootdir-relative module naming collides when both packages are collected in
+  ONE invocation (WO-V3 will add packages/visceral to the CI pytest command,
+  so this had to be fixed now). The WO-V1a session ran the packages in
+  separate invocations, which is why its gate was green.
+- **Fix:** renamed `packages/visceral/tests/test_errors.py` ->
+  `test_visceral_errors.py` via `git mv` (unique basename; matches the
+  package's existing `test_visceral.py` style). No test content changed.
+  Verified: combined run 700 passed (155 visceral + 545 others).
+- **Reverse:** rename back (reintroduces the collection collision).

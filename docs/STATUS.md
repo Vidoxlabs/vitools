@@ -1,6 +1,6 @@
 # ViTools build status
 
-Last updated: 2026-12-28 (Crucible M3 A-RAG corpus + [vectors] guard on branch `crucible/m3`; M2 retrieval/enrichment on `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
+Last updated: 2026-12-28 (Crucible M4 sandboxed trial runner + otel tracing + Hake-gain evaluator on branch `crucible/m4`; M3 A-RAG corpus + [vectors] guard on `crucible/m3`; M2 retrieval/enrichment on `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
 Current branch: `build/foundation` (round-1 head `9d17246` at round-2 start; round-2 milestone work lands on worktree branches such as `r2/m1-findings`, merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
@@ -101,6 +101,65 @@ find_spec("lancedb") None -> exit 6 + exact remediation; positive control
 proves keyword + TF-IDF work in the same venv). Local gate green; NOT
 pushed (orchestrator integrates and pushes). See docs/decisions.md
 "2026-12-28 (Crucible M3...)" for every decision + reverse path.
+
+**CI status (orchestrator, appended after push):** PENDING — GitHub Actions
+remains account-blocked (see M2 note); the orchestrator pushes this
+milestone and retries CI.
+
+### Crucible M4 (branch `crucible/m4`, 2026-12-28)
+
+M4 lands the sandboxed trial runner + otel tracing + the Hake-gain
+evaluator: `crucible/sandbox.py` (the `SandboxBackend` Protocol seam; the
+zero-dep `LocalCleanEnvSandbox` — disposable tempdir per instance,
+argument-lists-only spawning, `stdin=DEVNULL`, minimal env allowlist
+(PATH/SYSTEMROOT pass-through, HOME=sandbox tempdir, LANG=C.UTF-8) plus
+`strip_secret_env` defense-in-depth, `sys.executable -I` Python children,
+POSIX process-group kill on timeout with a documented Windows
+`proc.kill()` fallback, `fork()` seeding for BFTS branching; lazy
+E2B/Modal adapters behind the `[sandbox]` extra whose guard fires
+`CRUCIBLE_SANDBOX_NOT_INSTALLED` exit 6 BEFORE any network, remediation
+naming the exact `uvx --from "vitools-crucible[sandbox] @ git+...`
+command kept in sync with vitool.toml by a test); `crucible/trial.py`
+(the three techniques over schema-v4 `trials`/`trial_nodes`/
+`trial_events` + atomic artifact dirs under `trials/<run_id>/`:
+**exec-script** fans an untrusted script out per item with
+runner-authored statuses, per-item timeouts (grandchild-kill proven),
+secret-env stripping and stdin-closed proofs, wrap_untrusted previews;
+**replicate** is the PaperCoder 3-stage validated state machine
+(plan.json + config.yaml -> specs/*.md + specs.json -> clean-room
+reproduce.sh in a FRESH tempdir with only the declared files) with
+deterministic failure classification (author_ambiguity_or_missing_data
+vs extraction_or_build_error, fixed precedence, Rule A first);
+**bfts** is the 4-stage best-first tree search with enforced
+num_drafts/max_debug_depth/debug_prob/max_steps bounds over an
+injectable RNG seam (never global random), sandbox fork() per root
+draft, and the ablation causal delta); `crucible/otel.py` (always-on
+typed spans — tool_call/reasoning/state_transition/memory_op — as JSON
+lines to traces.jsonl with tr-/sp- + 16-hex injectable ids and
+parent-child linkage; the `OtelSink` Protocol seam; lazy OTLP exporter
+behind find_spec with endpoint/headers presence-only; requested-but-
+unserviceable OTLP is warn-and-continue on stderr + jsonl-only, never
+exit 6); `crucible/eval.py` (**hake-gain**: `g =
+(pass_with-pass_without)/(1-pass_without)` with the pass_without=1.0
+undefined edge failing closed; promotion requires g > 0 AND zero
+regressions, boundary-tested; **fact-check**: offline claim-citation
+STRUCTURE validator — orphan citations, locator mismatches,
+per-modality locator well-formedness incl. youtube `?t=`, stance labels —
+no LLM, no network); schema v4 (`trial_nodes` + `trial_events`,
+idempotent v3->v4 migration with rows preserved); and the
+`crucible_trial` MCP tool wired real (exec-script/replicate/bfts/status;
+stage inputs are caller-scripted JSON mapped onto the new public
+`StaticReplicatePolicy`/`QueueBFTSPolicy` adapters — no LLM inside the
+tool; `crucible_session`/`crucible_claim` remain M5 stubs). Test count:
+**432** crucible tests (94 new), all offline (socket booby-traps cover
+the sandbox, tracer, and evaluator; E2B/Modal/OTLP only through
+Protocol-seam fakes), plus a fresh-venv sandbox-guard proof (base-only
+install -> find_spec("e2b")/("modal") None -> exit 6 + exact
+remediation; positive control: local backend exit 0 in the same venv).
+Local gate green (1272 combined tests; concurrency suites 10x green;
+new timing-sensitive suites 5x stable); NOT pushed (orchestrator
+integrates and pushes). See docs/decisions.md "2026-12-28 (Crucible
+M4...)" for every decision + reverse path.
 
 **CI status (orchestrator, appended after push):** PENDING — GitHub Actions
 remains account-blocked (see M2 note); the orchestrator pushes this

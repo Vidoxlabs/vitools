@@ -2645,3 +2645,163 @@ state — before the implementation). Commits: tests `e39e962`, fix `075ce64`.
   Protocol seam with fakes — no model downloads, ever. Concurrency
   suites run 10x green after adding the threaded re-read race test
   (crucible 4/4, visceral 5/5 every run). Reverse: n/a (test discipline).
+
+## 2026-12-28 (Crucible M4: sandboxed trial runner, otel tracing, Hake-gain evaluator, branch `crucible/m4`)
+
+- **M4 error codes + sandbox install command.** `CRUCIBLE_TRIAL_INVALID`
+  (exit 2: bad trial input, out-of-order stage transition, unknown
+  trial/node id), `CRUCIBLE_SANDBOX_TIMEOUT` (exit 3), 
+  `CRUCIBLE_REPRODUCTION_FAILED` (exit 3, reserved for the M5 CLI
+  surface; M4 returns the structured classification instead of raising),
+  `CRUCIBLE_EVAL_INVALID` (exit 2: hake-gain undefined edge, malformed
+  result files, mismatched case sets). `SANDBOX_EXTRA_INSTALL_COMMAND`
+  mirrors `VECTORS_EXTRA_INSTALL_COMMAND` (`uvx --from
+  "vitools-crucible[sandbox] @ git+...@crucible-v0.1.0#subdirectory=
+  packages/crucible" crucible-mcp`) and is embedded in the
+  `CRUCIBLE_SANDBOX_NOT_INSTALLED` remediation; a test keeps it in sync
+  with vitool.toml. Reverse: edit the constants + remediations in
+  `crucible/errors.py` (the sync tests fail loudly on drift).
+- **Schema v4.** `SCHEMA_VERSION = 4`; `MIGRATIONS[3]` (v3->v4) adds
+  `trial_nodes` (BFTS tree state: node_id PK, trial_id FK CASCADE,
+  session_id FK CASCADE, parent_id NULL for roots, stage, status,
+  metrics_json, debug_depth, created_at, updated_at; index on
+  (trial_id, stage)) and `trial_events` (every validated stage
+  transition: event_id PK, trial_id FK CASCADE, from_status, to_status,
+  detail_json, created_at; index on (trial_id, created_at)). The
+  existing `trials` table is used as-is (technique/status/config_json/
+  result_json carry the state machine) — extended, not duplicated.
+  Idempotent, rows preserved, one write transaction; migration tests
+  hand-build a genuine v3 shape. Events are listed in INSERTION order
+  (rowid), not created_at — transitions inside one run can share the
+  same fixed-width timestamp. Reverse: add MIGRATIONS[4] / edit
+  SCHEMA_STATEMENTS in `crucible/db.py`.
+- **Sandbox env allowlist.** Trial children receive EXACTLY `PATH` and
+  (Windows) `SYSTEMROOT` passed through from the parent env, plus `HOME`
+  forced to the sandbox tempdir and `LANG=C.UTF-8`; everything else is
+  dropped, and `security.strip_secret_env` runs on the final mapping as
+  defense in depth (a declared secret can never reach a trial child even
+  if added to the allowlist later). Documented in
+  `crucible/sandbox.py` (`SANDBOX_ENV_ALLOWLIST`, `build_child_env`);
+  proven by a script-that-prints-env test. Reverse: edit the allowlist
+  tuple (the env tests fail loudly).
+- **Timeout/kill strategy.** Argument lists only (`shell=False`
+  everywhere — grep-proof test), `stdin=DEVNULL`, explicit wall-clock
+  timeouts, `sys.executable -I` for Python children. On timeout the
+  WHOLE process tree dies: POSIX children start a new session
+  (`start_new_session=True`) and the kill SIGKILLs the process group
+  (`os.killpg`, mirroring `vitools_core.smoke._kill_process`), so
+  grandchildren die too (proven by a grandchild-marker test). Windows
+  fallback is `proc.kill()` only — the stdlib has no process-tree kill
+  there; documented limitation, POSIX-only tests skipif on win32. NO
+  host Docker socket mounts anywhere (grep proof). Reverse: edit
+  `_kill_process_tree` / `LocalCleanEnvSandbox.run` in
+  `crucible/sandbox.py`.
+- **Lazy E2B/Modal adapters.** SDK imports inside `_connect`, guarded by
+  `require_sandbox_extra` (find_spec, no import); `make_sandbox("e2b"|
+  "modal")` without the extra raises `CRUCIBLE_SANDBOX_NOT_INSTALLED`
+  exit 6 BEFORE any network (fresh-venv proof: base-only install ->
+  find_spec("e2b") None -> exit 6 + exact remediation; positive control:
+  local backend exit 0 in the same venv). Remote providers expose a
+  command-STRING API, so adapters join argv with `shlex.join` — the
+  argument-lists-only rule governs LOCAL spawning, which never invokes a
+  shell. Network behavior is exercised ONLY through injected fake
+  clients (an injected client means the SDK is never looked up). Root
+  pyproject.toml gains a mypy `ignore_missing_imports` override for
+  e2b/modal/opentelemetry (same pattern as lancedb/fastembed). Reverse:
+  delete the adapters + the override block.
+- **exec-script contract (Code Mode).** The UNTRUSTED script is seeded
+  as `trial_script.py` and invoked ONCE PER ITEM as
+  `python -I trial_script.py item-<i>.json`; the RUNNER authors each
+  item's status (exit 0 -> processed, non-zero -> failed, timeout ->
+  timeout), so a hostile script cannot forge its own summary. Items:
+  JSON array or JSONL, 1-100 (production fan-outs are 10-100; the bound
+  accepts small fixtures). Raw per-item logs on disk (storage-layer
+  raw), returned previews wrap_untrusted-wrapped and bounded (2000
+  chars). Reverse: edit `run_exec_script` in `crucible/trial.py`.
+- **PaperCoder classification rules (deterministic, fixed precedence).**
+  Rule A -> `author_ambiguity_or_missing_data`: the failure output
+  references a config-declared data file (`plan.data_files`), or shows a
+  missing-file signature ("No such file or directory" / "cannot find" /
+  "not found") for a path that is not one of the declared build files.
+  Rule B -> `extraction_or_build_error` (default): Python/shell error
+  signatures (Traceback, SyntaxError, ImportError, ModuleNotFoundError,
+  NameError, "command not found") or any failure not matching Rule A.
+  Rule A is checked FIRST. Stage inputs come from the injectable
+  `ReplicatePolicy` seam (scripted fixtures in tests; the MCP tool maps
+  caller-scripted JSON onto `StaticReplicatePolicy` — no LLM inside the
+  tool). Stage 2 persists `specs.json` so stage 3 consumes stored
+  artifacts instead of re-invoking the policy. The clean room is always
+  a FRESH local tempdir with ONLY the declared files + reproduce.sh
+  (stage-1/2 artifacts never leak in; proven by an `ls -A` test); sh/
+  bash found via `shutil.which`, absent shell -> `CRUCIBLE_TRIAL_INVALID`
+  with a clear message (documented Windows limitation; tests skip via
+  capability-guarded skipif). Reverse: edit
+  `classify_reproduction_failure` / `replicate_reproduce`.
+- **BFTS bounds + RNG seam.** Bounds (owner choices): `1 <= num_drafts
+  <= 8`, `0 <= max_debug_depth <= 10`, `0.0 <= debug_prob <= 1.0`,
+  `1 <= max_steps <= 100` — all validated fail-closed with boundary
+  tests (depth reached -> no more debug children for that node; draw ==
+  prob does NOT debug, strict `<`; max_steps reached -> halt exactly).
+  The RNG seam is an injectable `Callable[[], float]` — never global
+  `random`; the default is a per-run `random.Random(0)`. Root drafts
+  each run in their own sandbox `fork()` (the branching seam; proven by
+  a counting sandbox). Agenda compares nodes by `metrics["score"]`
+  (ties by node_id); ablation records the with/without causal delta in
+  `result_json`. Node ids: `<trial_id>-n<seq>`. Reverse: edit the
+  `bfts_*` functions in `crucible/trial.py`.
+- **Otel fallback behavior (warn-and-continue, NO exit-6).** The base
+  install ALWAYS writes typed spans (`tool_call`, `reasoning`,
+  `state_transition`, `memory_op`) as one deterministic JSON line per
+  finished span to the session's `traces.jsonl`; ids are `tr-`/`sp-` +
+  16 hex (injectable factory; default uuid4-based). OTLP export is
+  requested via `OTEL_EXPORTER_OTLP_ENDPOINT` presence, an injected
+  sink, or `otlp=True`; when requested but unserviceable (no endpoint,
+  or the `[otel]` extra missing) the tracer prints ONE stderr warning
+  and continues jsonl-only — deliberately NOT an exit-6 like the
+  sandbox/vectors guards, because tracing must never break the research
+  flow. `OTEL_EXPORTER_OTLP_HEADERS` is presence-only (never logged or
+  serialized; proven by a sentinel test). `OtelSink` is the Protocol
+  seam; `OtlpSpanSink` imports opentelemetry lazily behind find_spec and
+  is never exercised against a real collector. Reverse: edit
+  `crucible/otel.py` (the fallback tests fail loudly).
+- **Hake-gain edge cases.** `g = (pass_with - pass_without) /
+  (1 - pass_without)` over exactly-paired case sets (JSON result files
+  `{"cases": [{case_id, passed}]}` or in-memory). `pass_without == 1.0`
+  -> g undefined -> `CRUCIBLE_EVAL_INVALID` with a clear message (fail
+  closed, no inf/nan); rates outside [0,1], empty sets, and mismatched
+  case-id sets likewise rejected. PROMOTION REQUIRES `g > 0` AND zero
+  regressions (no previously-passing case may fail with the candidate);
+  boundary-tested: g = 0 exactly -> reject; g > 0 with one regression ->
+  reject; g > 0 zero regressions -> promote. Reverse: edit
+  `hake_gain` / `evaluate_promotion` in `crucible/eval.py`.
+- **Fact-check structural rules (offline, no LLM).**
+  `validate_report_structure` reuses M1's `audit_report_citations` /
+  `CITATION_RE` for resolution (unknown ids -> `orphan_citation`;
+  locator mismatches -> `locator_mismatch`) and adds: per-modality
+  locator well-formedness for carried locators (youtube:
+  `<watch-url>?t=<seconds>` per `enrich.youtube_locator`; web: http(s)
+  URL; pdf: `page <n>` / `#page=<n>`; repo: `path#L<n>` / `path:<n>` —
+  M4's documented choice, M1-M3 stored locators as free text except
+  youtube) -> `malformed_locator`; cited claims' stance labels must be
+  in `claims.STANCES` -> `invalid_stance`. A citation carrying no
+  locator is structurally fine. Reverse: edit the `_LOCATOR_RES` table /
+  `validate_report_structure`.
+- **MCP wiring choice.** `crucible_trial` is REAL for
+  exec-script/replicate/bfts/status with compact pydantic models;
+  stage inputs are caller-scripted JSON mapped onto the new public
+  `trial.StaticReplicatePolicy` / `trial.QueueBFTSPolicy` adapters (the
+  M5 wiring seam — the calling agent scripts decisions, the tool owns
+  validation/bounds/persistence/execution; no LLM inside the tool).
+  `crucible_session` and `crucible_claim` remain stubs until M5
+  (recorded); the M2 stub-probe test was updated accordingly. The
+  replicate clean room is always a fresh LOCAL sandbox in M4 (remote
+  clean rooms are M5); `backend` applies to exec-script and bfts
+  preliminary. Schema budget test stays green (well under 16 KiB).
+  Reverse: restore the stub body in `crucible/mcp_server.py`.
+- **Offline test discipline extended to M4.** Socket booby-trap tests
+  cover the sandbox (local + fake-client remote + guard path), the
+  tracer (jsonl + fake sink + warn-and-continue), and the evaluator;
+  E2B/Modal/OTLP are never contacted — only Protocol-seam fakes.
+  Concurrency suites 10x green (14 tests every run); the new
+  timing-sensitive suites (sandbox/trial/MCP-m4) 5x stable. Reverse:
+  n/a (test discipline).

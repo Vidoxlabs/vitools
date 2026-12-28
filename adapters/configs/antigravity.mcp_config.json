@@ -1,5 +1,14 @@
 {
   "mcpServers": {
+    "visceral": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/Vioxniv/vitools.git@visceral-v0.1.0#subdirectory=packages/visceral",
+        "visceral-mcp"
+      ],
+      "timeoutSeconds": 300
+    },
     "yt-md": {
       "command": "uvx",
       "args": [

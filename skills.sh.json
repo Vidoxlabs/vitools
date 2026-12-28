@@ -12,6 +12,13 @@
       ]
     },
     {
+      "title": "Visceral",
+      "description": "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination.",
+      "skills": [
+        "visceral"
+      ]
+    },
+    {
       "title": "YouTube to Markdown",
       "description": "Tiered YouTube-to-Markdown transcription and Roblox research mining tool (captions-first via youtube-transcript-api with local yt-dlp and MLX/Faster-Whisper fallback).",
       "skills": [

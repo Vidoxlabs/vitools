@@ -21,6 +21,17 @@
       "strict": true
     },
     {
+      "name": "visceral",
+      "source": "./plugins/visceral",
+      "description": "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination.",
+      "category": "Developer Tools",
+      "tags": [
+        "vitools",
+        "visceral"
+      ],
+      "strict": true
+    },
+    {
       "name": "yt-md",
       "source": "./plugins/yt-md",
       "description": "Tiered YouTube-to-Markdown transcription with local Whisper fallback",

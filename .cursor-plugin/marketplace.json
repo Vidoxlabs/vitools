@@ -13,6 +13,14 @@
       }
     },
     {
+      "name": "visceral",
+      "source": "./plugins/visceral",
+      "metadata": {
+        "description": "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination.",
+        "version": "0.1.0"
+      }
+    },
+    {
       "name": "yt-md",
       "source": "./plugins/yt-md",
       "metadata": {

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "visceral",
+  "version": "0.1.0",
+  "description": "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination.",
+  "author": {
+    "name": "Vioxniv",
+    "url": "https://github.com/Vioxniv"
+  },
+  "homepage": "https://github.com/Vioxniv/vitools/tree/main/packages/visceral",
+  "repository": "https://github.com/Vioxniv/vitools",
+  "license": "MIT",
+  "keywords": [
+    "vitools",
+    "visceral"
+  ],
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "displayName": "Visceral",
+      "toolNamespace": "visceral"
+    },
+    "com.openai": {
+      "interface": {
+        "displayName": "Visceral",
+        "shortDescription": "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination.",
+        "category": "Developer Tools",
+        "capabilities": [
+          "Read"
+        ],
+        "brandColor": "#1A73E8",
+        "logo": "./assets/logo.png",
+        "defaultPrompt": [
+          "Run visceral_doctor to verify visceral readiness"
+        ]
+      }
+    },
+    "com.google.antigravity": {}
+  }
+}

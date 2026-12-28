@@ -1,0 +1,16 @@
+{
+  "name": "visceral",
+  "version": "0.1.0",
+  "description": "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination.",
+  "author": {
+    "name": "Vioxniv",
+    "url": "https://github.com/Vioxniv"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/Vioxniv/vitools/tree/main/packages/visceral",
+  "repository": "https://github.com/Vioxniv/vitools",
+  "keywords": [
+    "vitools",
+    "visceral"
+  ]
+}

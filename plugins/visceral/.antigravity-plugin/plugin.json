@@ -1,0 +1,15 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "visceral",
+  "displayName": "Visceral",
+  "version": "0.1.0",
+  "description": "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination.",
+  "author": {
+    "name": "Vioxniv",
+    "url": "https://github.com/Vioxniv"
+  },
+  "logo": "assets/logo-antigravity.png",
+  "suggestedPrompts": [
+    "Run visceral_doctor to verify visceral readiness"
+  ]
+}

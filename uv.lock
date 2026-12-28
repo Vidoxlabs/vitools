@@ -12,6 +12,7 @@ resolution-markers = [
 [manifest]
 members = [
     "vitools-core",
+    "vitools-visceral",
     "vitools-yt-md",
 ]
 
@@ -2002,6 +2003,17 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.9.0,<3.0.0" },
     { name = "pyyaml", specifier = ">=6.0.0,<7.0.0" },
 ]
+
+[[package]]
+name = "vitools-visceral"
+version = "0.1.0"
+source = { editable = "packages/visceral" }
+dependencies = [
+    { name = "mcp" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "mcp", specifier = ">=2.2.0,<3.0.0" }]
 
 [[package]]
 name = "vitools-yt-md"

@@ -12,6 +12,14 @@ Multi-harness agent plugins, MCP servers, and portable Agent Skills built from o
 
 Skills-only bundle packaging the four ViTools meta-authoring skills (create-vitool, sync-adapters, validate-vitool, tool-visuals) for every harness.
 
+## Visceral (`visceral`)
+
+- Version: 0.1.0
+- Kind: tool
+- Adapters: claude-code, codex, cursor, mistral-vibe, antigravity, opencode, agent-plugins, skills-sh
+
+Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination.
+
 ## YouTube to Markdown (`yt-md`)
 
 - Version: 0.1.0

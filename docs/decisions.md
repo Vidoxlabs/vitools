@@ -2007,3 +2007,152 @@ from a manifest plus the notes on disk. Decisions, each with its reverse path:
   implementation (collection error `ModuleNotFoundError: No module named
   'yt_md.index'`; lazy-imports subprocess `assert 1 == 0`). NOT verified
   here: nothing live — the command is offline by construction.
+
+## 2026-12-27 (Round 3 M5: yt-md sheets sync — Google Sheets/Drive RRT sync, branch `fp/m5`)
+
+`yt-md sheets sync --manifest <file>` syncs the RRT — the SAME rows
+`yt-md index` computes — to Google Sheets and uploads the `Transcript Ready`
+note `.md` files to Google Drive, so the sheet's Transcript File Link column
+carries Drive links like the owner's existing RRT sheet. Decisions, each with
+its reverse path:
+
+- **Dependency choice: `google-auth` + `requests` ONLY.** The `[sheets]`
+  extra adds `google-auth>=2.35.0` (service-account credentials) and
+  `requests>=2.31.0` (Sheets v4 / Drive v3 REST transport) — explicitly NO
+  `google-api-python-client` and NO `gspread` (owner-mandated minimal set).
+  `requests` is already present transitively via `youtube-transcript-api`, so
+  the real installed delta is `google-auth` 2.63.7 + `pyasn1` 0.6.5 +
+  `pyasn1-modules` 0.4.2. The base install never imports either library
+  (lazy imports inside `default_transport_factory`, correction 16; the
+  lazy-imports test now blocks `google`/`requests` too). Reverse: swap the
+  transport for google-api-python-client and delete the HttpTransport seam.
+- **Command shape: `yt-md sheets sync --manifest <file> [--output-dir DIR]
+  [--spreadsheet-id ID] [--drive-folder-id ID] [--credentials PATH]`**, with
+  each ID/credential also settable via `YT_MD_SHEETS_SPREADSHEET_ID` /
+  `YT_MD_DRIVE_FOLDER_ID` / `YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON`; the CLI
+  argument wins over the env var (documented in SKILL.md, the CLI reference,
+  and install.md; tested both directions). `--manifest` is a named flag (not
+  a positional) per the owner's example. Reverse: positional source + env-only
+  IDs.
+- **RRT reuse: the shared M4 join.** `index.collect_rrt_rows` (extracted from
+  `run_index` in a behavior-preserving refactor — all 52 M4 index tests stay
+  green) computes the rows; the sheets sync adds Drive links and the sheet
+  write on top. One join implementation, two frontends. Reverse: give sheets
+  its own join (duplicates M4 logic — rejected).
+- **Hyperlink mechanism: `=HYPERLINK("<url>","<label>")` formulas under
+  `valueInputOption=USER_ENTERED`** (chosen over `textFormatRuns` with a
+  `link`): the YouTube Video Link cell links the canonical watch URL with the
+  row title as label, the Transcript File Link cell links the Drive
+  `webViewLink` with the note file name as label. Formula-string quotes are
+  doubled and whitespace collapsed (tested against the exact payload shape).
+  Reverse: plain URL cells (loses clickable titles) or textFormatRuns
+  (two-request complexity).
+- **Idempotency strategy: read-then-write keyed on Ref ID.** The sync reads
+  columns A-E (`values.get`), UPDATES rows whose Ref ID already exists (one
+  `values.batchUpdate`, ranges `A<row>:E<row>`), and APPENDS new rows (one
+  `values.append`, `insertDataOption=INSERT_ROWS`); an empty sheet receives
+  the RRT header row plus all rows in one append, and a non-empty sheet is
+  assumed to carry the header in row 1 (Ref IDs match in rows 2+). Drive
+  files are REUSED by name within the folder (`files.list` query with
+  `name = … and <folder> in parents and trashed = false`) instead of
+  re-uploaded, so a re-run performs zero uploads and zero duplicate rows
+  (proven by a stateful fake backend across two runs). Duplicate Ref IDs in
+  the manifest: first row wins, later ones warned to stderr and skipped. The
+  sync never deletes sheet rows. Reverse: blind append (duplicates on every
+  re-run — rejected).
+- **Auth mode: service-account JSON is primary; OAuth desktop flow
+  DEFERRED.** The credentials path comes from `--credentials` /
+  `YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON`; scopes are `auth/spreadsheets` +
+  `auth/drive.file` (least privilege; switch to `auth/drive` if reuse-by-name
+  must see files the app did not create). The spreadsheet and folder must be
+  shared with the service-account email. Reverse: implement the OAuth
+  installed-app flow in `default_transport_factory`.
+- **Error codes (three new, matching the round-2 M2 asr pattern).**
+  `YT_SHEETS_NOT_INSTALLED` exit 6 (shared missing-prerequisite class;
+  probed via `importlib.util.find_spec` on `google.auth` + `requests` BEFORE
+  any network activity — note `find_spec("google.auth")` RAISES
+  ModuleNotFoundError when the parent `google` package is absent, which the
+  probe maps to not_installed exactly like a None result);
+  `YT_SHEETS_CONFIG_INVALID` exit 2 (shared usage class; missing IDs /
+  credentials path / unloadable credentials file);
+  `YT_SHEETS_SYNC_FAILED` exit 7 (shared present-but-failed class; Google
+  HTTP 403/429/5xx, network errors, malformed API responses). Error messages
+  name exception TYPES only — raw texts can contain paths or tokens.
+  `SHEETS_EXTRA_INSTALL_COMMAND` (the `uvx --from "vitools-yt-md[sheets] @
+  …" yt-md` form, CLI binary because the command is CLI-only) is kept in sync
+  with vitool.toml by a test, same pattern as the asr constant. Reverse: give
+  each code its own exit number and update `ERROR_EXIT_CODES` + the restated
+  tables (test_errors.py, test_site_export.py count 10 → 13).
+- **Schema extension fields (owner-mandated).** `[runtime.extras.<name>]`
+  gains `permissions.network_outbound` (bool; true for sheets — the extra
+  makes outbound Google API calls), `secrets_optional` (env-var NAMES only;
+  `YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON`), and `env_optional`
+  (`YT_MD_SHEETS_SPREADSHEET_ID`, `YT_MD_DRIVE_FOLDER_ID`). JSON Schema +
+  `ExtraSpec`/`ExtraPermissions` pydantic models extended with
+  `additionalProperties: false` / `extra="forbid"` kept everywhere; bundled
+  schema copy refreshed via `vitools sync`; valid/invalid schema tests added
+  (the malformed-shape tests pass vacuously pre-extension because
+  additionalProperties already rejected the unknown fields — they guard
+  against over-permissive changes; the load tests prove the extension).
+  Reverse: drop the three fields from schema + model + the yt-md declaration.
+- **Measured sizes + method (macOS arm64, 2026-12-27).** INSTALLED delta:
+  two fresh `uv venv --python 3.12` environments, `du -sk` immediately after
+  `uv pip install` (uv compiles bytecode at install, so post-install runs do
+  not skew the numbers — verified: a venv measured 58364 KB fresh vs 60356 KB
+  after running commands): base `./packages/yt-md` = 58364 KB (57.0 MiB) vs
+  `./packages/yt-md[sheets]` = 61084 KB (59.7 MiB) → **2720 KB ≈ 2.7 MiB**,
+  recorded as `approximate_installed_size_mb = 2.7`. DOWNLOAD delta: HEAD
+  Content-Length of the three added wheel URLs from a cold-cache
+  `uv pip install -v` log = 283441 + 84807 + 181259 = 549507 B ≈ **0.55 MB**.
+  Reverse: n/a (measurements).
+- **CLI-only in M5** — no MCP tool exposes the sync (the MCP contract test
+  still asserts exactly `yt_transcribe`/`yt_metadata`/`yt_doctor`; sync makes
+  outbound calls with user credentials, which do not belong in a
+  tool-callable surface yet). Reverse: add a `yt_sheets_sync` tool in
+  mcp_server.py plus contract-test updates.
+- **Transport seam.** Every HTTP call goes through the injectable
+  `HttpTransport` Protocol; the real implementation wraps google-auth's
+  `AuthorizedSession` (over `requests`). Tests inject a stateful in-memory
+  fake Google backend — zero real `requests`/google-auth calls, zero real
+  credential files, zero network. mypy: per-module
+  `ignore_missing_imports` override for `google.*` in the root pyproject.toml
+  (google-auth is NOT installed in the base/CI env because
+  `uv sync --all-packages` skips extras; never inline `type: ignore`).
+  Reverse: call requests directly (untestable offline — rejected).
+- **Truly-absent-env proof (not a mocked import).** Fresh
+  `uv venv --python 3.12` + `uv pip install ./packages/yt-md` (base only):
+  `find_spec("google")` is None and `find_spec("google.auth")` raises
+  ModuleNotFoundError (parent absent — google-auth genuinely not installed;
+  `requests` IS present transitively, so the probe's decisive signal is
+  google.auth); `probe_sheets_status()` reports `not_installed`; `yt-md
+  --version` exits 0; and `yt-md sheets sync --manifest list.txt
+  --spreadsheet-id fake --drive-folder-id fake --credentials
+  /nonexistent/creds.json` (with HTTPS_PROXY pointed at an unreachable
+  address as a booby trap) exits **6** with `YT_SHEETS_NOT_INSTALLED` and the
+  exact uvx remediation — despite the nonexistent credentials path (would be
+  exit 2 if reached) and the dead proxy (would be exit 7/1 if any HTTP were
+  attempted), proving the probe fires before credentials load and before any
+  network. The with-extra venv (`./packages/yt-md[sheets]` + vitools-core +
+  pytest) reports `probe_sheets_status() == installed` and runs the full
+  suite green. Both venvs cleaned up afterwards. Reverse: n/a (verification).
+- **Intentional test updates (additions, not weakenings).**
+  `tests/test_errors.py` restated table + two new sync tests;
+  `test_site_export.py` taxonomy count 10 → 13 with the three new codes
+  asserted; `test_lazy_imports.py` gains `import yt_md.sheets` and blocks
+  `google`/`requests` in HEAVY; `test_configs_extras.py` gains a real-repo
+  test for `vitools configs --extra yt-md:sheets` (verified live: exit 0,
+  the direct-reference form in all 6 harness server entries). 29 new sheets
+  tests, each shown failing first (collection `ModuleNotFoundError: No module
+  named 'yt_md.sheets'`, then CLI argparse `invalid choice: 'sheets'`).
+- **Refactor note (multi-error precedence).** Extracting
+  `collect_rrt_rows` changed which error surfaces when TWO things are wrong
+  at once in `yt-md index` (format/output-path errors now precede
+  manifest/state errors); no test covers combined errors and single-error
+  behavior is byte-identical (all 52 M4 tests green). Reverse: restore the
+  old orchestration order inside `run_index`.
+- **NOT verified in M5 (impossible offline by constraint):** real Google API
+  behavior (payload shapes are tested against a fake transport, not the live
+  API), real OAuth/service-account auth (credentials object faked; no real
+  credential file ever read), live end-to-end sync, and the uvx `[sheets]`
+  form against the real GitHub remote (repo private/untagged, correction 21).
+  `vitools clients` skipped (needs network).

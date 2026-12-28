@@ -395,7 +395,7 @@ baseline), each shown failing before its fix. Full evidence: docs/decisions.md
 
 | Milestone | State | Last commit | What is left |
 | :-- | :-- | :-- | :-- |
-| R3-M4 Research Reference Table generator (`yt-md index`) | in progress (local gate green; CI pending) | `4048321` `713f254` `491588f` `d4fd094` + this docs commit on top (branch head at handoff per `git log`) | orchestrator merge + push; CI green; flip to done and add the CI run link |
+| R3-M4 Research Reference Table generator (`yt-md index`) | done (local gate green; CI run [52192456051](https://github.com/Vioxniv/vitools/actions/runs/52192456051) all 7 jobs success) | `b87d547` (branch head at handoff per `git log`) | none — recorded done per orchestrator |
 
 Delivered on branch `fp/m4` (cut from `feat/yt-md-proxy-rrt` at `222173d`,
 includes the completed M1 proxy-correctness and M2 batch-mode work):
@@ -423,3 +423,50 @@ shared `YT_BATCH_MANIFEST_INVALID` / `YT_OUTPUT_PATH_UNSAFE` (exit 2), clean
 messages, never a traceback. 52 new tests (701 total vs 649 baseline), each
 shown failing before its fix. Full evidence: docs/decisions.md 2026-12-27
 Round 3 M4 entry. Commits are local on `fp/m4`; never pushed.
+
+## Round 3 M5: yt-md sheets sync — Google Sheets/Drive RRT sync (branch `fp/m5`, worktree `vitools-fp-m5`)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| R3-M5 Google Sheets/Drive RRT sync (`yt-md sheets sync`, `[sheets]` extra) | in progress (local gate green; CI pending) | `e68551d` `dada83c` `3ac110b` `d2dd64e` `609ea5a` `28ba5b3` + this docs commit on top (branch head at handoff per `git log`) | orchestrator merge + push; CI green; flip to done and add the CI run link |
+
+Delivered on branch `fp/m5` (cut from `feat/yt-md-proxy-rrt` at `b87d547`,
+includes the completed M1 proxy-correctness, M2 batch-mode, and M4 index
+work): `yt-md sheets sync --manifest <file>` — CLI-only in M5 (no MCP tool),
+requires the optional `[sheets]` extra (`google-auth` + `requests` only; no
+google-api-python-client/gspread). (1) Computes the RRT rows through the
+SHARED M4 join (`index.collect_rrt_rows`, extracted behavior-preservingly —
+all 52 M4 tests green). (2) Uploads each `Transcript Ready` note to the
+configured Drive folder (v3 multipart upload; existing files reused by name
+via `files.list`) and uses the `webViewLink` (or the
+`https://drive.google.com/file/d/<id>/view` fallback) for the Transcript
+File Link column; pending/IP-blocked rows sync with empty links and their
+Status. (3) Writes rows to columns A-E of the first sheet (Sheets v4
+`values.get`/`batchUpdate`/`append`, `USER_ENTERED`) with
+`=HYPERLINK("<url>","<label>")` formulas preserving cell hyperlinks.
+(4) Idempotent on re-run: updates existing rows by Ref ID, appends new rows,
+reuses Drive files by name — proven across two runs against a stateful fake
+backend. (5) Missing extra → `YT_SHEETS_NOT_INSTALLED` exit 6 BEFORE any
+network (find_spec probe); missing config → `YT_SHEETS_CONFIG_INVALID`
+exit 2; Google HTTP 403/429/5xx, network, malformed responses →
+`YT_SHEETS_SYNC_FAILED` exit 7; messages name exception types only.
+(6) Config: `--spreadsheet-id`/`--drive-folder-id`/`--credentials` fall back
+to `YT_MD_SHEETS_SPREADSHEET_ID`/`YT_MD_DRIVE_FOLDER_ID`/
+`YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON` (arg wins). (7) `[runtime.extras.sheets]`
+declared with measured `approximate_installed_size_mb = 2.7` plus the
+owner-mandated `permissions.network_outbound = true`, `secrets_optional`,
+`env_optional` (schema + ExtraSpec extended, `extra="forbid"` kept).
+Measured 2026-12-27 macOS arm64: base fresh venv 58364 KB (57.0 MiB) vs
++[sheets] 61084 KB (59.7 MiB) = 2720 KB ≈ 2.7 MiB installed delta
+(google-auth + pyasn1 + pyasn1-modules; requests already transitive);
+~0.55 MB download delta (wheel Content-Lengths). Truly-absent-env proof:
+fresh base venv — `find_spec("google")` None / `find_spec("google.auth")`
+raises ModuleNotFoundError, `yt-md --version` exit 0, `yt-md sheets sync`
+exits 6 with the exact uvx remediation despite a nonexistent credentials
+path and a dead proxy (probe fires before credentials/network); with-extra
+venv runs the full suite green. 29 new sheets tests + schema/configs/
+taxonomy tests, each shown failing first. All HTTP through an injectable
+transport seam — zero real network in tests. Full evidence: docs/decisions.md
+2026-12-27 Round 3 M5 entry. NOT verified (impossible offline): real Google
+API behavior, real auth, live sync. Commits are local on `fp/m5`; never
+pushed.

@@ -69,6 +69,9 @@ yt-md batch <source> [--output-dir DIR] [--languages LANG ...]
              [--allow-external-output] [--delay-seconds N]
 yt-md index <source> [--output-dir DIR] [--output PATH]
              [--format html|markdown|csv] [--allow-external-output]
+yt-md sheets sync --manifest FILE [--output-dir DIR]
+             [--spreadsheet-id ID] [--drive-folder-id ID]
+             [--credentials PATH] [--allow-external-output]
 yt-md --version
 ```
 
@@ -77,12 +80,16 @@ yt-md --version
   even with this flag.
 - Exit codes: 0 success, 1 internal error, 2-7 per the error table in
   SKILL.md. Exit 6 is the shared "missing prerequisite" class:
-  `YT_MISSING_FFMPEG`, `YT_MISSING_JS_RUNTIME`, and (round-2 M2)
-  `YT_ASR_NOT_INSTALLED` — the last is raised when captions are unavailable
-  AND `max_tier="asr"` AND the `[asr]` speech extra is absent, BEFORE any
-  audio download; its remediation gives the exact
-  `uvx --from "vitools-yt-md[asr] @ …"` install command. `YT_ASR_FAILED`
-  remains exit 7. Diagnostics go to stderr; `--json` payloads go to stdout.
+  `YT_MISSING_FFMPEG`, `YT_MISSING_JS_RUNTIME`, (round-2 M2)
+  `YT_ASR_NOT_INSTALLED`, and (round-3 M5) `YT_SHEETS_NOT_INSTALLED` — the
+  last is raised when `yt-md sheets sync` runs without the `[sheets]` extra,
+  BEFORE any network activity; its remediation gives the exact
+  `uvx --from "vitools-yt-md[sheets] @ …"` install command. Exit 7 is the
+  shared "present but failed" class: `YT_ASR_FAILED` and (round-3 M5)
+  `YT_SHEETS_SYNC_FAILED` (Google API/auth/network failures during the sync).
+  Exit 2 covers usage errors including (round-3 M5)
+  `YT_SHEETS_CONFIG_INVALID` (missing sync configuration). Diagnostics go to
+  stderr; `--json` payloads go to stdout.
 
 ### `yt-md batch <source>` (round-3 M2, CLI only — no MCP tool)
 
@@ -199,6 +206,65 @@ traversal, outside the workspace without the flag, unwritable target,
 unknown format); 1 via the top-level internal-error boundary. Never a
 traceback.
 
+### `yt-md sheets sync --manifest <file>` (round-3 M5, CLI only — no MCP tool)
+
+Syncs the RRT — the SAME rows `yt-md index` computes (shared
+`index.collect_rrt_rows` join) — to Google Sheets and uploads the
+`Transcript Ready` note `.md` files to Google Drive, so the sheet's
+Transcript File Link column carries Drive links. Unlike index mode this
+command makes OUTBOUND network calls (Google APIs) and requires the optional
+`[sheets]` extra (`google-auth` + `requests`; without it the command fails
+fast with `YT_SHEETS_NOT_INSTALLED`, exit 6, BEFORE any network activity).
+
+| Parameter | Type | Default | Limits / notes |
+| :-- | :-- | :-- | :-- |
+| `--manifest` | string | required | Manifest file; identical formats and row rules as `yt-md batch`/`index` (shared parser; malformed rows raise `YT_BATCH_MANIFEST_INVALID`, exit 2, before any network) |
+| `--output-dir` | string | `"./notes/transcripts"` | Notes directory joined with the manifest (same resolution/containment rules as `transcribe`); read-only |
+| `--spreadsheet-id` | string \| null | `YT_MD_SHEETS_SPREADSHEET_ID` | Target spreadsheet ID; the CLI argument wins over the env var; neither set is `YT_SHEETS_CONFIG_INVALID` (exit 2) |
+| `--drive-folder-id` | string \| null | `YT_MD_DRIVE_FOLDER_ID` | Target Drive folder ID; same precedence rule |
+| `--credentials` | string \| null | `YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON` | Service-account JSON key file path (primary auth mode; OAuth desktop flow deferred); same precedence rule; an unloadable file is `YT_SHEETS_CONFIG_INVALID` (exit 2) |
+| `--allow-external-output` | bool | `false` | Same as `transcribe` (applies to `--output-dir`) |
+
+**Behavior.** (1) The missing-extra probe (`importlib.util.find_spec` on
+`google.auth` and `requests`) runs FIRST — exit 6 before any network.
+(2) Config resolution (arg beats env) — exit 2 on missing values.
+(3) The shared offline RRT join. (4) Each `Transcript Ready` note is
+uploaded to the Drive folder (Drive v3 `uploadType=multipart`; the
+`webViewLink` — or the `https://drive.google.com/file/d/<id>/view`
+fallback — fills the Transcript File Link column); existing files are
+REUSED by name within the folder (`files.list` query) instead of
+re-uploaded. Pending / IP-blocked rows sync with an empty transcript link
+and their Status. (5) The rows are written to columns A-E of the first
+sheet via Sheets v4 REST: existing rows are read (`values.get`), rows whose
+Ref ID already exists are UPDATED in place (one `values.batchUpdate`), new
+rows are APPENDED (one `values.append`); an empty sheet receives the RRT
+header row plus all rows in one append, and a non-empty sheet is assumed to
+carry the header in row 1. Duplicate Ref IDs in the manifest: first row
+wins, later ones are warned to stderr and skipped. The sync never deletes
+sheet rows.
+
+**Hyperlinks.** The YouTube Video Link and Transcript File Link cells are
+written as `=HYPERLINK("<url>","<label>")` formulas under
+`valueInputOption=USER_ENTERED` (formula-string quotes doubled, whitespace
+collapsed), so the sheet keeps clickable links like the owner's existing
+RRT sheet. The video URL is always the canonical watch URL built from the
+validated video ID.
+
+**Auth.** Service-account JSON (path via `--credentials` /
+`YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON`) is the primary mode; the spreadsheet
+and Drive folder must be shared with the service-account email. OAuth
+desktop flow is deferred (docs/decisions.md). Credentials load lazily; error
+messages name exception types only, never raw texts (no path/token leaks).
+
+**Exit codes.** 0 success; 6 `YT_SHEETS_NOT_INSTALLED` (extra absent, before
+any network); 2 `YT_SHEETS_CONFIG_INVALID` (missing IDs/credentials) and
+shared manifest/state errors; 7 `YT_SHEETS_SYNC_FAILED` (Google HTTP
+403/429/5xx, network failures, malformed API responses — 403 usually means
+the sheet/folder is not shared with the service-account email, 429 means
+wait and re-run); 1 via the top-level internal-error boundary. Never a
+traceback. A one-line `sheets sync summary: rows=N updated=X appended=Y
+uploaded=Z reused=W` goes to stderr.
+
 ## Environment variables
 
 | Variable | Secret | Purpose |
@@ -207,6 +273,9 @@ traceback.
 | `YT_MD_PROXY_URL` | yes | Generic proxy for caption requests |
 | `YT_MD_WEBSHARE_USER` / `YT_MD_WEBSHARE_PASS` | yes | Webshare rotating residential proxy (takes precedence over `YT_MD_PROXY_URL`) |
 | `HF_TOKEN` | yes | Hugging Face token for gated Whisper model downloads |
+| `YT_MD_SHEETS_SPREADSHEET_ID` | no | Target spreadsheet ID for `yt-md sheets sync` (the `--spreadsheet-id` argument wins) |
+| `YT_MD_DRIVE_FOLDER_ID` | no | Target Drive folder ID for `yt-md sheets sync` (the `--drive-folder-id` argument wins) |
+| `YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON` | yes | Path to the service-account JSON key file for `yt-md sheets sync` (the `--credentials` argument wins); the file itself is the secret, never commit it |
 
 Browser cookies are never used for caption requests.
 

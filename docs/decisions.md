@@ -2507,3 +2507,141 @@ state — before the implementation). Commits: tests `e39e962`, fix `075ce64`.
   exactly one BEGIN/END pair survives forged markers, CAPTCHA
   classification, and marker-neutral storage of hostile titles/URLs.
   Reverse: n/a (test discipline).
+
+## 2026-12-28 (Crucible M3: local A-RAG 3-granularity corpus + [vectors] guard, branch `crucible/m3`)
+
+- **Chunking rules (deterministic, documented in `crucible/corpus.py`).**
+  Tokens are the M2 definition (`\w+` runs + single `[^\w\s]` chars;
+  `corpus.count_tokens` IS `search.count_tokens`). Sentence splitting:
+  (1) split at every `\n`; (2) within a line, a boundary occurs immediately
+  after every maximal `[.!?]+` run followed by whitespace or end-of-line
+  (punctuation stays with the preceding sentence; no abbreviation
+  handling — "Dr. Smith" splits after "Dr."); (3) strip pieces, drop
+  empties. Parent assembly: greedy while running tokens + next sentence
+  <= 1,000 (`PARENT_CHUNK_TOKENS`); a crossing sentence moves WHOLE to the
+  next chunk; a single over-long sentence is hard-split at token
+  boundaries (the only non-sentence-aligned case). Sentences inside a
+  chunk join with `"\n"` so re-splitting a chunk returns exactly its
+  sentences. Chunk id = `chk-<sha256(source_id\n<index>)[:16]>`.
+  Boundary-tested at 999/1000/1001 tokens and sentence-crossing.
+  Reverse: edit `split_sentences`/`chunk_text`/`PARENT_CHUNK_TOKENS` in
+  `crucible/corpus.py`.
+- **FTS5 table design (schema v3).** `corpus_chunks` stores parent chunks
+  RAW (no markers; every surfacing re-wraps via `wrap_untrusted`).
+  `corpus_chunks_fts` is an EXTERNAL-CONTENT FTS5 virtual table
+  (`content='corpus_chunks'`, `content_rowid='rowid'`) with tokenizer
+  `unicode61 tokenchars '_'` — identifiers like `foo_bar` stay single
+  tokens and match EXACTLY (`foo_bar()` does not match "foo bar";
+  tested both directions), matching is case-folded. Sync via
+  `corpus_chunks_ai/_ad/_au` triggers, so every write inside
+  `BEGIN IMMEDIATE` updates the index atomically (no text duplication).
+  `keyword_search` builds a deterministic MATCH expression (each
+  whitespace-separated word with >= 1 word char is double-quoted —
+  embedded quotes doubled, which also neutralizes AND/OR/NOT — joined
+  with explicit `AND`); ranking is negated `bm25()` (higher = better),
+  ties by `chunk_id`, scores rounded to 9 decimals (BM25 magnitudes can
+  be ~1e-6 on small corpora). Reverse: change the tokenizer
+  `tokenchars`/triggers in `db.py` SCHEMA_STATEMENTS + MIGRATIONS[2], or
+  `_match_expression`/ranking in `crucible/corpus.py`.
+- **TF-IDF formula (deterministic base-install semantic fallback).**
+  Sentences are derived from STORED chunk text with the same
+  `split_sentences` (id `snt-<sha256(chunk_id\n<idx>)[:16]>`). Terms are
+  the M2 tokens of the casefolded text; `tf(t,s) = count(t in s) /
+  len(tokens of s)`; `idf(t) = ln((N+1)/(df(t)+1)) + 1` over the
+  session's N sentences; both vectors L2-normalized, score = cosine dot
+  product; all summation iterates in sorted term order (canonical float
+  arithmetic); query terms absent from the corpus contribute nothing; a
+  zero query vector yields no hits; scores rounded to 6 decimals,
+  non-positive omitted. Clues group by parent chunk (chunk score = max
+  clue score; ties by `chunk_id`; clues by (-score, sentence_id)).
+  Hand-computed cosine test pins the formula. Reverse: edit
+  `tfidf_scores`/`_group_by_chunk` in `crucible/corpus.py`.
+- **VectorIndex Protocol seam + lancedb backend.** `VectorIndex`
+  (runtime-checkable Protocol: `sync(session_id, sentences)` /
+  `search(session_id, query, limit) -> list[VectorHit]`) is the
+  mission-mandated external boundary. `semantic_search(backend=
+  "lancedb")` uses an INJECTED index as-is (tests: `FakeVectorIndex`,
+  zero network/models); without one it calls `require_vectors_extra()`
+  (find_spec on lancedb + fastembed) and only then constructs the real
+  `LanceDbVectorIndex` (lazy imports inside `__init__`/methods; ONNX
+  fastembed, NO torch; vectors under `<session>/corpus/vectors/` as
+  derived data; scores = negated L2 distance). The guard fires BEFORE
+  any corpus work — a spy test proves the backend is never constructed
+  when deps are missing. semantic_search asks the index for
+  `limit * SENTENCE_POOL_MULTIPLIER` (4) sentence hits so grouping can
+  fill `limit` chunk hits. Root `pyproject.toml` gains a mypy
+  `ignore_missing_imports` override for lancedb/fastembed (same pattern
+  as the ASR backends; verified to survive command-line `--strict`).
+  Reverse: delete the Protocol + `LanceDbVectorIndex`, or change the
+  override block in root `pyproject.toml`.
+- **[vectors] guard remediation command.**
+  `VECTORS_EXTRA_INSTALL_COMMAND` in `crucible/errors.py` =
+  `uvx --from "vitools-crucible[vectors] @ git+https://github.com/Vioxniv/vitools.git@crucible-v0.1.0#subdirectory=packages/crucible" crucible-mcp`,
+  embedded in `DEFAULT_REMEDIATIONS["CRUCIBLE_VECTORS_NOT_INSTALLED"]`
+  (exit 6, `MissingPrerequisiteError`). A test keeps package name /
+  git_ref / subdirectory / MCP binary / extra name in sync with
+  `vitool.toml` (mirrors yt-md's asr test). Fresh-venv proof (M1
+  method): base-only `uv pip install ./packages/crucible` in a fresh
+  `uv venv --python 3.12` -> find_spec("lancedb") is None -> guard
+  raises exit 6 with the exact command; positive control proves
+  keyword + TF-IDF work in the same base venv. Reverse: edit the
+  constant + remediation in `crucible/errors.py` (the sync test fails
+  loudly on drift).
+- **Schema v3 changes.** `SCHEMA_VERSION = 3`; `MIGRATIONS[2]` (v2->v3)
+  adds `corpus_chunks` (+ `corpus_chunks_source_idx`), the
+  external-content FTS5 table + 3 sync triggers, and
+  `ALTER TABLE read_chunks ADD COLUMN token_count INTEGER NOT NULL
+  DEFAULT 0` (Context Tracker token accounting; fresh CREATE TABLE
+  carries the column). Idempotent, rows preserved, inside one write
+  transaction; migration tests hand-build genuine v1/v2 shapes (a
+  drop-column rewind is not portable) and prove row preservation +
+  reconnect no-op. Reverse: add MIGRATIONS[3] / edit SCHEMA_STATEMENTS.
+- **Duplicate-read policy (Context Tracker).** `chunk_read` returns the
+  requested chunk plus +/- 1 neighbors within the SAME source (never
+  across sources) and records EVERY returned chunk in `read_chunks`
+  inside one `BEGIN IMMEDIATE` transaction via `INSERT OR IGNORE` on
+  `UNIQUE(session_id, agent_id, source_id, chunk_index)` (read-record id
+  `rc-<sha256(session\nagent\nsrc\nidx)[:16]>`). Re-reading a chunk this
+  agent already read returns the content with `already_read=True` and
+  inserts NO row, so the agent's summed `token_count` never
+  double-counts; `INSERT OR IGNORE` makes concurrent re-reads race-safe
+  (8-thread race test: exactly one row, tokens counted once).
+  `agent_tokens_read()` exposes the SUM for M4/M5. Reverse: change
+  `chunk_read`'s record step / the UNIQUE constraint in `db.py`.
+- **Fetch-indexer wiring.** `SqliteCorpusIndexer` implements
+  `fetch.CorpusIndexer`: reads the session-relative `local_path`
+  fail-closed (`resolve_within_root` anchored at the session dir),
+  strips exactly ONE outer `wrap_untrusted` pair (container metadata;
+  forged markers inside RAW files stay raw on disk and are neutralized
+  at output time), and replaces the source's chunks via
+  `index_source_text` (one transaction; triggers keep FTS consistent).
+  `crucible_fetch` (MCP) passes it by default — session flows chunk +
+  index fetched markdown; `NoOpCorpusIndexer` remains the
+  `fetch_url` Python default. Mandated integration test: fetch fake ->
+  chunks in FTS5 -> keyword_search finds them. Reverse: stop passing
+  the indexer in `mcp_server.py` / delete `SqliteCorpusIndexer`.
+- **crucible_corpus MCP tool real; CLI stays stub.** Operations
+  `index` / `keyword_search` / `semantic_search` / `chunk_read` over
+  compact pydantic models (outputs = chunk ids + scores + pointers; bulk
+  text only via chunk_read, always wrap_untrusted-wrapped exactly once —
+  hostile stdio test). Search outputs carry NO text; chunk_read is the
+  read path (the Context Tracker records tokens on read, which implies
+  the agent receives the text). The M1 stub probe moved to
+  `crucible_claim`; the old `add/query/stats` action enum is replaced by
+  the four spec-mandated operations. CLI subcommands remain stubs until
+  M5 (full CLI wiring is M5). Schemas asserted well under 8 KiB.
+  Reverse: restore the stub body in `crucible/mcp_server.py`.
+- **Chunk text storage vs output wrapping.** `corpus_chunks.text` stores
+  RAW text (hostile fixture proves a forged marker survives on disk);
+  the Python API returns raw text (storage-layer semantics) and the MCP
+  tool layer wraps with `wrap_untrusted` when building output — the
+  rule "tool/CLI output containing external text must be wrapped" is
+  enforced at the tool boundary, tested over stdio. Reverse: move the
+  wrap into `chunk_read` and drop it from the MCP layer (hostile tests
+  fail loudly on double-wrapping).
+- **Offline test discipline extended to M3.** Socket booby-trap tests
+  cover index/keyword/semantic (TF-IDF + fake VectorIndex)/chunk_read
+  and the lancedb guard; the lancedb path is tested ONLY through the
+  Protocol seam with fakes — no model downloads, ever. Concurrency
+  suites run 10x green after adding the threaded re-read race test
+  (crucible 4/4, visceral 5/5 every run). Reverse: n/a (test discipline).

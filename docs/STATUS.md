@@ -1,6 +1,6 @@
 # ViTools build status
 
-Last updated: 2026-12-28 (Crucible M2 retrieval/enrichment on branch `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
+Last updated: 2026-12-28 (Crucible M3 A-RAG corpus + [vectors] guard on branch `crucible/m3`; M2 retrieval/enrichment on `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
 Current branch: `build/foundation` (round-1 head `9d17246` at round-2 start; round-2 milestone work lands on worktree branches such as `r2/m1-findings`, merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
@@ -64,6 +64,47 @@ retry CI at each push. **M2 = local gate green; CI PENDING (account-level
 Actions block).** Local evidence: 1097 combined tests (257 crucible), ruff /
 mypy strict (65 files CI-shape) / validate 0-0 / check all gates / smoke
 crucible PASS / release dry-run verify-install PASS.
+
+### Crucible M3 (branch `crucible/m3`, 2026-12-28)
+
+M3 lands the local A-RAG three-granularity corpus + the optional `[vectors]`
+extra guard: `crucible/corpus.py` (deterministic sentence-aligned chunker
+into ~1,000-token parents over the M2 token definition — 999/1000/1001
+boundary-tested, crossing sentences move whole, over-long sentences
+hard-split at token boundaries; FTS5 BM25 `keyword_search` over the new
+external-content `corpus_chunks_fts` table with `unicode61 tokenchars '_'`
+so `foo_bar()` matches exactly, case-folded, negated-bm25 ranking;
+deterministic pure-stdlib TF-IDF `semantic_search` fallback — hand-computed
+cosine test, sentence clues grouped by parent chunk — behind the
+`VectorIndex` Protocol seam with a lazy lancedb+fastembed backend used only
+when `backend="lancedb"` is explicitly requested AND installed;
+`chunk_read` with the per-agent `read_chunks` Context Tracker — re-reads
+return `already_read=true` and never double-count tokens, race-safe via
+`INSERT OR IGNORE`, 8-thread race test), schema v3 (`corpus_chunks` + FTS5
+virtual table + sync triggers + `read_chunks.token_count`, idempotent
+v2->v3 migration with rows preserved), the `[vectors]` guard
+(`CRUCIBLE_VECTORS_NOT_INSTALLED` exit 6 firing BEFORE any indexing work,
+remediation naming the exact `uvx --from "vitools-crucible[vectors] @
+git+...@crucible-v0.1.0#subdirectory=packages/crucible" crucible-mcp`
+command, kept in sync with vitool.toml by a test mirroring yt-md's asr
+one), `SqliteCorpusIndexer` plugged into the fetch waterfall (MCP
+`crucible_fetch` chunks + indexes by default; no-op remains the Python
+default), and the `crucible_corpus` MCP tool wired real (index /
+keyword_search / semantic_search / chunk_read; outputs = ids + scores +
+pointers, bulk text only via chunk_read, always wrap_untrusted-wrapped
+exactly once; CLI subcommands stay stubs until M5). Test count: **338**
+crucible tests (81 new), all offline (socket booby-trap covers every corpus
+operation; the lancedb path is tested ONLY through Protocol fakes — no
+model downloads), plus hostile fixtures (chunk text stored raw, output
+wrapped exactly once) and a fresh-venv guard proof (base-only install ->
+find_spec("lancedb") None -> exit 6 + exact remediation; positive control
+proves keyword + TF-IDF work in the same venv). Local gate green; NOT
+pushed (orchestrator integrates and pushes). See docs/decisions.md
+"2026-12-28 (Crucible M3...)" for every decision + reverse path.
+
+**CI status (orchestrator, appended after push):** PENDING — GitHub Actions
+remains account-blocked (see M2 note); the orchestrator pushes this
+milestone and retries CI.
 
 
 ## Visceral tool (WO-V0..WO-V3c, branch `feat/visceral` — draft PR #6)

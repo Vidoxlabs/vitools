@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -469,6 +470,30 @@ def test_oversized_public_file_fails(tmp_path: Path) -> None:
         export_site(repo, out, visibility="public")
 
 
+def test_excluded_oversized_file_skipped_in_public_mode(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    out = tmp_path / "out"
+    _make_site_repo(repo)
+    _write(repo / "docs" / "decisions.md", "a" * (DEFAULT_MAX_FILE_BYTES + 1))
+    cfg = repo / "site" / "export.toml"
+    base_cfg = cfg.read_text(encoding="utf-8")
+    assert '  "docs/STATUS.md",\n' in base_cfg
+    _write(
+        cfg,
+        base_cfg.replace(
+            '  "docs/STATUS.md",\n',
+            '  "docs/STATUS.md",\n  "docs/decisions.md",\n',
+        ),
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "add oversized excluded doc")
+
+    export_site(repo, out, visibility="public")
+    exported = sorted(k[len("files/") :] for k in _snapshot(out) if k.startswith("files/"))
+    assert "docs/decisions.md" not in exported
+    assert "docs/guide.md" in exported
+
+
 def test_visual_manifest_and_svg_checks(tmp_path: Path) -> None:
     # Missing from manifest
     repo1 = tmp_path / "repo1"
@@ -549,6 +574,14 @@ def test_missing_guide_and_opt_out_rules(tmp_path: Path) -> None:
     assert index["tools"][0]["site_excluded"] is True
     assert index["tools"][0]["site_excluded_reason"] == "Internal prototype."
     assert index["tools"][0]["guide"] is None
+
+
+def test_real_export_config_excludes_internal_engineering_logs() -> None:
+    with (REPO_ROOT / "site" / "export.toml").open("rb") as handle:
+        data = tomllib.load(handle)
+    exclude = data["files"]["exclude"]
+    assert "docs/STATUS.md" in exclude
+    assert "docs/decisions.md" in exclude
 
 
 def test_real_yt_md_ast_extraction() -> None:

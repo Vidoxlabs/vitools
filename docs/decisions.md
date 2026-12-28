@@ -2805,3 +2805,94 @@ state — before the implementation). Commits: tests `e39e962`, fix `075ce64`.
   Concurrency suites 10x green (14 tests every run); the new
   timing-sensitive suites (sandbox/trial/MCP-m4) 5x stable. Reverse:
   n/a (test discipline).
+
+## 2026-12-28 (Crucible M5: full CLI, real session/claim MCP tools, four canonical skills, branch `crucible/m5`)
+
+- **CLI surface and lazy dispatch.** The M1 stubs are replaced by `doctor`;
+  `state` (`session` alias) with init/status/list/node-add/node-complete/
+  gap-push/gap-pop/compress/ingest-yt/handoff-visceral; search/fetch/enrich;
+  corpus index/keyword/semantic/read; claim add/adjudicate/verify-report;
+  trial exec-script/replicate/bfts/status; and eval hake-gain/fact-check.
+  Engine imports stay inside dispatch so every help surface and `--version`
+  remain dependency-light; the lazy-import test enumerates the nested surface.
+  Reverse: edit `_build_parser` / the dispatch functions in `crucible/cli.py`
+  and the argv-level tests.
+- **CLI output and failures.** Stdout defaults to the deterministic envelope
+  `{tool, version, command, ok, result}`; `--json` is an explicit alias and
+  `--format markdown` is the only human format. The `ok` flag mirrors the
+  outcome (an unhealthy doctor emits `ok: false` before exit 5). Domain errors
+  print a stable code plus remediation to stderr and return
+  `ERROR_EXIT_CODES`, with an internal-error boundary instead of tracebacks.
+  Reverse: edit `_emit` / `main` in `crucible/cli.py` and the envelope/error-path
+  tests.
+- **One shared blackboard service.** New `crucible/state.py` implements session
+  inspection, DAG nodes, effort mapping (`solo`=1 agent, `comparison`=2-4,
+  `broad`=10+), four-part brief aliases, FIFO gap claiming, RE-TRAC three-facet
+  compression, and Psi conflict persistence for both CLI and MCP. Brief
+  objective/context/constraints/deliverable map to the existing
+  `brief_task`/`brief_context`/`brief_constraints`/`brief_deliverable` columns;
+  no schema version bump was needed. Handoff requires an initialized session,
+  and blank list facets fail with `CRUCIBLE_SESSION_INVALID` rather than being
+  silently dropped. Reverse: move the operations back into the two surfaces or
+  edit `state.py` and its contract tests together.
+- **Session and claim MCP models.** `crucible_session` now supports
+  init/status/inspect/list/node-add/node-complete/gap-push/gap-pop/compress;
+  `crucible_claim` supports add/adjudicate/verify-report. Compact frozen
+  pydantic outputs carry ids, root-relative pointers, verdicts, timestamps,
+  and structured summaries; every tool keeps `ToolAnnotations`, and domain
+  failures become `ToolError`. The stdio contract explicitly enumerates all
+  eight tools and asserts each input and output schema is strictly below
+  16,384 bytes.
+  Reverse: edit the tool functions/models in `crucible/mcp_server.py` and the
+  live stdio contract tests.
+- **M4 hard-failure reservation used at the CLI boundary.** CLI replicate
+  maps a persisted `reproduction_failed` result to
+  `CRUCIBLE_REPRODUCTION_FAILED` (exit 3), and an exec-script timeout maps to
+  `CRUCIBLE_SANDBOX_TIMEOUT` (exit 3); MCP retains M4's structured trial
+  result. Both paths reuse `_run_trial_operation`, so stage and sandbox policy
+  have one implementation. Reverse: remove the two translations in
+  `_dispatch_trial` and return the structured result instead.
+- **Canonical skill structure.** The four placeholders are replaced by
+  third-person/imperative role documentation with exact CLI/MCP references.
+  The core skill carries the blackboard, error, and handoff contracts;
+  orchestrator, worker, and trial skills carry their required reference files.
+  Every SKILL.md body is limited to 750..1,100 M2 `count_tokens` tokens,
+  500 lines, and 24,000 bytes; bundled files stay below 200,000 bytes.
+  Reverse: edit the authored files under `skills/crucible*/` and regenerate
+  vendored copies with `uv run vitools sync`.
+- **CI-enforced skill lint.** `test_crucible_skills.py` checks frontmatter,
+  folder/name equality, absence of a version key, description length plus four
+  quoted triggers and Use/Do-not-use boundaries, zero case-insensitive
+  second-person pronouns across each bundle, token/line/byte budgets, required
+  references, and agent metadata. Reverse: change the authoring contract and
+  its assertions together in `packages/crucible/tests/test_crucible_skills.py`.
+- **“crucible-auditor” interpretation.** The mission phrase names no skill in
+  the approved four-skill set and no fifth tool exists. It maps to the real
+  read-only citation audit (`crucible claim verify-report` / MCP
+  `crucible_claim` action `verify-report`) and offline structural validator
+  (`crucible eval fact-check`), which the orchestrator runs before synthesis.
+  Reverse: replace those references only if a real auditor skill/tool is later
+  authored and claimed in the manifest.
+- **Agent metadata choice.** Every canonical skill includes
+  `agents/openai.yaml` with `interface.display_name`,
+  `short_description`, and `default_prompt`, mirroring `skills/visceral`;
+  the validator permits these files and the lint test requires the keys.
+  Reverse: remove the four agent files and their explicit lint assertions if
+  the repository convention changes.
+- **Repeated extras for one tool.** `vitools configs` now accumulates repeated
+  `--extra crucible:...` values into an ordered, de-duplicated comma-separated
+  list; generator validation checks each name independently and existing
+  adapters render the PEP 508 extra list. Single-extra behavior is unchanged.
+  The required command `uv run vitools configs --extra crucible:vectors
+  --extra crucible:sandbox --extra crucible:otel` exits 0 and renders
+  `vitools-crucible[vectors,sandbox,otel]` in six direct server entries plus
+  the Cursor deeplink (evidence: `/tmp/crucible-m5-configs-after.out` and
+  `/tmp/crucible-m5-gate-13-configs.out`). Reverse: restore the one-extra
+  parser/validator and invoke separate configs commands per extra.
+- **Wiring verification.** `.github/workflows/ci.yml` parses as YAML and its
+  verify job already type-checks `packages/crucible/src` and tests
+  `packages/crucible`; root `pyproject.toml` already applies strict mypy to
+  `crucible`/`crucible.*` and lazy optional-import overrides to lancedb,
+  fastembed, e2b, modal, and opentelemetry. No wiring edit was needed.
+  Reverse: edit those two authored configuration files and rerun the CI-shape
+  mypy/pytest commands.

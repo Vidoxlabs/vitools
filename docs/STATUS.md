@@ -1,7 +1,7 @@
 # ViTools build status
 
-Last updated: 2026-12-28 (Crucible M4 sandboxed trial runner + otel tracing + Hake-gain evaluator on branch `crucible/m4`; M3 A-RAG corpus + [vectors] guard on `crucible/m3`; M2 retrieval/enrichment on `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
-Current branch: `build/foundation` (round-1 head `9d17246` at round-2 start; round-2 milestone work lands on worktree branches such as `r2/m1-findings`, merged and pushed by the orchestrator)
+Last updated: 2026-12-28 (Crucible M5 full CLI + real session/claim MCP tools + four canonical skills on branch `crucible/m5`; M4 sandboxed trial runner + otel tracing + Hake-gain evaluator on `crucible/m4`; M3 A-RAG corpus + [vectors] guard on `crucible/m3`; M2 retrieval/enrichment on `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
+Current branch: `crucible/m5` (M5 worktree; round-1 head `9d17246` at round-2 start; other milestone work lands on worktree branches merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
 ## Crucible tool (M1 foundation, branch `crucible/m1`)
@@ -160,6 +160,58 @@ Local gate green (1272 combined tests; concurrency suites 10x green;
 new timing-sensitive suites 5x stable); NOT pushed (orchestrator
 integrates and pushes). See docs/decisions.md "2026-12-28 (Crucible
 M4...)" for every decision + reverse path.
+
+**CI status (orchestrator, appended after push):** PENDING — GitHub Actions
+remains account-blocked (see M2 note); the orchestrator pushes this
+milestone and retries CI.
+
+### Crucible M5 (branch `crucible/m5`, 2026-12-28)
+
+M5 replaces every CLI stub with the full lazy-importing surface: `doctor`;
+`state`/`session` init/status/list/node-add/node-complete/gap-push/gap-pop/
+compress/ingest-yt/handoff-visceral; search/fetch/enrich; corpus
+index/keyword/semantic/read; claim add/adjudicate/verify-report; trial
+exec-script/replicate/bfts/status; and eval hake-gain/fact-check. Stdout uses
+a deterministic `{tool, version, command, ok, result}` JSON envelope by
+default, `--format markdown` is explicit, and domain failures map to
+`ERROR_EXIT_CODES` without tracebacks. The CLI maps failed clean-room
+reproduction and exec-script timeouts to their reserved exit-3 errors while
+MCP keeps M4's structured trial results.
+
+New `crucible/state.py` shares session/DAG/FIFO/RE-TRAC/Psi operations between
+the CLI and MCP. `crucible_session` and `crucible_claim` are now real, so all
+eight MCP tools have compact annotated models and live stdio coverage; every
+input/output schema is strictly below 16,384 bytes (largest: session output
+4,503 bytes). Handoff requires an initialized session, session timestamps are
+preserved, and an unhealthy doctor emits `ok: false` with exit 5.
+
+The four canonical skills now include their required references and
+`agents/openai.yaml` files. Bodies measure 1,065..1,092 M2 tokens, all bundles
+have zero second-person pronouns, and 13 CI lint tests enforce frontmatter,
+trigger/boundary, token/line/byte, reference, and agent-metadata rules. The
+mission's nonexistent `crucible-auditor` reference maps to the real
+`claim verify-report` and `eval fact-check` audits. `vitools sync` vendored
+all 12 skill-bundle files; generated files were never hand-edited.
+
+The required three-extra configs command initially exposed a core parser
+limitation. Repeated `--extra` values now accumulate into an ordered,
+de-duplicated PEP 508 list with per-name manifest validation; single-extra
+behavior is unchanged. `vitools configs --extra crucible:vectors --extra
+crucible:sandbox --extra crucible:otel` exits 0 and renders
+`vitools-crucible[vectors,sandbox,otel]` in all six direct server entries plus
+the Cursor deeplink. CI YAML and root mypy wiring were parse-checked and
+already complete, so neither needed an edit.
+
+Test count: **462** crucible tests (30 new), **1,303** combined tests. Local
+gate green: lock/sync, ruff check + format (243 files), strict crucible mypy
+(20 files), CI-shape mypy (71 files), sync twice with zero second-pass drift,
+validate 0-0, `vitools check` all gates, crucible smoke (8 tools), configs
+evidence, and release dry-run with clean-venv wheel + MCP handshake proof.
+Concurrency suites passed 10/10 runs (14 tests each). Manual offline CLI
+captures are in `/tmp/crucible-m5-manual/`; no checkout `.crucible/` was
+created. NOT pushed (orchestrator integrates and pushes). See
+`docs/decisions.md` "2026-12-28 (Crucible M5...)" for decisions + reverse
+paths.
 
 **CI status (orchestrator, appended after push):** PENDING — GitHub Actions
 remains account-blocked (see M2 note); the orchestrator pushes this

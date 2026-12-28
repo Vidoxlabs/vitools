@@ -217,7 +217,7 @@ def test_semantic_scholar_request_shapes() -> None:
         for _, p, params, _ in captured
         if p.endswith(("/references", "/citations"))
     ]
-    assert all(l == "5" for l in limits)
+    assert all(limit == "5" for limit in limits)
 
 
 def test_semantic_scholar_coupling_bounded_and_excludes_seed() -> None:
@@ -577,7 +577,8 @@ def test_ingest_yt_note_registers_youtube_source(tmp_path: Path) -> None:
         assert result.sha256 == sha256_hex(body)
         assert result.chapters == []
         row = conn.execute(
-            "SELECT url, modality, local_path, sha256, published_at FROM sources WHERE source_id = ?",
+            "SELECT url, modality, local_path, sha256, published_at "
+            "FROM sources WHERE source_id = ?",
             (result.source_id,),
         ).fetchone()
         assert str(row[0]) == f"https://www.youtube.com/watch?v={VIDEO_ID}"

@@ -4,10 +4,9 @@ Spawns ``python -m crucible.mcp_server`` with a SCRUBBED environment (no
 provider credentials, CRUCIBLE_ROOT pointed at tmp_path so any session
 state lands in the temp dir, never the checkout) and proves: the three
 real tools fail with clean domain errors (never tracebacks, never
-CRUCIBLE_NOT_IMPLEMENTED) when unconfigured/invalid; the three remaining
-tools stay M1 stubs (crucible_corpus went real in M3, covered by
-test_crucible_mcp_m3.py); and the new input/output schemas stay well under the
-16 KiB budget. Fully offline.
+CRUCIBLE_NOT_IMPLEMENTED) when unconfigured/invalid; the M5 session/claim
+tools return their real domain codes; and the input/output schemas stay well
+under the 16 KiB budget. Fully offline.
 """
 
 from __future__ import annotations
@@ -32,8 +31,8 @@ SCRUBBED_ENV_VARS = (
 )
 
 REAL_TOOLS = ("crucible_search", "crucible_fetch", "crucible_enrich", "crucible_corpus")
-# M4 wired crucible_trial real; the remaining stubs are session + claim (M5).
-STILL_STUBBED = ("crucible_session", "crucible_claim")
+# M5 wires the final two tools; all eight are real now.
+M5_TOOLS = ("crucible_session", "crucible_claim")
 
 
 @pytest.fixture()
@@ -109,16 +108,28 @@ def test_enrich_unknown_source_is_clean_domain_error(mcp_client: McpClient) -> N
     assert "CRUCIBLE_INPUT_INVALID" in result_text(result)
 
 
-def test_remaining_tools_stay_stubbed(mcp_client: McpClient) -> None:
+def test_m5_tools_are_real_and_fail_with_domain_codes(mcp_client: McpClient) -> None:
     initialize(mcp_client)
     calls = {
-        "crucible_session": {"session_id": "s1", "action": "status"},
-        "crucible_claim": {"session_id": "s1", "source_id": "src-x", "quote": "q"},
+        "crucible_session": {"session_id": "../bad", "action": "status"},
+        "crucible_claim": {
+            "session_id": "s1",
+            "action": "add",
+            "claim_id": "c1",
+            "source_id": "src-x",
+            "quote": "q",
+            "aspect_tag": "aspect",
+        },
     }
-    for index, name in enumerate(STILL_STUBBED):
+    expected = {
+        "crucible_session": "CRUCIBLE_SESSION_INVALID",
+        "crucible_claim": "CRUCIBLE_CLAIM_INVALID",
+    }
+    for index, name in enumerate(M5_TOOLS):
         result = call_tool(mcp_client, 20 + index, name, calls[name])
         assert result["isError"] is True, name
-        assert "CRUCIBLE_NOT_IMPLEMENTED" in result_text(result), name
+        assert expected[name] in result_text(result), name
+        assert "CRUCIBLE_NOT_IMPLEMENTED" not in result_text(result), name
 
 
 def test_real_tool_schemas_well_under_budget(mcp_client: McpClient) -> None:

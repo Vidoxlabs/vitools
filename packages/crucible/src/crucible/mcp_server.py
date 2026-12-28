@@ -1,49 +1,31 @@
-"""The ``crucible-mcp`` stdio MCP server (M1 foundation + M2 wiring).
+"""The ``crucible-mcp`` stdio MCP server (all eight tools real in M5).
 
-Exposes EXACTLY the 8 tools declared in packages/crucible/vitool.toml
-(``crucible_doctor``, ``crucible_session``, ``crucible_search``,
-``crucible_fetch``, ``crucible_enrich``, ``crucible_corpus``,
-``crucible_claim``, ``crucible_trial``) on
-``MCPServer(name="crucible", version=__version__)``, mirroring the
-yt-md/visceral mcp_server.py pattern: tools registered with
-``ToolAnnotations``, pydantic-annotated compact inputs, domain failures
-raised as ``ToolError`` with the error code CONTAINED in the text, and ALL
-logging to ``sys.stderr`` (nothing but JSON-RPC frames on stdout).
+Exposes EXACTLY the 8 tools declared in packages/crucible/vitool.toml on
+``MCPServer(name="crucible", version=__version__)``: doctor, session, search,
+fetch, enrich, corpus, claim, and trial.  Tools use ``ToolAnnotations`` and
+compact pydantic inputs/outputs; domain failures become ``ToolError`` with the
+stable error code contained in the text.  All logging goes to ``sys.stderr``;
+stdout carries JSON-RPC frames only.
 
-Milestone status: ``crucible_doctor`` is real (offline, non-mutating);
-``crucible_search`` / ``crucible_fetch`` / ``crucible_enrich`` are REAL
-since M2 (bounded multi-provider search, the three-stage fetch waterfall,
-scholar snowballing + yt-md ingestion — all over injectable transports,
-so the server's default real transport is used in production and fakes in
-tests); ``crucible_corpus`` is REAL since M3 (the local A-RAG corpus:
-index / keyword_search / semantic_search / chunk_read over the schema-v3
-corpus tables, with the [vectors] guard firing CRUCIBLE_VECTORS_NOT_INSTALLED
-exit 6 when backend="lancedb" is requested without the extra); and
-``crucible_fetch`` now passes the real :class:`crucible.corpus.SqliteCorpusIndexer`
-so fetched markdown is chunked + indexed by default in session flows (the
-no-op indexer remains available through the Python API).
-``crucible_session`` / ``crucible_claim`` remain
-milestone-gated stubs raising ``CRUCIBLE_NOT_IMPLEMENTED`` (exit 3) until
-M5 (recorded in docs/decisions.md); ``crucible_trial`` is REAL since M4
-(exec-script / replicate / bfts / status over the schema-v4 trial tables;
-stage inputs are caller-scripted JSON — no LLM inside the tool — and the
-replicate clean room is always a fresh local sandbox in M4). CLI
-subcommands stay stubs until M5 (recorded in docs/decisions.md).
-
-M2 tools auto-provision session state on first use
-(:func:`crucible.db.connect_session` creates the layout) because
-``crucible_session`` is still a stub; outputs are disk pointers + ids
-only. Every input and output schema stays <= :data:`MAX_SCHEMA_BYTES`
-(16 KiB, owner-mandated budget; asserted by the stdio contract test).
+The session and claim tools share :mod:`crucible.state` with the M5 CLI, so
+DAG nodes, effort tiers, four-part briefs, FIFO gaps, RE-TRAC compressions,
+Psi adjudication, and read-only citation audits have one implementation.
+Search/fetch/enrich retain their injectable transports; corpus retains the
+lazy [vectors] guard; trial retains the M4 sandbox and caller-scripted policy
+seams.  Outputs are ids, disk pointers, and structured summaries only.  Every
+serialized input/output schema is asserted below :data:`MAX_SCHEMA_BYTES`
+(16,384 bytes) by the live stdio contract test.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import os
 import sqlite3
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -52,7 +34,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
-from crucible import __version__, corpus, db, enrich, fetch, search, sources, trial
+from crucible import __version__, claims, corpus, db, enrich, fetch, search, sources, state, trial
 from crucible.doctor import DoctorReport, run_doctor
 from crucible.errors import CrucibleError
 from crucible.paths import resolve_session_root
@@ -75,11 +57,6 @@ server = MCPServer(name="crucible", version=__version__)
 def _tool_error(exc: CrucibleError) -> ToolError:
     """ToolError text CONTAINS the code (the SDK prefixes its own text)."""
     return ToolError(f"[{exc.code}] {exc.message} Remediation: {exc.remediation}")
-
-
-def _not_implemented(tool: str) -> ToolError:
-    """The stub failure for a milestone-gated tool."""
-    return _tool_error(CrucibleError.not_implemented(f"{tool} is not implemented yet"))
 
 
 def _session_root() -> Path:
@@ -217,6 +194,146 @@ class TrialToolOutput(BaseModel):
     result_json: str = ""
 
 
+class SessionSummaryModel(BaseModel):
+    """Compact session row and root-relative disk pointers."""
+
+    model_config = ConfigDict(frozen=True)
+
+    session_id: str
+    objective: str
+    status: str
+    session_dir: str
+    state_db: str
+    created_at: str
+    updated_at: str
+
+
+class SessionNodeModel(BaseModel):
+    """One DAG node and its four-part worker brief."""
+
+    model_config = ConfigDict(frozen=True)
+
+    node_id: str
+    session_id: str
+    parent_ids: list[str]
+    objective: str
+    negative_boundaries: list[str]
+    sufficiency_criteria: list[str]
+    effort_tier: str
+    effort_agents: str
+    status: str
+    reliability_score: float | None
+    brief_task: str
+    brief_context: str
+    brief_constraints: str
+    brief_deliverable: str
+    created_at: str
+    updated_at: str
+
+
+class SessionGapModel(BaseModel):
+    """One FIFO gap entry."""
+
+    model_config = ConfigDict(frozen=True)
+
+    gap_id: str
+    session_id: str
+    node_id: str
+    description: str
+    status: str
+    created_at: str
+    claimed_at: str | None
+    closed_at: str | None
+
+
+class SessionCompressionModel(BaseModel):
+    """One RE-TRAC three-facet compression."""
+
+    model_config = ConfigDict(frozen=True)
+
+    compression_id: str
+    session_id: str
+    node_id: str
+    conclusions: list[str]
+    verified_provenance: list[str]
+    pruned_dead_end_queries: list[str]
+    created_at: str
+
+
+class SessionToolOutput(BaseModel):
+    """Compact session return: ids, pointers, and structured summaries only."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    action: str
+    session_id: str = ""
+    objective: str = ""
+    status: str = ""
+    session_dir: str = ""
+    state_db: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+    node_id: str = ""
+    effort_tier: str = ""
+    effort_agents: str = ""
+    node: SessionNodeModel | None = None
+    gap: SessionGapModel | None = None
+    empty: bool = False
+    compression_id: str = ""
+    compression: SessionCompressionModel | None = None
+    nodes: list[SessionNodeModel] = []
+    gaps: list[SessionGapModel] = []
+    compressions: list[SessionCompressionModel] = []
+    counts: dict[str, int] = {}
+    layout: dict[str, str] = {}
+    sessions: list[SessionSummaryModel] = []
+
+
+class ClaimAspectModel(BaseModel):
+    """One Psi verdict and its persisted conflict pointer."""
+
+    model_config = ConfigDict(frozen=True)
+
+    conflict_id: str
+    aspect_tag: str
+    psi: float
+    label: str
+    support_score: float
+    refute_score: float
+    supporting: int
+    refuting: int
+    neutral: int
+    support_lineages: int
+    refute_lineages: int
+    claim_ids: list[str]
+    status: str
+
+
+class ClaimIssueModel(BaseModel):
+    """One read-only citation audit issue."""
+
+    model_config = ConfigDict(frozen=True)
+
+    citation: str
+    claim_id: str
+    kind: str
+    detail: str
+
+
+class ClaimToolOutput(BaseModel):
+    """Compact claim return: ids, verdicts, and audit structure only."""
+
+    model_config = ConfigDict(frozen=True)
+
+    action: str
+    claim_ids: list[str] = []
+    verdicts: list[ClaimAspectModel] = []
+    ok: bool = True
+    cited: list[str] = []
+    verified: list[str] = []
+    issues: list[ClaimIssueModel] = []
+
+
 def _parse_json_object(raw: str, label: str) -> dict[str, Any]:
     """Parse a caller-scripted JSON object; malformed input fails closed."""
     try:
@@ -340,8 +457,11 @@ def crucible_doctor(
 @server.tool(
     name="crucible_session",
     description=(
-        "Manage a deep-research session on the blackboard (init/status/list). "
-        "Milestone-gated until M5: raises CRUCIBLE_NOT_IMPLEMENTED."
+        "Manage a deep-research session on the shared blackboard: init/status/list; "
+        "dag node-add/node-complete with solo/comparison/broad effort tiers, "
+        "sufficiency criteria and four-part briefs; FIFO gap-push/gap-pop; and "
+        "RE-TRAC three-facet compress. Returns ids, root-relative disk pointers, "
+        "and compact structured summaries. Domain failures raise ToolError."
     ),
     annotations=ToolAnnotations(
         title="Crucible Session",
@@ -352,15 +472,184 @@ def crucible_doctor(
     ),
 )
 def crucible_session(
-    session_id: Annotated[str, Field(min_length=1, description="Session id slug.")],
+    session_id: Annotated[str, Field(description="Session id slug (blank only for list).")] = "",
     action: Annotated[
-        Literal["init", "status", "list"],
+        Literal[
+            "init",
+            "status",
+            "inspect",
+            "list",
+            "node-add",
+            "node-complete",
+            "gap-push",
+            "gap-pop",
+            "compress",
+        ],
         Field(description="Session action to perform."),
     ] = "status",
-    objective: Annotated[str, Field(description="Research objective (used by init).")] = "",
-) -> dict[str, str]:
-    """Milestone-gated stub (M5 wires the body)."""
-    raise _not_implemented("crucible_session")
+    objective: Annotated[str, Field(description="Research objective (init/node-add).")] = "",
+    node_id: Annotated[str, Field(description="DAG node id (node/gap/compress actions).")] = "",
+    parent_ids: Annotated[
+        list[str] | None, Field(default=None, description="Parent node ids (node-add).")
+    ] = None,
+    negative_boundaries: Annotated[
+        list[str] | None, Field(default=None, description="Negative boundaries (node-add).")
+    ] = None,
+    sufficiency_criteria: Annotated[
+        list[str] | None, Field(default=None, description="Sufficiency predicates (node-add).")
+    ] = None,
+    effort_tier: Annotated[
+        Literal["solo", "comparison", "broad"],
+        Field(description="Effort tier: solo=1, comparison=2-4, broad=10+ agents."),
+    ] = "solo",
+    brief_task: Annotated[str, Field(description="Worker brief objective/task.")] = "",
+    brief_context: Annotated[
+        str, Field(description="Worker brief allowed tools and sources.")
+    ] = "",
+    brief_constraints: Annotated[str, Field(description="Worker brief negative constraints.")] = "",
+    brief_deliverable: Annotated[
+        str, Field(description="Worker brief output format/deliverable.")
+    ] = "",
+    reliability_score: Annotated[
+        float | None,
+        Field(default=None, ge=0.0, le=1.0, description="QueryDoc reliability (0..1)."),
+    ] = None,
+    description: Annotated[str, Field(description="Gap description (gap-push).")] = "",
+    conclusions: Annotated[
+        list[str] | None, Field(default=None, description="RE-TRAC conclusions facet.")
+    ] = None,
+    verified_provenance: Annotated[
+        list[str] | None, Field(default=None, description="RE-TRAC provenance facet.")
+    ] = None,
+    pruned_dead_end_queries: Annotated[
+        list[str] | None, Field(default=None, description="RE-TRAC pruned-query facet.")
+    ] = None,
+) -> SessionToolOutput:
+    """Run one real session/blackboard action; raise ToolError on domain failure."""
+    if parent_ids is None:
+        parent_ids = []
+    if negative_boundaries is None:
+        negative_boundaries = []
+    if sufficiency_criteria is None:
+        sufficiency_criteria = []
+    if conclusions is None:
+        conclusions = []
+    if verified_provenance is None:
+        verified_provenance = []
+    if pruned_dead_end_queries is None:
+        pruned_dead_end_queries = []
+    try:
+        if action == "list":
+            root = _session_root()
+            return SessionToolOutput(
+                action="list",
+                sessions=[
+                    SessionSummaryModel(**dataclasses.asdict(info))
+                    for info in state.list_sessions(root)
+                ],
+            )
+        root, conn = _connect(session_id)
+        try:
+            if action == "init":
+                info = state.init_session(conn, root, session_id, objective)
+                return SessionToolOutput(action="init", **dataclasses.asdict(info))
+            if action in ("status", "inspect"):
+                inspected = state.session_status(conn, root, session_id)
+                info = inspected["session"]
+                return SessionToolOutput(
+                    action=action,
+                    **dataclasses.asdict(info),
+                    nodes=[
+                        SessionNodeModel(**dataclasses.asdict(node)) for node in inspected["nodes"]
+                    ],
+                    gaps=[SessionGapModel(**dataclasses.asdict(gap)) for gap in inspected["gaps"]],
+                    compressions=[
+                        SessionCompressionModel(**dataclasses.asdict(compression))
+                        for compression in inspected["compressions"]
+                    ],
+                    counts=inspected["counts"],
+                    layout=inspected["layout"],
+                )
+            if action == "node-add":
+                node = state.add_node(
+                    conn,
+                    root,
+                    session_id,
+                    node_id=node_id,
+                    objective=objective,
+                    parent_ids=parent_ids,
+                    negative_boundaries=negative_boundaries,
+                    sufficiency_criteria=sufficiency_criteria,
+                    effort_tier=effort_tier,
+                    brief_task=brief_task,
+                    brief_context=brief_context,
+                    brief_constraints=brief_constraints,
+                    brief_deliverable=brief_deliverable,
+                    reliability_score=reliability_score,
+                )
+                return SessionToolOutput(
+                    action=action,
+                    session_id=session_id,
+                    node_id=node.node_id,
+                    effort_tier=node.effort_tier,
+                    effort_agents=node.effort_agents,
+                    status=node.status,
+                    node=SessionNodeModel(**dataclasses.asdict(node)),
+                )
+            if action == "node-complete":
+                node = state.complete_node(
+                    conn,
+                    root,
+                    session_id,
+                    node_id,
+                    reliability_score=reliability_score,
+                )
+                return SessionToolOutput(
+                    action=action,
+                    session_id=session_id,
+                    node_id=node.node_id,
+                    status=node.status,
+                    node=SessionNodeModel(**dataclasses.asdict(node)),
+                )
+            if action == "gap-push":
+                gap = state.push_gap(
+                    conn, root, session_id, node_id=node_id, description=description
+                )
+                return SessionToolOutput(
+                    action=action,
+                    session_id=session_id,
+                    gap=SessionGapModel(**dataclasses.asdict(gap)),
+                )
+            if action == "gap-pop":
+                popped_gap = state.pop_gap(conn, root, session_id)
+                return SessionToolOutput(
+                    action=action,
+                    session_id=session_id,
+                    gap=(SessionGapModel(**dataclasses.asdict(popped_gap)) if popped_gap else None),
+                    empty=popped_gap is None,
+                )
+            if action == "compress":
+                compression = state.compress_node(
+                    conn,
+                    root,
+                    session_id,
+                    node_id=node_id,
+                    conclusions=conclusions,
+                    verified_provenance=verified_provenance,
+                    pruned_dead_end_queries=pruned_dead_end_queries,
+                )
+                return SessionToolOutput(
+                    action=action,
+                    session_id=session_id,
+                    compression_id=compression.compression_id,
+                    compression=SessionCompressionModel(**dataclasses.asdict(compression)),
+                )
+            raise CrucibleError.session_invalid(f"unknown session action {action!r}")
+        finally:
+            conn.close()
+    except CrucibleError as exc:
+        log.info("crucible_session failed: %s", exc.code)
+        raise _tool_error(exc) from exc
 
 
 @server.tool(
@@ -697,9 +986,12 @@ def crucible_corpus(
 @server.tool(
     name="crucible_claim",
     description=(
-        "Log an atomic evidence claim against the ledger. Milestone-gated "
-        "over MCP until M5 (the Python API crucible.claims.log_claims "
-        "exists): raises CRUCIBLE_NOT_IMPLEMENTED."
+        "Work with the atomic evidence ledger: action='add' inserts a batch "
+        "from claims_json (or the single claim fields), action='adjudicate' "
+        "scores one/all aspects with deterministic Psi and persists Supported/"
+        "Contested/Refuted conflict summaries, and action='verify-report' "
+        "performs a read-only [claim:id@locator] citation audit. Returns only "
+        "ids, verdicts, and structured audit issues; domain failures are ToolError."
     ),
     annotations=ToolAnnotations(
         title="Crucible Claim",
@@ -711,16 +1003,134 @@ def crucible_corpus(
 )
 def crucible_claim(
     session_id: Annotated[str, Field(min_length=1, description="Session id slug.")],
-    source_id: Annotated[str, Field(min_length=1, description="Stored source id.")],
-    quote: Annotated[str, Field(min_length=1, description="Verbatim quote from the source.")],
+    action: Annotated[
+        Literal["add", "adjudicate", "verify-report"],
+        Field(description="Claim operation to perform."),
+    ] = "add",
+    claims_json: Annotated[
+        str,
+        Field(description="JSON array of claim objects for action='add'."),
+    ] = "",
+    claim_id: Annotated[str, Field(description="Claim id slug (single add).")] = "",
+    source_id: Annotated[str, Field(description="Stored source id (single add).")] = "",
+    quote: Annotated[str, Field(description="Verbatim source quote (single add).")] = "",
     stance: Annotated[
         Literal["supports", "refutes", "neutral"],
         Field(description="Claim stance toward the aspect."),
     ] = "neutral",
-    aspect_tag: Annotated[str, Field(description="Aspect tag for clustering.")] = "",
-) -> dict[str, str]:
-    """Milestone-gated stub (M5 wires the MCP body)."""
-    raise _not_implemented("crucible_claim")
+    aspect_tag: Annotated[str, Field(description="Aspect tag for add/adjudicate.")] = "",
+    locator: Annotated[str, Field(description="Source locator for the claim.")] = "",
+    node_id: Annotated[str, Field(description="Optional DAG node id for the claim.")] = "",
+    report_text: Annotated[
+        str | None,
+        Field(description="Report prose for verify-report (alternative to report_path)."),
+    ] = None,
+    report_path: Annotated[
+        str, Field(description="Session-relative report path for verify-report.")
+    ] = "",
+    reference: Annotated[
+        str | None,
+        Field(description="ISO-8601 reference instant for Psi recency (adjudicate)."),
+    ] = None,
+) -> ClaimToolOutput:
+    """Run one real claim operation; raise ToolError on domain failures."""
+    try:
+        root, conn = _connect(session_id)
+        try:
+            if action == "add":
+                raw_items: list[Any] = []
+                if claims_json.strip():
+                    try:
+                        decoded = json.loads(claims_json)
+                    except json.JSONDecodeError as exc:
+                        raise CrucibleError.claim_invalid(
+                            f"claims_json is malformed JSON: {exc}"
+                        ) from exc
+                    if not isinstance(decoded, list):
+                        raise CrucibleError.claim_invalid("claims_json must be a JSON array")
+                    raw_items.extend(decoded)
+                else:
+                    raw_items.append(
+                        {
+                            "claim_id": claim_id,
+                            "source_id": source_id,
+                            "quote": quote,
+                            "stance": stance,
+                            "aspect_tag": aspect_tag,
+                            "locator": locator,
+                            "node_id": node_id or None,
+                        }
+                    )
+                inputs: list[claims.ClaimInput] = []
+                for item in raw_items:
+                    if not isinstance(item, dict):
+                        raise CrucibleError.claim_invalid("each claim must be an object")
+                    inputs.append(
+                        claims.ClaimInput(
+                            claim_id=str(item.get("claim_id", "")),
+                            source_id=str(item.get("source_id", "")),
+                            verbatim_quote=str(item.get("quote", item.get("verbatim_quote", ""))),
+                            stance=str(item.get("stance", "neutral")),
+                            aspect_tag=str(item.get("aspect_tag", "")),
+                            locator=str(item.get("locator", "")),
+                            node_id=(
+                                str(item["node_id"]) if item.get("node_id") is not None else None
+                            ),
+                        )
+                    )
+                ids = claims.log_claims(conn, session_id, inputs)
+                return ClaimToolOutput(action="add", claim_ids=ids)
+            if action == "adjudicate":
+                instant = None
+                if reference:
+                    try:
+                        instant = datetime.fromisoformat(reference)
+                    except ValueError as exc:
+                        raise CrucibleError.claim_invalid(
+                            "reference must be an ISO-8601 instant"
+                        ) from exc
+                verdicts = state.adjudicate_aspects(
+                    conn,
+                    root,
+                    session_id,
+                    aspect_tag=aspect_tag,
+                    reference=instant,
+                )
+                return ClaimToolOutput(
+                    action="adjudicate",
+                    verdicts=[ClaimAspectModel(**verdict) for verdict in verdicts],
+                )
+            if action == "verify-report":
+                if report_text is not None:
+                    report = report_text
+                else:
+                    if not report_path.strip():
+                        raise CrucibleError.claim_invalid(
+                            "report_text or report_path is required for verify-report"
+                        )
+                    from crucible.paths import resolve_within_root, session_dir
+
+                    path = resolve_within_root(session_dir(root, session_id), report_path.strip())
+                    try:
+                        report = path.read_text(encoding="utf-8")
+                    except (OSError, UnicodeDecodeError) as exc:
+                        raise CrucibleError.claim_invalid(
+                            f"report {report_path.strip()!r} is unreadable as UTF-8"
+                        ) from exc
+                audit = claims.audit_report_citations(conn, session_id, report)
+                return ClaimToolOutput(
+                    action="verify-report",
+                    ok=audit.ok,
+                    cited=audit.cited,
+                    verified=audit.verified,
+                    issues=[ClaimIssueModel(**dataclasses.asdict(issue)) for issue in audit.issues],
+                )
+            raise CrucibleError.claim_invalid(f"unknown claim action {action!r}")
+        finally:
+            conn.close()
+    except CrucibleError as exc:
+        log.info("crucible_claim failed: %s", exc.code)
+        raise _tool_error(exc) from exc
 
 
 @server.tool(

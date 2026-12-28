@@ -3,9 +3,9 @@
 Spawns ``python -m crucible.mcp_server`` and speaks newline-delimited
 JSON-RPC (stdin=PIPE is intentional and documented: it is the MCP stdio
 transport): initialize (with version check), tools/list (EXACTLY the 8
-manifest tools, annotations present, input+output schemas <= 16 KiB), a
-crucible_doctor call (structured report), a milestone-gated stub call
-(isError true with CRUCIBLE_NOT_IMPLEMENTED CONTAINED in the text), and a
+manifest tools, annotations present, every input+output schema strictly
+< 16 KiB), a crucible_doctor call (structured report), a real domain-error
+call (isError true with its stable CRUCIBLE code in the text), and a
 zero-stray-stdout-bytes assertion with a clean exit on stdin close. Fully
 offline; timeouts everywhere. Mirrors packages/visceral's
 test_visceral_mcp_contract.py.
@@ -14,6 +14,7 @@ test_visceral_mcp_contract.py.
 from __future__ import annotations
 
 import json
+import os
 import queue
 import subprocess
 import sys
@@ -103,8 +104,12 @@ class McpClient:
 
 
 @pytest.fixture()
-def mcp_client() -> Any:
-    client = McpClient.launch()
+def mcp_client(tmp_path: Path) -> Any:
+    # Every contract call is isolated from the checkout, including domain
+    # failures that auto-provision a session before returning an error.
+    env = dict(os.environ)
+    env["CRUCIBLE_ROOT"] = str(tmp_path)
+    client = McpClient.launch(cwd=tmp_path, env=env)
     try:
         yield client
     finally:
@@ -138,20 +143,33 @@ def test_initialize_advertises_name_and_version(mcp_client: McpClient) -> None:
 
 
 def test_tools_list_matches_manifest_and_schema_budget(mcp_client: McpClient) -> None:
-    """EXACTLY the 8 manifest tools; annotations; schemas <= 16 KiB."""
+    """EXACTLY the 8 manifest tools; every serialized schema is < 16 KiB."""
     initialize(mcp_client)
     mcp_client.send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
     response = mcp_client.recv(2)
     tools = response["result"]["tools"]
     assert sorted(tool["name"] for tool in tools) == EXPECTED_TOOLS
-    for tool in tools:
-        assert isinstance(tool.get("annotations"), dict)
+    by_name = {tool["name"]: tool for tool in tools}
+    # Enumerate every tool explicitly: a newly added stub must not escape the
+    # byte-budget assertion by being omitted from a subset list.
+    for name in (
+        "crucible_doctor",
+        "crucible_session",
+        "crucible_search",
+        "crucible_fetch",
+        "crucible_enrich",
+        "crucible_corpus",
+        "crucible_claim",
+        "crucible_trial",
+    ):
+        tool = by_name[name]
+        assert isinstance(tool.get("annotations"), dict), name
+        assert isinstance(tool.get("inputSchema"), dict), name
+        assert isinstance(tool.get("outputSchema"), dict), name
         input_size = len(json.dumps(tool.get("inputSchema", {})))
-        assert input_size <= MAX_SCHEMA_BYTES, f"{tool['name']} input: {input_size}"
-        output_schema = tool.get("outputSchema")
-        if output_schema is not None:
-            output_size = len(json.dumps(output_schema))
-            assert output_size <= MAX_SCHEMA_BYTES, f"{tool['name']} output: {output_size}"
+        assert input_size < MAX_SCHEMA_BYTES, f"{name} input: {input_size}"
+        output_size = len(json.dumps(tool.get("outputSchema", {})))
+        assert output_size < MAX_SCHEMA_BYTES, f"{name} output: {output_size}"
 
 
 def test_doctor_call_returns_structured_report(mcp_client: McpClient, tmp_path: Path) -> None:
@@ -176,13 +194,8 @@ def test_doctor_call_returns_structured_report(mcp_client: McpClient, tmp_path: 
     assert not (tmp_path / ".crucible").exists()
 
 
-def test_stub_call_maps_to_tool_error_with_code_contained(mcp_client: McpClient) -> None:
-    """A milestone-gated stub surfaces as isError with the code CONTAINED.
-
-    M2 wired crucible_search/fetch/enrich real (probe moved to
-    crucible_corpus); M3 wires crucible_corpus real, so the probe targets
-    crucible_claim (still gated until M5); the assertions are unchanged.
-    """
+def test_domain_call_maps_to_tool_error_with_code_contained(mcp_client: McpClient) -> None:
+    """A real tool surfaces domain failure as isError with its code contained."""
     initialize(mcp_client)
     mcp_client.send(
         {
@@ -191,7 +204,14 @@ def test_stub_call_maps_to_tool_error_with_code_contained(mcp_client: McpClient)
             "method": "tools/call",
             "params": {
                 "name": "crucible_claim",
-                "arguments": {"session_id": "s1", "source_id": "src-x", "quote": "q"},
+                "arguments": {
+                    "session_id": "s1",
+                    "action": "add",
+                    "claim_id": "c1",
+                    "source_id": "src-x",
+                    "quote": "q",
+                    "aspect_tag": "aspect",
+                },
             },
         }
     )
@@ -201,7 +221,8 @@ def test_stub_call_maps_to_tool_error_with_code_contained(mcp_client: McpClient)
     text = "".join(
         block.get("text", "") for block in result.get("content", []) if isinstance(block, dict)
     )
-    assert "CRUCIBLE_NOT_IMPLEMENTED" in text  # contained, not necessarily at the start
+    assert "CRUCIBLE_CLAIM_INVALID" in text
+    assert "CRUCIBLE_NOT_IMPLEMENTED" not in text
     assert "Remediation:" in text
 
 

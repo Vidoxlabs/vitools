@@ -9,8 +9,9 @@ validates stage order (no skipping); the bfts 4-stage flow enforces its
 bounds; domain failures are clean ToolErrors with the code CONTAINED;
 the [sandbox] guard fires end-to-end for backend="e2b" in the base
 install; trial stdout previews are untrusted-content-wrapped; the input/
-output schemas stay well under the 16 KiB budget; and crucible_session /
-crucible_claim remain stubs (M5). Fully offline.
+output schemas stay well under the 16 KiB budget; and the M5 session/claim
+surfaces return real domain codes rather than the retired stub error. Fully
+offline.
 """
 
 from __future__ import annotations
@@ -356,15 +357,31 @@ def test_bfts_flow_over_the_wire(mcp_client: McpClient) -> None:
     assert ablation["delta"] == pytest.approx(0.2)
 
 
-def test_session_and_claim_remain_stubbed(mcp_client: McpClient) -> None:
-    """M4 wires ONLY crucible_trial; session/claim stay M5 stubs (recorded)."""
+def test_session_and_claim_are_real_in_m5(mcp_client: McpClient) -> None:
+    """The final two tools no longer return the retired stub error."""
     initialize(mcp_client)
-    for index, (name, arguments) in enumerate(
+    for index, (name, arguments, code) in enumerate(
         [
-            ("crucible_session", {"session_id": "s1", "action": "status"}),
-            ("crucible_claim", {"session_id": "s1", "source_id": "src-x", "quote": "q"}),
+            (
+                "crucible_session",
+                {"session_id": "../bad", "action": "status"},
+                "CRUCIBLE_SESSION_INVALID",
+            ),
+            (
+                "crucible_claim",
+                {
+                    "session_id": "s1",
+                    "action": "add",
+                    "claim_id": "c1",
+                    "source_id": "src-x",
+                    "quote": "q",
+                    "aspect_tag": "aspect",
+                },
+                "CRUCIBLE_CLAIM_INVALID",
+            ),
         ]
     ):
         result = call_tool(mcp_client, 40 + index, name, arguments)
         assert result["isError"] is True, name
-        assert "CRUCIBLE_NOT_IMPLEMENTED" in result_text(result), name
+        assert code in result_text(result), name
+        assert "CRUCIBLE_NOT_IMPLEMENTED" not in result_text(result), name

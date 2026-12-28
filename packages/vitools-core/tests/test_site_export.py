@@ -565,9 +565,14 @@ def test_real_yt_md_ast_extraction() -> None:
     assert codes["YT_ASR_NOT_INSTALLED"] == 6
     assert codes["YT_ASR_FAILED"] == 7
     # 9 RFC/round-2 codes + round-3 M2's YT_BATCH_MANIFEST_INVALID (exit 2,
-    # batch manifest/state usage errors) = 10.
+    # batch manifest/state usage errors) + round-3 M5's three sheets codes
+    # (YT_SHEETS_CONFIG_INVALID exit 2, YT_SHEETS_NOT_INSTALLED exit 6,
+    # YT_SHEETS_SYNC_FAILED exit 7) = 13.
     assert codes["YT_BATCH_MANIFEST_INVALID"] == 2
-    assert len(errors) == 10
+    assert codes["YT_SHEETS_CONFIG_INVALID"] == 2
+    assert codes["YT_SHEETS_NOT_INSTALLED"] == 6
+    assert codes["YT_SHEETS_SYNC_FAILED"] == 7
+    assert len(errors) == 13
 
 
 def test_built_wheel_and_plugins_exclude_site_files(tmp_path: Path) -> None:

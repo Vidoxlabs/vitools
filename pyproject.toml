@@ -40,7 +40,7 @@ python_version = "3.12"
 show_error_codes = true
 
 [[tool.mypy.overrides]]
-module = ["vitools_core", "vitools_core.*", "yt_md", "yt_md.*"]
+module = ["vitools_core", "vitools_core.*", "yt_md", "yt_md.*", "visceral", "visceral.*"]
 strict = true
 
 # Platform-conditional ASR backends: mlx_whisper exists only on darwin/arm64,

@@ -2,6 +2,13 @@
 # Drop-in fragment for ~/.vibe/config.d/vitools.toml; Vibe merges it below
 # ~/.vibe/config.toml without clobbering UI-saved settings.
 [[mcp_servers]]
+name = "visceral"
+transport = "stdio"
+command = "uvx"
+args = ["--from", "git+https://github.com/Vioxniv/vitools.git@visceral-v0.1.0#subdirectory=packages/visceral", "visceral-mcp"]
+startup_timeout_sec = 60
+tool_timeout_sec = 600
+[[mcp_servers]]
 name = "yt-md"
 transport = "stdio"
 command = "uvx"

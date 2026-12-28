@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "visceral": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/Vioxniv/vitools.git@visceral-v0.1.0#subdirectory=packages/visceral",
+        "visceral-mcp"
+      ]
+    }
+  }
+}

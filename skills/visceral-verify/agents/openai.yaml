@@ -1,0 +1,4 @@
+interface:
+  display_name: "Visceral Run Verifier"
+  short_description: "Verify Visceral swarm runs against their plans and checkpoints with visceral_verify, the verifications table, and stage checklists"
+  default_prompt: "Verify this Visceral run: inspect task statuses and leases with visceral status, run the stage checklists, call visceral_verify on the completed tasks, and record learnings with visceral_learn."

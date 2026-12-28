@@ -1,0 +1,417 @@
+"""Tests for the visceral CLI (WO-V1b): commands, exit codes, output shapes.
+
+Covers: --version/--help, usage errors (exit 2), the doctor healthy/unhealthy
+mapping (0/5), init-agents, unlock-stale, the full recon -> plan -> run ->
+verify -> learn -> status pipeline through the CLI, domain error exit codes
+(2/3/4) with clean stderr (never tracebacks), and the argparse choices drift
+guards against bootstrap/orchestrator. All tests use tmp_path fake roots.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from visceral import __version__, db
+from visceral.bootstrap import HARNESSES
+from visceral.cli import CHECKPOINT_STATUSES, INIT_AGENTS_TARGETS, main
+from visceral.leases import acquire_lease
+from visceral.orchestrator import TASK_STATUSES
+
+
+def _repo(tmp_path: Path) -> Path:
+    """A tmp repo root with a .git dir and a small src/ tree."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / ".git").mkdir()
+    (root / "src").mkdir()
+    (root / "src" / "a.py").write_text("print('a')\n", encoding="utf-8")
+    return root
+
+
+def _task_json(task_id: str = "task-a", patterns: list[str] | None = None) -> str:
+    return json.dumps(
+        {
+            "task_id": task_id,
+            "title": f"Title {task_id}",
+            "patterns": patterns if patterns is not None else ["src/**"],
+            "acceptance": [f"{task_id} done"],
+        }
+    )
+
+
+# --- version / help / usage ----------------------------------------------------
+
+
+def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    """--version prints 'visceral <version>' and exits 0."""
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--version"])
+    assert excinfo.value.code == 0
+    assert capsys.readouterr().out.strip() == f"visceral {__version__}"
+
+
+def test_help_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    """--help exits 0 and lists every subcommand."""
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--help"])
+    assert excinfo.value.code == 0
+    out = capsys.readouterr().out
+    for command in (
+        "doctor",
+        "status",
+        "init-agents",
+        "unlock-stale",
+        "recon",
+        "plan",
+        "run",
+        "claim",
+        "checkpoint",
+        "verify",
+        "learn",
+    ):
+        assert command in out
+
+
+def test_no_command_exits_2_with_help_on_stderr(capsys: pytest.CaptureFixture[str]) -> None:
+    """Bare `visceral` prints help to stderr and returns 2."""
+    assert main([]) == 2
+    assert "usage" in capsys.readouterr().err.lower()
+
+
+def test_argparse_usage_error_exits_2(tmp_path: Path) -> None:
+    """Unknown commands / bad choices are argparse usage errors (exit 2)."""
+    with pytest.raises(SystemExit) as excinfo:
+        main(["no-such-command"])
+    assert excinfo.value.code == 2
+    with pytest.raises(SystemExit) as excinfo:
+        main(["init-agents", "--target", "no-such-harness", "--root", str(tmp_path)])
+    assert excinfo.value.code == 2
+
+
+# --- doctor -----------------------------------------------------------------------
+
+
+def test_doctor_json_maps_health_to_exit_code(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """doctor --json prints the report; exit 0 when healthy, 5 otherwise."""
+    root = _repo(tmp_path)
+    code = main(["doctor", "--json", "--root", str(root)])
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["tool"] == "visceral"
+    healthy = all(check["ok"] for check in payload["checks"])
+    assert code == (0 if healthy else 5)
+
+
+def test_doctor_unhealthy_root_exits_5_deterministically(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A root that is a plain file fails state checks -> exit 5, clean stderr."""
+    root = tmp_path / "afile"
+    root.write_text("not a directory", encoding="utf-8")
+    code = main(["doctor", "--json", "--root", str(root)])
+    captured = capsys.readouterr()
+    assert code == 5
+    assert "VISCERAL_DOCTOR_FAILED" in captured.err
+    assert "Traceback" not in captured.err
+    payload = json.loads(captured.out)
+    assert "healthy" not in payload  # healthy is a property, not a serialized field
+
+
+def test_doctor_human_summary(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """doctor without --json prints the human-readable summary."""
+    root = _repo(tmp_path)
+    main(["doctor", "--root", str(root)])
+    out = capsys.readouterr().out
+    assert "visceral" in out
+    assert "python_version" in out
+    assert "healthy:" in out
+
+
+# --- init-agents / unlock-stale ------------------------------------------------------
+
+
+def test_init_agents_writes_files_and_json_lists_them(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """init-agents materializes role files; --json lists written files."""
+    root = _repo(tmp_path)
+    code = main(["init-agents", "--target", "claude-code", "--root", str(root), "--json"])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["targets"] == ["claude-code"]
+    assert {f["path"] for f in payload["files"]} == {
+        f".claude/agents/{role}.md"
+        for role in ("visceral-scout", "visceral-critic", "visceral-worker", "visceral-verifier")
+    }
+    assert all(f["status"] == "written" for f in payload["files"])
+    # Idempotent re-run reports unchanged.
+    code = main(["init-agents", "--target", "claude-code", "--root", str(root), "--json"])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert all(f["status"] == "unchanged" for f in payload["files"])
+
+
+def test_init_agents_auto_without_detection_is_clean_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """auto with no detected harness -> exit 2 (bootstrap invalid), no traceback."""
+    root = _repo(tmp_path)
+    code = main(["init-agents", "--root", str(root)])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "VISCERAL_BOOTSTRAP_INVALID" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_unlock_stale_json_on_fresh_root(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """unlock-stale on a fresh root reaps 0 and creates no state dir."""
+    root = _repo(tmp_path)
+    code = main(["unlock-stale", "--root", str(root), "--json"])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["reaped"] == 0
+    assert not (root / ".visceral").exists()
+
+
+# --- full pipeline through the CLI -----------------------------------------------------
+
+
+def test_full_pipeline_through_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """recon -> plan -> run -> verify -> learn -> status all exit 0 via the CLI."""
+    root = _repo(tmp_path)
+    capsys.readouterr()
+
+    assert main(["recon", "--run-id", "run-1", "--root", str(root), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["run_id"] == "run-1"
+    assert payload["files_scanned"] == 1
+
+    assert (
+        main(
+            [
+                "plan",
+                "--run-id",
+                "run-1",
+                "--task",
+                _task_json(),
+                "--root",
+                str(root),
+                "--json",
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["run_id"] == "run-1"
+    assert payload["mode"] == "lite_swarm"  # default triage inputs score 4
+
+    assert main(["run", "--run-id", "run-1", "--root", str(root), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["executed"] == ["task-a"]
+
+    assert main(["verify", "--run-id", "run-1", "--root", str(root), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["verified"] == ["task-a"]
+
+    assert main(["learn", "--run-id", "run-1", "--export", "--root", str(root), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["recorded"] == 1
+    assert payload["export_path"] is not None
+    assert (root / ".visceral" / "learnings.jsonl").is_file()
+
+    assert main(["status", "--run-id", "run-1", "--root", str(root), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["runs"][0]["status"] == "ready"
+    assert payload["runs"][0]["tasks"][0]["status"] == "verified"
+    assert payload["verifications"] == 1
+
+
+def test_status_json_on_fresh_root_creates_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """status --json on a fresh root: empty report, no .visceral created."""
+    root = _repo(tmp_path)
+    code = main(["status", "--root", str(root), "--json"])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["runs"] == []
+    assert not (root / ".visceral").exists()
+
+
+# --- domain error exit codes ------------------------------------------------------------
+
+
+def test_claim_conflict_exits_4_with_clean_stderr(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An overlapping external lease -> exit 4, code in stderr, no traceback."""
+    root = _repo(tmp_path)
+    capsys.readouterr()
+    main(["plan", "--run-id", "run-1", "--task", _task_json(), "--root", str(root)])
+    capsys.readouterr()
+    conn = db.connect(root)
+    try:
+        acquire_lease(conn, path_pattern="src/**", holder="external", run_id="other")
+    finally:
+        conn.close()
+    code = main(
+        [
+            "claim",
+            "--run-id",
+            "run-1",
+            "--task-id",
+            "task-a",
+            "--holder",
+            "worker-1",
+            "--root",
+            str(root),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 4
+    assert "VISCERAL_LEASE_CONFLICT" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_claim_unknown_run_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Unknown run id -> exit 2 (task unknown) with the code in stderr."""
+    root = _repo(tmp_path)
+    code = main(
+        [
+            "claim",
+            "--run-id",
+            "nope",
+            "--task-id",
+            "task-a",
+            "--holder",
+            "w",
+            "--root",
+            str(root),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "VISCERAL_TASK_UNKNOWN" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_checkpoint_invalid_transition_exits_3(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """pending -> completed via checkpoint -> exit 3 (task state)."""
+    root = _repo(tmp_path)
+    capsys.readouterr()
+    main(["plan", "--run-id", "run-1", "--task", _task_json(), "--root", str(root)])
+    capsys.readouterr()
+    code = main(
+        [
+            "checkpoint",
+            "--run-id",
+            "run-1",
+            "--task-id",
+            "task-a",
+            "--status",
+            "completed",
+            "--root",
+            str(root),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 3
+    assert "VISCERAL_TASK_STATE" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_plan_invalid_triage_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """--estimated-files -1 -> exit 2 with VISCERAL_TRIAGE_INVALID."""
+    root = _repo(tmp_path)
+    code = main(
+        [
+            "plan",
+            "--run-id",
+            "run-1",
+            "--task",
+            _task_json(),
+            "--estimated-files",
+            "-1",
+            "--root",
+            str(root),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "VISCERAL_TRIAGE_INVALID" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_plan_without_tasks_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """plan with no --task/--tasks-file -> exit 2, clean plan-invalid error."""
+    root = _repo(tmp_path)
+    code = main(["plan", "--run-id", "run-1", "--root", str(root)])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "VISCERAL_PLAN_INVALID" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_plan_bad_task_json_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Malformed --task JSON -> exit 2, clean error, no traceback."""
+    root = _repo(tmp_path)
+    code = main(["plan", "--run-id", "run-1", "--task", "{not json", "--root", str(root)])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "VISCERAL_PLAN_INVALID" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_recon_outside_repo_exits_2_cleanly(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No --root and no .git above cwd -> exit 2 with VISCERAL_NOT_A_REPO."""
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    monkeypatch.chdir(plain)
+    monkeypatch.delenv("VISCERAL_ROOT", raising=False)
+    code = main(["recon", "--run-id", "run-1"])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "VISCERAL_NOT_A_REPO" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_visceral_root_env_override_honored_by_cli(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """VISCERAL_ROOT in the process environment wins over cwd resolution
+    (regression: the CLI initially passed env=None, skipping the override)."""
+    root = _repo(tmp_path)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    monkeypatch.chdir(plain)
+    monkeypatch.setenv("VISCERAL_ROOT", str(root))
+    code = main(["status", "--json"])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["root"] == str(root.resolve())
+    code = main(["doctor", "--json"])
+    assert code in (0, 5)  # health depends on the machine; the root must be right
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["root"] == str(root.resolve())
+
+
+# --- drift guards ------------------------------------------------------------------------
+
+
+def test_init_agents_targets_match_bootstrap_harnesses() -> None:
+    """The CLI's hardcoded target choices stay in sync with bootstrap.HARNESSES."""
+    assert list(INIT_AGENTS_TARGETS) == ["auto", *HARNESSES]
+
+
+def test_checkpoint_statuses_match_orchestrator() -> None:
+    """The CLI's hardcoded status choices stay in sync with TASK_STATUSES."""
+    assert list(CHECKPOINT_STATUSES) == list(TASK_STATUSES)

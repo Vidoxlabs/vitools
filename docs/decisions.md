@@ -1687,3 +1687,583 @@ M6). Each entry records the decision, the evidence, and a reverse path.
   a temp copy (`probe-vis`): 6 hand-edited files under `site/`,
   `validate --strict --check-drift` 0 errors / 0 warnings, and `site export`
   succeeded with `guides=3 visuals=20 source_files=0`.
+
+## 2026-12-28 (Visceral WO-V0 foundation, branch `feat/visceral`)
+
+New tool `packages/visceral` (`vitools-visceral` v0.1.0): zero-daemon
+multi-harness subagent swarm orchestrator on stdlib sqlite3. WO-V0 landed the
+scaffold (via `vitools new visceral --with-mcp --with-cli`, conformed to spec),
+manifests (`launch_strategy="uvx-git"`, `git_ref="visceral-v0.1.0"`, all 8
+adapter targets, 8 MCP tool names, both skill claims with strict-clean
+placeholder SKILL.md files pending WO-V2), MIT LICENSE, 512x512 PNG logos,
+`paths.py` (worktree common-root resolution via `.git` file -> `commondir`;
+NFKC+casefold `validate_rel_pattern` mirroring yt-md), and `db.py`/`leases.py`
+(WAL + synchronous=NORMAL + foreign_keys=ON + busy_timeout=5000 + explicit
+BEGIN IMMEDIATE; tables runs/recon_findings/tasks/plan_critiques/leases/
+verifications/events/learnings + learnings_fts FTS5; segment-aware
+`patterns_overlap`; atomic expired-lease reaping; `.visceral/.gitignore`
+ignoring only `state.db*`). Concurrency proven with the 8-worker barrier race
+(4 overlapping `src/auth/**` contenders -> 1 winner; 4 disjoint -> 4 winners;
+expired lease reaped; zero SQLITE_BUSY). 76 package tests, all shown failing
+first. Reverse: delete `packages/visceral`, `skills/visceral*`, the catalog
+entry, and regenerate (`vitools sync`).
+
+### WO-V0 integration fix: fresh-connect pragma-order flake (orchestrator)
+
+- **Found:** `test_concurrent_fresh_connect_initializes_schema` flaked
+  (~1 in 5 runs) on the integrated state with
+  `OperationalError('database is locked')` — 8 threads connecting to a fresh
+  DB concurrently.
+- **Root cause:** `connect_at` set `PRAGMA busy_timeout = 5000` AFTER
+  `PRAGMA journal_mode = WAL`; the WAL switch on a fresh database briefly
+  takes an exclusive lock, so concurrent first-connects ran it with the
+  default zero busy timeout and failed instantly.
+- **Fix:** set `busy_timeout` first (new `BUSY_TIMEOUT_MS` constant), plus a
+  bounded retry (5 attempts, 25 ms linear backoff) around the idempotent
+  pragma+schema sequence for residual lock errors a busy timeout cannot wait
+  out. Added strengthening test
+  `test_concurrent_fresh_connect_race_is_deterministic` (repeats the race
+  15x; existing tests untouched). Verified: 0 failures in 30 consecutive
+  concurrency-suite runs (~570 race executions) vs ~1/5 pre-fix.
+- **Reverse:** restore the old pragma order (reintroduces the flake).
+
+## 2026-12-28 (Visceral WO-V1a: triage, planner, learning, branch `wo/v1a`)
+
+WO-V1a lands `errors.py`, `triage.py`, `planner.py`, `learning.py` plus a
+deliberate schema v1 -> v2 bump in `db.py`. All 79 new tests were shown
+failing first (ModuleNotFoundError for the four new modules; `assert 1 == 2`
+on `db.SCHEMA_VERSION`; `table tasks has no column named meta_json`).
+
+- **Error taxonomy mirrors yt-md** (`errors.py`): `VisceralError` carries
+  code/message/exit_code/remediation; `ERROR_EXIT_CODES` and
+  `DEFAULT_REMEDIATIONS` key sets are kept equal (test-enforced). Exit
+  codes: 1 internal, 2 usage-class input errors (`VISCERAL_PLAN_INVALID`,
+  `VISCERAL_TRIAGE_INVALID`, `VISCERAL_LEARNING_INVALID`), 3 domain blocked
+  state (`VISCERAL_UNRESOLVED_BLOCKERS`); 4+ reserved for WO-V1b. Reverse:
+  delete `errors.py` and the imports in the three WO-V1a modules.
+- **Complexity Score rubric (triage.py), deterministic and pure.**
+  `estimated_files` bands 0-3/4-8/9-20/21+ -> 0/1/2/3 points (cap 3);
+  `cross_module`, `ambiguity_level`, `risk_level` are int levels 0-3
+  contributing their level in points (cap 3 each); score = sum (0-12).
+  Mode bands: 0-2 `fast_path`, 3-5 `lite_swarm`, 6-12 `full_swarm`.
+  Isolation: score >= 9 -> `git_worktree`, else `shared_root` (workers
+  below 9 rely on file-pattern leases in the shared root). Inputs are
+  pydantic strict ints (bools/floats rejected); `ValidationError` is
+  converted to a clean `VISCERAL_TRIAGE_INVALID`. Reverse: delete
+  `triage.py`; no other module depends on its constants yet.
+- **Wave assignment + intra-wave overlap auto-deferral (planner.py).**
+  Kahn topological sort with the ready set drawn in ascending `task_id`
+  order (one deterministic topological order); cycles raise
+  `VISCERAL_PLAN_INVALID` naming one concrete cycle (DFS over the
+  unprocessed subgraph, edges sorted) — never a hang. Deferral rule:
+  tasks are assigned final waves in that topological order; each task
+  takes the smallest wave W strictly above every dependency's wave with
+  no already-placed task in W whose patterns overlap (any pair via
+  `leases.patterns_overlap`); on overlap W increments — so within a wave
+  the lexicographically later `task_id` defers into a subsequent wave,
+  deterministically (stable ordering by `task_id`, not input order).
+  Reverse: remove the `while` deferral loop (tasks then share waves
+  whenever dependencies allow).
+- **Pattern validation wired into planning.** Every task pattern goes
+  through `paths.validate_rel_pattern` (syntax in `assign_waves`,
+  root-aware — symlink escapes, resolved blocked folders — in
+  `create_plan`); violations raise `VISCERAL_PLAN_INVALID` with the
+  original `VisceralPathError` code quoted and chained. This wires the
+  V0 validator in, which V0 noted was not yet wired anywhere. Reverse:
+  drop the two validation loops.
+- **Full-swarm Red-Team blocker gate fails closed (planner.py).** For
+  `full_swarm` plans only, `create_plan` invokes an injectable `critic`
+  callable (plain function seam — no LLM, zero-daemon deterministic
+  code; tests script blocker/non-blocker critiques) and records each
+  critique in `plan_critiques` with `verdict` = severity
+  (`blocker`/`warning`/`info`, the WO-V1a-defined vocabulary) and
+  `resolved_at` NULL. `finalize_plan` raises
+  `VISCERAL_UNRESOLVED_BLOCKERS` (exit 3) naming the blocking critique
+  ids while any blocker is unresolved, and succeeds once
+  `resolve_critique` records resolution (`resolved_at` set, idempotent).
+  For non-`full_swarm` modes the gate is skipped entirely (keys off
+  `runs.mode`; the critic is never invoked). A `full_swarm` plan created
+  without a critic has no critiques and finalizes clean — WO-V1b wires
+  the real critic. Reverse: delete the gate branch in `finalize_plan`.
+- **Schema v2 (deliberate bump, `SCHEMA_VERSION = 2`).** Two columns the
+  planner requires: `plan_critiques.resolved_at TEXT` (NULL =
+  unresolved; records blocker resolution in the table) and
+  `tasks.meta_json TEXT NOT NULL DEFAULT '{}'`. Fresh databases get both
+  from `SCHEMA_STATEMENTS`; databases stamped `user_version = 1` walk
+  the new `MIGRATIONS` table (`ALTER TABLE ... ADD COLUMN` x2) inside
+  one `BEGIN IMMEDIATE` at connect — rows preserved, reconnect
+  idempotent, loud `RuntimeError` when no migration path exists; a
+  newer-than-SCHEMA_VERSION database is used as-is (V0 rule kept). The
+  busy_timeout-before-WAL connect fix is untouched. Reverse: restore
+  `SCHEMA_VERSION = 1`, drop `MIGRATIONS` and the two columns (v2
+  databases would need a down-migration, which does not exist — rebuild
+  state.db instead; it is derivable local state).
+- **Handoff persistence choice.** Worker Handoff Packets
+  (`planner.HandoffPacket` pydantic model: run_id, task_id, title,
+  patterns, wave, depends_on, acceptance, mode) are persisted as JSON in
+  `tasks.meta_json` (the spec's first option; the V0 tasks table had no
+  meta_json, hence the v2 column). `runs.meta_json` carries
+  `{"triage": <TriageResult dump>, "plan_file": ...}`; `runs.status`
+  moves `planning` -> `ready` at finalize; `tasks.status` starts
+  `pending`; `events` record `plan_created`/`critique_recorded`/
+  `critique_resolved`/`plan_finalized`. WO-V1b reads packets via
+  `load_handoff_packets` and plans via `load_plan`. Reverse: point
+  WO-V1b at a different column and drop the v2 `tasks.meta_json`.
+- **Plan document determinism.** `.visceral/plans/<run_id>.md` is
+  written after the DB transaction commits (DB is the source of truth;
+  the .md is a rendered artifact) via the newly public
+  `db.write_file_atomic` (temp + os.replace; promoted from V0's private
+  `_write_file_atomic`, unchanged logic). The document embeds no
+  wall-clock timestamps, so identical inputs (including injected `now`
+  and critic output) produce identical bytes — tested across two roots.
+  Reverse: inline timestamps (breaks the byte-determinism test).
+- **Learning rules (learning.py).** Inversion: `failure_rate` STRICTLY
+  greater than 0.60 inverts the effective polarity (exactly 0.60 does
+  not; boundary tested); stored polarity never mutates, inversion is
+  exposed as `effective_polarity`. Decay: `effective_confidence =
+  confidence * 0.5 ** (age_days / 90)` with age measured from
+  `last_seen` (chosen over `created_at` so a re-record refreshes the
+  decay clock), negative ages clamped to 0, injectable `now`; exact
+  values tested at 0/90/180 days. Recording: upsert by
+  `(pattern, polarity)` inside one `write_transaction` — on conflict
+  `sample_count` +1 and `confidence`/`failure_rate`/`note`/`last_seen`
+  take the passed values, `learning_id`/`created_at` preserved; FTS
+  trigger sync verified for insert/update/delete. Recall: query
+  tokenized to `\w+` word tokens, each phrase-quoted and OR-ed into a
+  metacharacter-safe FTS5 MATCH; ranked by raw `bm25()` ascending (more
+  negative = better), tie-broken by `(pattern, polarity)`; empty /
+  tokenless / no-match queries return []. Export: atomic
+  `.visceral/learnings.jsonl`, one JSON object per line with effective
+  fields, ordered by `(pattern, polarity)`; stays trackable (the V0
+  `.gitignore` ignores only `state.db*`). Reverse: delete `learning.py`.
+- **mypy strict note.** `math.pow(0.5, x)` is used for the decay
+  instead of `0.5 ** x` because typeshed types `float ** float` as Any
+  (negative-base complex case), which fails `no-any-return` under
+  `--strict`. Reverse: none needed (behavior identical for base 0.5).
+
+### WO-V1a integration fix: pytest basename collision (orchestrator)
+
+- **Found:** combined `pytest packages/visceral packages/vitools-core packages/yt-md`
+  failed collection with "import file mismatch" — both `packages/visceral/tests/test_errors.py`
+  and `packages/yt-md/tests/test_errors.py` share a basename, and pytest's
+  rootdir-relative module naming collides when both packages are collected in
+  ONE invocation (WO-V3 will add packages/visceral to the CI pytest command,
+  so this had to be fixed now). The WO-V1a session ran the packages in
+  separate invocations, which is why its gate was green.
+- **Fix:** renamed `packages/visceral/tests/test_errors.py` ->
+  `test_visceral_errors.py` via `git mv` (unique basename; matches the
+  package's existing `test_visceral.py` style). No test content changed.
+  Verified: combined run 700 passed (155 visceral + 545 others).
+- **Reverse:** rename back (reintroduces the collection collision).
+
+## 2026-12-28 (Visceral WO-V1b: bootstrap, doctor, orchestrator, CLI, MCP, branch `wo/v1b`)
+
+WO-V1b lands `bootstrap.py`, `doctor.py`, `orchestrator.py`, the real
+`cli.py`/`mcp_server.py`, five new error codes, and small planner
+extensions. All 108 new tests were shown failing first
+(ModuleNotFoundError for the five new modules; AttributeError/KeyError on
+the new error codes; ImportError on the new CLI/MCP surface; the two
+VISCERAL_ROOT regression tests failing before the env fix). Gate: ruff
+clean (171 files), `mypy --strict packages/visceral/src` clean (13
+files), combined `pytest packages/visceral packages/vitools-core
+packages/yt-md` 810 passed, concurrency suite 10/10 green, `vitools sync`
+x2 idempotent (0 written), `validate --strict --check-drift` 0/0.
+
+- **Harness schemas chosen for init-agents (bootstrap.py).** Six native
+  targets, four roles (`visceral-scout`/`-critic`/`-worker`/`-verifier`),
+  templates as module constants (uvx-subdirectory safe): claude-code
+  `.claude/agents/<role>.md` (frontmatter name/description/tools comma
+  list); codex `.codex/agents/<role>.toml` (name/description/tools array +
+  `sandbox` = read-only | workspace-write); cursor
+  `.cursor/agents/<role>.md` (`readonly: true` for scout/critic/verifier —
+  the roles that never modify files — `false` for the worker; the
+  verifier keeps Bash in its tool list for run-checks, its no-write nature
+  expressed by the tool list); mistral-vibe `.vibe/agents/<role>.toml`
+  (`agent_type = "subagent"` + tools + `read_only`); antigravity
+  `.agents/agents/<role>.md` (explicit YAML tools list); opencode
+  `.opencode/agents/<role>.md` (`mode: subagent` + tools + `permission:`
+  edit/write/bash allow|deny derived from the tool list). Least-privilege
+  canonical tools: scout Read/Glob/Grep/LS, critic Read/Glob/Grep, worker
+  +Write/Edit (never Bash — checks belong to the verifier), verifier
+  +Bash (never Write/Edit). Reverse: delete `bootstrap.py`; no other
+  module imports it (CLI imports it lazily).
+- **Auto-detection rules (exact).** A harness is detected when its env
+  marker has a non-empty value (`CLAUDECODE`, `CODEX_HOME`,
+  `CURSOR_AGENT`, `VIBE_HOME`, `ANTIGRAVITY_AGENT`, `OPENCODE`) OR its
+  config dir exists under the root (`.claude`, `.codex`, `.cursor`,
+  `.vibe`, `.agents`, `.opencode`); `detect_harnesses` returns the union
+  in HARNESSES order; `target=auto` materializes for ALL detected and
+  fails closed with `VISCERAL_BOOTSTRAP_INVALID` when none is detected
+  (pass `--target` explicitly); an explicit target ignores detection.
+  Reverse: change the marker tables.
+- **Bootstrap root safety.** Default root (CLI) is
+  `resolve_coordination_root(cwd)` — never the home; `init_agents` additionally
+  refuses a root resolving to `Path.home()`, containment-checks every
+  resolved target against the resolved root (symlinked harness dirs
+  pointing outside are refused before anything is created), writes via
+  `db.write_file_atomic`, and skips byte-identical files (idempotent
+  re-runs report `unchanged`). Reverse: drop the guards.
+- **Orchestrator stage semantics (orchestrator.py).** Recon walks the
+  root (blocked folders + `.visceral` + symlinked dirs pruned, optional
+  root-aware-validated glob filter with `**` segment semantics), records
+  one `recon_findings` row per file + a summary row, and CREATES the runs
+  row when missing (mode `pending`, status `recon`) so the FK holds;
+  re-recon replaces findings. Plan wraps V1a: `assess_complexity` ->
+  `create_plan(existing_run_ok=True)` (upgrades a recon-created run in
+  place, created_at preserved, prior tasks/critiques replaced) ->
+  `finalize_plan` (fails closed). Claim acquires one lease per pattern
+  (`LeaseConflictError` -> clean `VISCERAL_LEASE_CONFLICT` exit 4 with
+  compensation releasing already-acquired patterns), then a
+  rowcount-checked conditional `pending -> claimed` update so concurrent
+  claims serialize with exactly one winner (thread-proven). Checkpoint
+  applies a validated transition graph (only claim may set `claimed`;
+  terminal statuses completed/failed/skipped/verified release leases).
+  Run walks waves in (wave, task_id) order over handoff packets:
+  claim -> WorkerFn -> checkpoint; transitive dependents of
+  failed/skipped tasks are marked skipped; a raising WorkerFn is
+  contained as a failed outcome; claim conflicts fail fast. Verify runs
+  the VerifierFn on completed tasks only (verifications rows +
+  events; passed -> `verified`, failed stays `completed`). Learn derives
+  per-pattern outcomes (completed/verified = success, failed = failure;
+  failure_rate = failures/total, polarity positive iff < 0.5, confidence
+  = majority share) via `record_learning`, optional export. Status and
+  reap_stale_leases never create the state db on a fresh root. Reverse:
+  delete `orchestrator.py`.
+- **Seam designs.** `CriticFn` (V1a), `WorkerFn`, `VerifierFn` are plain
+  callables over pydantic models — no LLM, no I/O contract; CLI/MCP use
+  documented `noop_worker`/`noop_verifier` defaults (labeled no-ops in
+  their output) so the stages are exercisable without real subagents.
+  Reverse: swap the seam call sites.
+- **Planner extensions (backward-compatible).** `create_plan` gains
+  `existing_run_ok: bool = False` (default preserves V1a behavior); a
+  duplicate run_id now raises clean `VISCERAL_PLAN_INVALID` instead of a
+  raw sqlite3.IntegrityError; `load_plan` converts missing/corrupt
+  triage metadata (e.g. a recon-only run) into `VISCERAL_PLAN_INVALID`
+  instead of a KeyError traceback. Reverse: drop the kwarg and the two
+  guards.
+- **New error codes (errors.py).** `VISCERAL_BOOTSTRAP_INVALID` (2),
+  `VISCERAL_TASK_UNKNOWN` (2), `VISCERAL_TASK_STATE` (3),
+  `VISCERAL_LEASE_CONFLICT` (4), `VISCERAL_DOCTOR_FAILED` (5) — each with
+  a default remediation and a convenience constructor; the
+  ERROR_EXIT_CODES/DEFAULT_REMEDIATIONS key-set equality test still
+  enforces the taxonomy. Reverse: delete the five entries.
+- **Lazy-import approach (cli.py).** Module level is stdlib + the light
+  stdlib-only visceral modules (`visceral`, `errors`, `paths`); every
+  heavy module (orchestrator/planner/learning/bootstrap/doctor, and
+  through them pydantic/mcp) is imported INSIDE command functions;
+  argparse choices are hardcoded tuples drift-guarded by tests against
+  `bootstrap.HARNESSES`/`orchestrator.TASK_STATUSES`. Proven by
+  `test_visceral_lazy_imports.py`: a subprocess meta-path blocker
+  (3.12 `find_spec` hook, negative control included) runs `--version`
+  and `--help` with all heavy modules blocked. Reverse: move imports back
+  to module level (the lazy test then fails).
+- **MCP server (mcp_server.py).** Mirrors yt-md's pattern exactly:
+  `MCPServer(name="visceral", version=__version__)`, `ToolAnnotations`
+  (snake_case kwargs — mypy strict rejects the camelCase aliases; the
+  wire format is identical camelCase via pydantic serialization aliases),
+  pydantic-annotated inputs (nested `list[TaskSpec]` works via $defs),
+  domain failures as `ToolError` with the code CONTAINED in the text,
+  stderr-only logging. Exactly the 8 vitool.toml tools (drift-guarded by
+  parsing vitool.toml in the test). `visceral_doctor` returns its report
+  even when checks fail (report tool, like yt-md's `yt_doctor`); the CLI
+  is where unhealthy maps to exit 5. `visceral_run`/`visceral_verify`
+  use the no-op seams (documented in their descriptions). Reverse:
+  delete `mcp_server.py`.
+- **Schema-size budget approach.** Owner-mandated <= 16 KiB per
+  serialized input AND output schema, asserted twice: a unit test over
+  `server.list_tools()` and the live stdio contract test over
+  `tools/list` (current max ~1.7 KiB, plan output). Reverse: raise
+  MAX_SCHEMA_BYTES.
+- **Application-layer env consultation (bug fix found by manual
+  verification).** `resolve_coordination_root(start, env=None)` skips
+  the `VISCERAL_ROOT` override by V0 design; the application layer
+  (doctor/cli/mcp_server) must pass the process environment explicitly
+  (yt-md doctor pattern). WO-V1b initially passed `env=None` through;
+  manual `visceral doctor` from the linked worktree resolved the root to
+  the MAIN checkout and created `.visceral/` there — cleaned up
+  immediately (the directory contained only the two files the run
+  created; the main checkout was verified clean before and after).
+  Regression tests pin the override for doctor and CLI. Reverse: pass
+  `env=None` again (the regression tests then fail).
+- **vitool.toml: no edit needed.** Nothing in the runtime spawns
+  subprocesses (doctor probes git via `shutil.which`; tests spawn, but
+  permissions describe the tool runtime), so `executes_subprocesses = []`
+  stays accurate; `env_optional = ["VISCERAL_ROOT"]` already declares the
+  one env var the application layer consults. Reverse: n/a.
+- **Test basename hygiene.** All eight new test files are prefixed
+  `test_visceral_` (yt-md owns `test_doctor.py`/`test_lazy_imports.py`/
+  `test_mcp_contract.py`; vitools-core owns `test_cli.py`); a
+  basename-duplicate check across the three packages' tests dirs is clean
+  and the combined pytest invocation passes (810 tests).
+- **docs/STATUS.md not updated.** The visceral workstream precedent
+  (WO-V0/V1a) records progress in docs/decisions.md only; STATUS.md has
+  no visceral section. Reverse: add one if the owner wants it.
+
+## 2026-12-28 (Visceral WO-V2: the two canonical Agent Skills, branch `wo/v2`)
+
+WO-V2 replaces the WO-V0 strict-clean placeholder SKILL.md files with real
+content for `skills/visceral/` (tool-usage) and `skills/visceral-verify/`
+(verifier role): 7 authored files, every factual claim verified against
+`packages/visceral/src/visceral/` (cli.py subcommand list, mcp_server.py's
+8 tools and input models, orchestrator.py's 4 stages and transition graph,
+triage.py's rubric, planner.py's waves/deferral/blocker gate, learning.py's
+inversion/decay, bootstrap.py's harness schemas and auto-detection,
+doctor.py's 8 checks, errors.py's ERROR_EXIT_CODES). No package code
+changed; no new test files.
+
+- **Content structure choices.** SKILL.md bodies carry the operator-facing
+  contract (what Visceral is, when to use it vs fast paths, the 4 stages,
+  the exact triage rubric, the 8 bare-named MCP tools, the 11 CLI
+  subcommands, lease semantics, the fail-closed blocker gate, learning
+  rules, the status transition graph, the error-code table); per-stage
+  detail lives in `references/stage-playbooks.md` (inputs/steps/outputs/
+  failure handling per stage) and `references/harness-delegation-matrix.md`
+  (6 targets x 4 roles: exact materialized paths, per-role least-privilege
+  tool posture, opencode permission derivation, auto-detection markers,
+  safety contract); `skills/visceral-verify/references/verification-
+  checklists.md` carries the per-stage verifier checklists. Both skills
+  keep the WO-V0 frontmatter shape (license/compatibility/metadata author +
+  category, no top-level version, no metadata.version) with new
+  third-person trigger-rich descriptions (554 and 497 chars). Reverse:
+  restore the WO-V0 placeholder SKILL.md files and delete the
+  references/ + agents/ additions.
+- **Second-person prose avoided everywhere, not just in descriptions.**
+  The strict validator's SECOND_PERSON_RE (you/your/yours/yourself/
+  yourselves, case-insensitive) is checked against the SKILL.md BODY as
+  well as the description, so all 7 authored files were written in
+  imperative/third-person prose and grep-verified clean (zero matches).
+  Reverse: none (reintroduces strict-validation failures).
+- **Doc-accuracy deviations found in package code, NOT fixed (WO-V2
+  scope)** — reported to the orchestrator: (1) the
+  `VISCERAL_UNRESOLVED_BLOCKERS` default remediation in errors.py says
+  "(visceral resolve)", but v0.1.0 has no `resolve` CLI subcommand or MCP
+  tool — blocker resolution exists only as the Python API
+  `visceral.planner.resolve_critique`; the skills document the API-only
+  reality. (2) A failed verification leaves the task `completed`, so
+  `visceral_learn` still counts it as a success (only `failed` tasks feed
+  failure_rate); the skills document this exact behavior rather than the
+  intuitive one. Reverse: n/a (documentation only).
+- **Generated outputs regenerated, not hand-edited.** `uv run vitools sync`
+  run twice (idempotent) vendored the new skill files into
+  `plugins/visceral/skills/visceral*/**` and refreshed `skills.sh.json`;
+  the generated copies are committed as-is. Reverse: re-run sync after
+  restoring the placeholders.
+- **docs/STATUS.md not updated** (visceral workstream precedent: decisions
+  only). Reverse: add a section if the owner wants it.
+
+## 2026-12-28 (Visceral WO-V2b: two correctness fixes found by the WO-V2 skills session, branch `wo/v2b`)
+
+WO-V2b fixes the two doc/behavior mismatches the WO-V2 entry recorded as
+"found in package code, NOT fixed (WO-V2 scope)". Tests were written first
+and observed failing before each fix; both skills' docs were updated to the
+fixed behavior and `uv run vitools sync` re-vendored the generated copies.
+
+- **Fix 1 — blocker remediation referenced a nonexistent command
+  (errors.py).** `DEFAULT_REMEDIATIONS["VISCERAL_UNRESOLVED_BLOCKERS"]`
+  said "(visceral resolve)", but v0.1.0 has no `resolve` CLI subcommand or
+  MCP tool; resolution is Python-API only (`visceral.planner.resolve_critique`),
+  which is consistent because the blocker error is only reachable
+  programmatically (CLI/MCP `plan` uses a no-op critic that never emits
+  blockers). The remediation now references `planner.resolve_critique`
+  (Python API) and re-running finalize. A `resolve-critique` CLI/MCP
+  surface is DEFERRED (potential v0.2.0). The skills already documented
+  the API-only reality, so no skill text quoted the old remediation;
+  the regression test pins that the remediation names `resolve_critique`
+  and no `visceral resolve` command. Reverse: restore the old string
+  (the regression test then fails).
+- **Fix 2 — failed verification counted as a learning success
+  (orchestrator.py `learn`).** Previously `learn` derived outcomes from
+  task status alone (`completed`/`verified` = success, `failed` =
+  failure), so a task that FAILED verification (which leaves the task
+  `completed`) was counted as a success and never fed `failure_rate`,
+  corrupting the >60% inversion signal. New derivation rule: a task
+  counts as a FAILURE when its task status is `failed` OR its latest
+  verification verdict for that task (queried from `verifications`,
+  ordered by `created_at` with `rowid` tie-break for same-timestamp
+  re-verification) is `failed`; a task counts as success only when
+  `completed`/`verified` with no failed latest verification; other
+  statuses stay excluded. The task status itself is unchanged (`completed`
+  stays `completed` — the work was done; the verdict lives in
+  `verifications`). No schema change was needed: `verifications` already
+  carries `task_id` + `status` + `created_at`, sufficient to identify the
+  latest verdict per task (SCHEMA_VERSION stays 2). The module docstring,
+  the `learn` docstring, and the four skill-doc passages describing the
+  old derivation were updated. Reverse: derive outcomes from task status
+  alone again (the regression tests then fail).
+- **docs/STATUS.md not updated** (visceral workstream precedent: decisions
+  only). Reverse: add a section if the owner wants it.
+
+## 2026-12-28 (Visceral WO-V3: final monorepo wiring, branch `wo/v3`)
+
+WO-V3 is the last work order for `packages/visceral`: it wires the already-
+merged tool (WO-V0/V1a/V1b), both skills (WO-V2), and the two correctness fixes
+(WO-V2b) into the monorepo's type-check, CI, and release rehearsal. **Owner
+decision: LOCAL-ONLY round — no push, no tag, no PR, and CI will NOT run this
+round.** Every gate below is a local gate; the round-2 done-rule (CI green on
+three OSes) is deliberately not applied. All work was done in the assigned
+worktree on branch `wo/v3` (cut from `feat/visceral` at `c60fe53`); the other
+checkouts were not touched.
+
+- **mypy strict override extended to visceral (root `pyproject.toml`).** Added
+  `"visceral"` and `"visceral.*"` to the existing strict
+  `[[tool.mypy.overrides]]` module list (same block as `vitools_core`/`yt_md`),
+  so `packages/visceral/src` is now type-checked strictly both by the CI mypy
+  step and by `vitools check` (which mypy-runs every `packages/*/src`).
+  Verified: the exact CI command shape `uv run mypy packages/vitools-core/src
+  packages/yt-md/src packages/visceral/src scripts/release.py
+  scripts/verify_release_tag.py scripts/ci_verify.py` -> "Success: no issues
+  found in 51 source files". Reverse: drop the two module entries (visceral
+  reverts to non-strict type-checking).
+- **ci.yml verify job wired for visceral.** (a) mypy step: added
+  `packages/visceral/src`; (b) pytest step: changed to the combined
+  `uv run pytest packages/vitools-core packages/yt-md packages/visceral` (the
+  earlier basename collision was already fixed in WO-V1a by renaming
+  `test_errors.py` -> `test_visceral_errors.py`, so the combined run passes
+  locally: 817 passed). Reverse: remove `packages/visceral/src` from the mypy
+  step and `packages/visceral` from the pytest step.
+- **Multi-tool release dry-run — approach (i) chosen: extend `release.py`.**
+  The owner reported the no-arg dry-run derived its synthetic tag from only the
+  FIRST tool manifest (`tools[0]`), so with two tools present only one was
+  rehearsed. Chosen fix: replace `resolve_tag` with `resolve_targets` — with no
+  tag in `--dry-run` mode the full pipeline now runs ONCE PER tool manifest
+  (every tool, sorted by slug), each writing into its own `<out-dir>/<tool>/`
+  subdirectory so per-tool artifacts never collide; an explicit tag or the
+  tag-event environment still resolves to a single flat target. Approach (i)
+  over the ci.yml-loop alternative (ii) because the repo principle is that
+  `scripts/release.py` is the SINGLE home of the release pipeline — keeping the
+  per-tool iteration inside the tested script (rather than in YAML/inline
+  python) keeps the derivation logic (which manifests exist, their versions) in
+  one unit-tested place, and leaves the ci.yml `release-dry-run` step command
+  unchanged (`--out-dir dist`; the upload step's `path: dist/` already captures
+  the per-tool subdirs recursively). Tests were written FIRST and observed
+  failing before the implementation (key failing line: `AssertionError: second
+  tool's tag is derived too (not just tools[0])` / `assert 'beta-tool-v0.2.0'
+  in "no tag given; derived synthetic tag 'alpha-tool-v0.1.0' ..."`); 4 new
+  tests added (31 total in test_release_script.py). The two tests that called
+  the removed `resolve_tag` were updated to `resolve_targets` with the same
+  assertions (env supplies the tag; argv wins over env) — a refactor
+  adaptation, no coverage removed. Reverse: restore `resolve_tag`'s tools[0]
+  derivation (the new multi-tool tests then fail).
+- **`release.yml` (real tag workflow) needs NO change — confirmed.** It
+  triggers on `*-v*` tags and passes `"${{ github.ref_name }}"` as the explicit
+  positional tag, so `resolve_targets` returns a single flat target and real
+  mode is byte-for-byte unaffected by the multi-tool dry-run change; per-tool
+  tags (`visceral-v0.1.0`, `yt-md-v0.1.0`) already work via `github.ref_name`.
+  Both workflow files parse as valid YAML (pyyaml `safe_load`). Reverse: n/a
+  (no change made).
+- **Smoke mechanism / evidence.** `vitools smoke` launches a tool via
+  `default_command_builder` = `uv run --package <package> <binary>` — i.e. the
+  local WORKSPACE package, NOT `uvx-git` (the manifest's `launch_strategy =
+  "uvx-git"` is only used by the generated client configs, never by local
+  smoke). That is why `yt-md` smoke passes before its git tag exists and why
+  `visceral` smoke passes pre-tag too; no git tag is needed locally.
+  Evidence: `uv run vitools smoke visceral` -> `PASS visceral cli: --help and
+  --version exited 0` / `PASS visceral mcp: handshake ok; 8 tool(s) match the
+  manifest` / `smoke: OK` (exit 0). Reverse: n/a (existing mechanism, unchanged).
+- **Release dry-run evidence (both tools, local uv cache, no network).**
+  Explicit tag `visceral-v0.1.0` (exit 0): tag verified
+  (`tool=visceral package=vitools-visceral version=0.1.0`); wheel
+  `vitools_visceral-0.1.0-py3-none-any.whl` 61,741 bytes; SBOM
+  `visceral.sbom.cdx.json` 182,471 bytes / 30 components; SHA256SUMS written and
+  independently verified (`shasum -a 256 -c` -> OK); clean-venv
+  `visceral --version` -> `visceral 0.1.0` (exit 0); `visceral-mcp` handshake ok
+  (initialize -> tools/list: the 8 tools). Regression explicit tag
+  `yt-md-v0.1.0` (exit 0): wheel `vitools_yt_md-0.1.0-py3-none-any.whl` 36,860
+  bytes; SBOM 371,502 bytes / 44 components; `yt-md --version` -> `yt-md 0.1.0`;
+  `yt-md-mcp` handshake ok (3 tools); digests verified. The CI no-arg/derived
+  mode run locally (exit 0) now covers BOTH tools, deriving `visceral-v0.1.0`
+  and `yt-md-v0.1.0` into per-tool `dist/visceral/` and `dist/yt-md/` dirs.
+  Refusal spot-check: `visceral-v9.9.9` exits 1 with `error: version mismatch:
+  tag 'visceral-v9.9.9' says 9.9.9 but the visceral manifest declares 0.1.0`.
+  Reverse: n/a (evidence, not a code change).
+- **Full local gate green (WO-V3).** `uv lock --check` + `uv sync
+  --all-packages` exit 0; `ruff check .` + `ruff format --check .` clean;
+  mypy (CI shape) 51 files clean; combined pytest 817 passed (320 vitools-core +
+  229 yt-md + 268 visceral); `vitools sync` x2 idempotent (0 written, 78
+  unchanged); `validate --strict --check-drift` 0 errors / 0 warnings;
+  `vitools check` 7/7 (smoke --all 4 passed, 1 skipped); the two visceral
+  concurrency suites ran 10x in a loop, 8 passed every run. Reverse: n/a.
+- **CI NOT run (owner decision: local-only round).** No push, no tag, no PR was
+  performed; the CI workflow (including the updated mypy/pytest steps and the
+  multi-tool release-dry-run job) has NOT been executed on real runners. This
+  is the honest status: all evidence is local. Reverse: the orchestrator pushes
+  `wo/v3` and observes CI green on all three OSes.
+- **Deferred.** (1) Real-mode `gh release create` end-to-end (no tag exists and
+  creating one is forbidden this round) — unchanged from R2-M4. (2) The CI
+  `release-dry-run` job on real runners with the new per-tool out-dirs (the
+  upload step's `path: dist/` is expected to capture the subdirs recursively,
+  but this is unverified on CI). (3) `vitools clients` (network) was not run
+  per the work-order scope. Reverse: run each when its precondition is met.
+- **docs/STATUS.md updated** (this round overrides the earlier visceral
+  "decisions only" precedent per the WO-V3 work order): added a "Visceral tool"
+  section with the WO-V0..WO-V3 milestone table, per-milestone local-gate-green
+  / CI-not-run state, the tool summary, and the test count. Reverse: remove the
+  section.
+
+### WO-V3 CI fix: Windows replace-denial in concurrent first-connects (orchestrator)
+
+- **Found:** first pushed CI run (PR #6, runs 52207296567 / 52207278817) failed
+  `verify (windows-latest)` only: the visceral concurrency suites raised
+  `PermissionError(13, 'Access is denied')` — 8 racing first-connects each ran
+  `os.replace` onto the same auto-written `.visceral/.gitignore`, and Windows
+  denies concurrent replaces of one destination (POSIX rename is atomic, which
+  is why macOS/Linux and all local runs were green).
+- **Fix (tests first, 4 new regression tests shown failing before):**
+  (1) `ensure_state_dir` now creates `.gitignore` via EXCLUSIVE create
+  (`open "x"`) — exactly one racing writer creates it, losers get
+  `FileExistsError` and verify content with a bounded read-retry
+  (100 x 20 ms) — so no `os.replace` onto an existing destination is
+  attempted in the common path; a genuinely mismatched file is still
+  rewritten via `write_file_atomic`. (2) `write_file_atomic` retries
+  `os.replace` a bounded 5 times (25 ms linear backoff) to ride out
+  transient Windows replace denials, then re-raises. New tests simulate the
+  Windows denial deterministically on every OS by monkeypatching
+  `os.replace` to raise `PermissionError`: creation-without-replace,
+  8-threads x 10-roots concurrency under denial, transient-denial retry
+  (3 attempts), and bounded give-up.
+- **Verified:** full gate green locally (821 combined tests), concurrency
+  suites 0/10 failures; windows-latest re-run observed by orchestrator.
+- **Reverse:** restore the `if not exists: write_file_atomic` pattern
+  (reintroduces the Windows-only failure).
+
+## 2026-12-28 (Visceral WO-V3b: four automated-review findings on PR #6, branch `wo/v3b`)
+
+All four findings were verified against the code BEFORE any change; all four
+were REAL and are fixed test-first (each regression test observed failing
+before its implementation). Fixing commits: finding 1 `7b7e01a`, finding 2
+`204fd97`, finding 3 `805d0e9` (+ skill docs `cdfc4c1`), finding 4 `872422a`.
+
+- **Finding 1 (High, comment 5069727620) — claim self-conflicted on overlapping patterns: REAL, fixed.** Evidence: `orchestrator.claim` acquires each task pattern in a separate `acquire_lease` call and `leases._find_conflicts` treated every overlapping row as a conflict with no same-identity exception, so a task with `patterns=["src/**", "src/auth/login.py"]` failed with `VISCERAL_LEASE_CONFLICT` against its own first lease (failing-first line: `lease pattern 'src/a.py' for holder 'worker-task-a' overlaps active lease(s): 'src/**' held by 'worker-task-a'`). Fix: `_find_conflicts` now excludes rows whose (run_id, task_id, holder) exactly match the requester — self re-acquisition is not a conflict; any different task_id/holder/run_id still conflicts, so exactly-one-winner semantics are preserved (concurrency suites green). Tests: a self-overlapping task claims and runs end-to-end; two different tasks with overlapping patterns still conflict (one winner, no leftover leases); same-identity re-acquire is idempotent. Reverse: drop the same-identity exclusion in `_find_conflicts` (self-overlapping claims fail again).
+- **Finding 2 (Medium, comment 5069727628) — re-plan left stale leases/verifications: REAL, fixed.** Evidence: `planner._insert_run` with `existing_run_ok=True` deleted only `tasks` and `plan_critiques`; `leases` has no FK by design and `verifications` cascades only on run DELETE (the run row is UPDATEd in place), so both survived a re-plan (failing-first: `assert 1 == 0` on the post-re-plan lease and verification counts). Fix: the re-plan branch also deletes the run's `leases` and `verifications` rows inside the same write transaction; `events` (the audit log) is deliberately preserved. Tests: plan -> claim -> re-plan -> old leases gone and a new claim at the SAME timestamp succeeds immediately (no TTL wait); verify(failed) -> re-plan -> run -> learn records failure_rate 0.0 (stale verdict not reused for the re-created task_id); events history preserved. Reverse: remove the two DELETE statements in `_insert_run`.
+- **Finding 3 (Medium, comment 5069727637) — state dir was a valid lease target: REAL, fixed.** Evidence: `BLOCKED_FOLDER_NAMES` omitted `.visceral` while recon pruned it via a separate explicit union of `db.STATE_DIR_NAME`, so `validate_rel_pattern(".visceral/**")` passed (failing-first: `DID NOT RAISE VisceralPathError`) even though the bootstrap scout template told scouts never to lease it. Fix: `.visceral` added to `BLOCKED_FOLDER_NAMES` as a LITERAL mirroring `db.STATE_DIR_NAME` — an initial `from visceral.db import STATE_DIR_NAME` import was rejected by `tests/test_visceral_lazy_imports.py` (paths must stay stdlib-only because the CLI imports it at module level and `visceral.db` is deliberately lazy), so the literal is pinned by a drift-guard test (`test_blocked_set_covers_the_state_dir_name`); recon keeps its defensive explicit union, so pruning and validation agree. Confirmed nothing legitimate validates patterns inside `.visceral` (plan documents and learnings exports write directly via `write_file_atomic`, not through the validator). Skill docs (SKILL.md, stage-playbooks.md, harness-delegation-matrix.md) updated to list `.visceral` as an enforced blocked folder — no doc described it as template-only guidance; the template text remains accurate and is now backed by enforcement; generated plugin copies refreshed via `vitools sync`. Tests: `.visceral/**`, `.visceral/state.db`, nested positions, and casefold/NFKC-fullwidth confusables rejected; lookalike names (`.visceralish/**`) still allowed; full suite green. Reverse: remove `.visceral` from `BLOCKED_FOLDER_NAMES`.
+- **Finding 4 (Medium, comment 5069773992) — `_ensure_gitignore` rewrote existing files: REAL, fixed by simplifying.** Evidence: on `FileExistsError` the code fell into a 100x20ms read-retry loop (~2s) and then rewrote the file via `write_file_atomic` (failing-first: operator content `b'# operator rules\n*.log\n'` was replaced by `b'# Visceral ...\nstate.db*\n'`, and under a simulated read+replace lock the whole connect raised `PermissionError(13, 'Access is denied')`). Fix: on `FileExistsError` return immediately — an existing `.gitignore` (including operator-edited content) is never read back, stalled on, or rewritten; the exclusive-create path still guarantees create-exactly-once when missing, so the Windows CI fix (no `os.replace` onto an existing destination in the common path) is preserved and all 4 Windows regression tests pass UNMODIFIED (no adjustment was needed; Windows-denial coverage unchanged). Trade-off recorded deliberately: the partial-write-healing fallback is dropped — GITIGNORE_CONTENT is a single ~60-byte write, so a crashed writer's partial file is cosmetic and operator-respecting behavior wins. Tests: operator-edited existing file left byte-identical with connect < 1s; existing-but-unreadable file (`Path.read_text` -> OSError, `os.replace` -> PermissionError) does not fail connect. Reverse: restore the verify-and-rewrite fallback in `_ensure_gitignore` (reintroduces the ~2s stall and the overwrite).
+
+## 2026-12-28 (Visceral WO-V3c: fifth automated-review finding on PR #6, branch `wo/v3c`)
+
+The finding was verified against the code BEFORE any change; it was REAL and is
+fixed test-first (the regression test observed failing — reproducing the torn
+state — before the implementation). Commits: tests `e39e962`, fix `075ce64`.
+
+- **Finding 5 (Medium, comment 5069863706) — re-plan can drop in-flight claim leases: REAL, fixed by making claim atomic.** Evidence: `orchestrator.claim` acquired each task pattern via `leases.acquire_lease`, and each `acquire_lease` opens its OWN `write_transaction` (BEGIN IMMEDIATE ... COMMIT), while the `pending -> claimed` status update ran in a SEPARATE later `write_transaction`; the re-plan branch (`planner._insert_run` with `existing_run_ok=True`) deletes the run's `tasks`+`leases`+`verifications` and re-inserts `pending` tasks in ONE transaction. A re-plan landing between claim's lease commits and its status update removed the just-acquired lease rows, and the status update still matched the re-inserted pending row — claim returned success with the task claimed and ZERO leases, defeating mutual exclusion. Failing-first (deterministic interleaving test: claim paused at its next `db.write_transaction` — pre-fix the separate status-update transaction, with leases already committed — while the main thread ran a full re-plan, then claim resumed): `AssertionError: TORN STATE: task claimed with zero leases after the re-plan interleaving (claim outcome: ok ClaimResult(... leases=[LeaseInfo(path_pattern='src/**', holder='worker-1', ...)] ...); status='claimed', leases=0)`. Fix: `leases.acquire_lease_in_transaction` extracts the reap/check/insert core of `acquire_lease` for callers that already hold a write transaction (no nested BEGIN; `acquire_lease`'s public API is unchanged and now wraps the helper). `claim` now runs its ENTIRE body — run/task lookup, pending check, pattern validation, ALL pattern lease acquisitions, the rowcount-checked conditional status update, and the `task_claimed` event — inside ONE `db.write_transaction`. Because every writer takes BEGIN IMMEDIATE, SQLite serializes writers, so a concurrent re-plan (itself one write transaction) can only land entirely before or entirely after the claim: re-plan first -> claim operates on the fresh plan (claimed WITH leases); claim first -> re-plan wipes the completed claim as a clean slate (WO-V3b finding-2 semantics preserved, its tests unchanged). A `LeaseConflictError` now propagates out of the transaction — the rollback IS the compensation (the manual `release_lease` loop is gone) — and surfaces as `VISCERAL_LEASE_CONFLICT`; a non-pending task raises `VISCERAL_TASK_STATE` before any lease is written. Behavior note: concurrent same-task claims now serialize at BEGIN IMMEDIATE, so losers read the claimed row inside their transaction and get `VISCERAL_TASK_STATE` (previously they could also fail earlier at lease acquisition with `VISCERAL_LEASE_CONFLICT`); both are clean domain errors and the concurrency suite accepts either code. Tests: the interleaving test passes UNCHANGED post-fix (the pause now lands before the single atomic transaction, so the re-plan lands entirely first and claim succeeds on the fresh plan with its leases present); a second test pauses claim INSIDE its transaction (after the lease insert, via the new helper seam) and proves a concurrent re-plan blocks at BEGIN IMMEDIATE until claim commits, then wipes it as a clean slate; all existing claim/re-plan tests (including the WO-V3b finding-2 claim -> re-plan -> immediate re-claim tests) pass unchanged; concurrency suites green. Reverse: restore the per-pattern `acquire_lease` calls plus the separate status-update transaction in `claim` (the interleaving test fails again with the torn state).
+- **Same-hazard search (run / checkpoint / verify / learn / recon / plan): no other instance of the pattern; each documented why safe.** The hazard class is ONE logical operation splitting its lease/state writes across MULTIPLE transactions so a concurrent re-plan can tear it. `checkpoint` is a single write transaction (validated transition + terminal lease release + event). `verify` writes each task's outcome (verification row + event + conditional `completed -> verified` transition) in ONE transaction per task; it never sets `claimed` and never acquires leases, and transition validation means a re-plan landing mid-verify yields a clean domain error with full rollback — a stale read of the statuses snapshot can at worst record a failed verdict row against a re-created pending task (an administrative re-plan-during-verify race, not a mutual-exclusion tear; out of scope). `run` is a sequence of atomic steps (claim -> WorkerFn -> checkpoint) with the worker — arbitrary user code — deliberately outside any transaction; a re-plan can only land BETWEEN steps, where the next step either operates on the fresh plan or fails cleanly on transition validation (e.g. `pending -> completed` is invalid); no claimed-without-leases state is reachable. One residual semantic race was considered and accepted as inherent to re-plan-during-execution: if a re-plan re-creates the SAME task_id and a new claim claims it before the old run's checkpoint, the old checkpoint's `claimed -> completed` transition is valid against the new row — the DB state stays consistent (validated transitions, leases released only on terminal entry); preventing it would need run-scoped fencing tokens, out of scope for this finding. `learn` writes go to the `learnings` table, which has no run_id and is untouched by re-plan. `recon`'s two transactions straddle the filesystem walk (I/O cannot hold the write lock) and re-plan does not delete `recon_findings`. `create_plan` / `finalize_plan` / `resolve_critique` are each single write transactions. `acquire_lease` / `release_lease` / `reap_expired_leases` are each individually atomic; the claim-level composition was the only tear point. Reverse: n/a (search evidence, no code change).
+- **Skill docs updated + re-vendored.** `skills/visceral/SKILL.md` (Lease semantics) and `skills/visceral/references/stage-playbooks.md` (Stage 3 Behavior) described the old compensation / lost-status-race behavior; both now describe the single atomic claim transaction; generated plugin copies refreshed via `vitools sync`. The MCP tool description and CLI help never described the transaction split and are unchanged. Reverse: restore the old bullet text.
+
+### Visceral CI record (PR #6, branch `feat/visceral`, 2026-12-28)
+
+- `01e9a1c` (WO-V3 head): runs 52207296567 + 52207278817 — **failure**, 
+  `verify (windows-latest)` only: concurrent first-connects ran `os.replace`
+  onto the same `.gitignore` (Windows denies concurrent replaces of one
+  destination). Fixed test-first in `9411193` (exclusive create + bounded
+  replace retry; 4 denial-simulating regression tests).
+- `9411193`: runs 52208495502 + 52208489398 — **all 7 jobs success** on
+  ubuntu-latest / macos-15 / windows-latest (verify x3, release dry-run x3
+  covering BOTH `yt-md-v0.1.0` and `visceral-v0.1.0`, clients).
+- `0bf8568` (WO-V3b + STATUS): runs 52210901822 + 52210896802 — **all 7 jobs
+  success**. 4 automated-review findings verified real and fixed
+  (`7b7e01a`, `204fd97`, `805d0e9`+`cdfc4c1`, `872422a`); replies posted to
+  comments 5069727620/5069727628/5069727637/5069773992.
+- `7659012` (WO-V3c): runs 52212805345 + 52212800992 — **all 7 jobs success**.
+  5th finding (re-plan/claim TOCTOU) verified real and fixed in `075ce64`
+  (atomic claim in one BEGIN IMMEDIATE transaction); reply posted to comment
+  5069863706. No further bot findings after this head.
+- Real-mode release, tagging, merging: not performed (owner decisions).

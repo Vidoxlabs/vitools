@@ -1,0 +1,20 @@
+{
+  "name": "visceral",
+  "version": "0.1.0",
+  "description": "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination. Visceral coordinates fleets of harness subagents through a shared stdlib sqlite3 state database under .visceral/, with file-pattern leases, wave plans, checkpoints, verification, and learnings — no daemon, no network service.",
+  "author": {
+    "name": "Vioxniv",
+    "url": "https://github.com/Vioxniv"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/Vioxniv/vitools/tree/main/packages/visceral",
+  "repository": "https://github.com/Vioxniv/vitools",
+  "keywords": [
+    "orchestrator",
+    "subagent",
+    "swarm",
+    "sqlite",
+    "multi-harness",
+    "visceral"
+  ]
+}

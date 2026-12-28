@@ -1,8 +1,74 @@
 # ViTools build status
 
-Last updated: 2026-12-27 (Round 2 M6)
+Last updated: 2026-12-28 (Visceral WO-V3c; CI green on draft PR #6; Round 2 M6 status below unchanged)
 Current branch: `build/foundation` (round-1 head `9d17246` at round-2 start; round-2 milestone work lands on worktree branches such as `r2/m1-findings`, merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
+
+## Visceral tool (WO-V0..WO-V3c, branch `feat/visceral` — draft PR #6)
+
+`packages/visceral` — **Visceral**: a zero-daemon multi-harness subagent swarm
+orchestrator with sqlite3 coordination. It coordinates fleets of harness
+subagents through a shared stdlib sqlite3 state database under `.visceral/`,
+with file-pattern leases, wave plans, checkpoints, verification, and learnings
+— no daemon, no network service. Ships a `visceral` CLI and a `visceral-mcp`
+stdio MCP server (8 tools: `visceral_doctor`, `visceral_run`, `visceral_recon`,
+`visceral_plan`, `visceral_claim`, `visceral_checkpoint`, `visceral_verify`,
+`visceral_learn`) plus two skills (`visceral`, `visceral-verify`).
+Test count: **291** visceral tests (840 workspace-wide = 320 vitools-core +
+229 yt-md + 291 visceral).
+
+**CI status (2026-12-28):** the round began LOCAL-ONLY per owner decision,
+then was pushed for verification as draft PR #6
+(https://github.com/Vioxniv/vitools/pull/6). First runs (52207296567,
+52207278817 on `01e9a1c`) failed `verify (windows-latest)` only — racing
+first-connects ran `os.replace` onto the same auto-written `.gitignore`,
+which Windows denies with PermissionError; fixed test-first in `9411193`
+(exclusive create + bounded replace retry, 4 denial-simulating regression
+tests). Re-runs on `9411193` (52208495502 push + 52208489398 pull_request):
+**all 7 jobs success on all 3 OSes** (verify x3, release dry-run x3 covering
+BOTH tool manifests, clients). WO-V3b head `67af718` pushed after fixing 4
+automated-review findings (all verified real). CI record: first runs
+52207296567/52207278817 (`01e9a1c`) failed windows-latest only (fixed in
+`9411193`); green runs 52208495502/52208489398 (`9411193`),
+52210901822/52210896802 (`0bf8568`, WO-V3b), 52212805345/52212800992
+(`7659012`, WO-V3c) — all 7 jobs success on all 3 OSes each.
+
+| Milestone | Commits | State | Notes |
+| :-- | :-- | :-- | :-- |
+| WO-V0 scaffold + state store | `92c17ae`..`3d2235c` + integration fix `f0a8425` | local gate green; **CI not run (local-only)** | scaffold via `vitools new`; `paths.py` (coordination-root resolution + pattern validation); `db.py`+`leases.py` (sqlite3 state store, pattern leases, FTS5); failing-first tests. Fix `f0a8425`: busy_timeout before WAL switch + bounded connect retry (fresh-connect race flake) |
+| WO-V1a planning + learning | `ad239bf`..`18c8f67` + rename fix `4e71363` | local gate green; **CI not run (local-only)** | failing-first tests; `errors.py` taxonomy + `triage.py` Complexity Score; state schema v2 (in-place v1->v2 migration); `planner.py` (wave planning, deferral, blocker gate); `learning.py` (record/recall/inversion/decay/export). Fix `4e71363`: rename `test_errors.py`->`test_visceral_errors.py` (pytest basename collision with yt-md) |
+| WO-V1b app layer + MCP server | `754ea45`..`8ca2a9e` | local gate green; **CI not run (local-only)** | error-taxonomy extension; `bootstrap.py` (init-agents materializer, six harness schemas); `doctor.py` (offline env checks); `orchestrator.py` (4-stage coordinator, injectable seams); `cli.py` (lazy-import); `mcp_server.py` (8-tool stdio server); honor `VISCERAL_ROOT` (`37083ca`) |
+| WO-V2 skills | `d31b225`..`a216547` | local gate green; **CI not run (local-only)** | author `visceral` tool-usage skill + `visceral-verify` skill; decisions; `sync` re-vendors generated copies |
+| WO-V2b correctness fixes | `42669c8`..`c60fe53` | local gate green; **CI not run (local-only)** | blocker remediation references `planner.resolve_critique` (was nonexistent `visceral resolve`); failed verification now counts as failure in `learn` outcomes; skills docs updated |
+| WO-V3 final monorepo wiring | `d296390`..`6d5479b` + docs commit | local gate green; **CI not run (local-only)** | mypy strict override + ci.yml mypy/pytest steps for visceral; no-arg release dry-run now rehearses EVERY tool manifest (per-tool out-dirs); full gate green (817 tests), `vitools check` 7/7, concurrency suites 10x green; release dry-run evidence for both tools |
+| CI fix: Windows replace-denial | `9411193` | **CI green** (runs 52208495502 + 52208489398, all 7 jobs, 3 OSes) | exclusive-create `.gitignore` (`open "x"` + content verify) + bounded `os.replace` retry in `write_file_atomic`; 4 regression tests simulate the Windows denial deterministically on every OS |
+| WO-V3b automated-review findings (4, all verified real) | `7b7e01a`..`67af718` | local gate green (838 tests); **CI green** (runs 52210901822 + 52210896802, all 7 jobs) | self-overlap claim exclusion in `_find_conflicts` (same run/task/holder); re-plan deletes the run's leases+verifications (events kept); `.visceral` added to BLOCKED_FOLDER_NAMES (literal + drift-guard test, lazy-import safe); `_ensure_gitignore` returns on FileExistsError (operator edits respected, no stall/overwrite); skill docs updated + re-vendored |
+| WO-V3c automated-review finding 5 (verified real) | `e39e962`..`075ce64` + docs commit `7659012` | local gate green (840 tests); **CI green** (runs 52212805345 + 52212800992, all 7 jobs) | claim is now ONE atomic `BEGIN IMMEDIATE` transaction (all pattern leases + pending->claimed update + event) via new `leases.acquire_lease_in_transaction` helper — a concurrent re-plan can no longer tear claim into claimed-without-leases (torn state reproduced by a deterministic interleaving test before the fix); rollback is the compensation; same-hazard search of run/checkpoint/verify/learn/recon/plan found no other instance (documented in decisions.md); skill docs updated + re-vendored |
+
+Gate evidence (WO-V3 + WO-V3b head `67af718`, 2026-12-28, macOS arm64): `uv lock --check` +
+`uv sync --all-packages` exit 0; `ruff check` + `ruff format --check` clean;
+`mypy` (CI shape incl. `packages/visceral/src` + scripts) 51 files clean;
+combined `pytest packages/vitools-core packages/yt-md packages/visceral` 838
+passed; `vitools sync` x2 idempotent (0 written); `validate --strict
+--check-drift` 0 errors / 0 warnings; `vitools check` 7/7 (smoke --all 4 passed,
+1 skipped); concurrency suites 10/10 green. `vitools smoke visceral` PASS (CLI
++ MCP handshake, 8 tools). Release dry-run (explicit tag) visceral: wheel
+`vitools_visceral-0.1.0-py3-none-any.whl` 61,741 bytes, SBOM 182,471 bytes /
+30 components, clean-venv `visceral --version` -> `visceral 0.1.0`, `visceral-mcp`
+handshake ok (8 tools), digests verified via `shasum -a 256 -c`. No-arg dry-run
+now covers BOTH `visceral-v0.1.0` and `yt-md-v0.1.0` (per-tool `dist/<tool>/`
+dirs). Refusal spot-check `visceral-v9.9.9` exits 1 (version mismatch). Both
+workflow files parse as valid YAML. Full detail in docs/decisions.md
+(2026-12-28 Visceral WO-V3 entry).
+
+Gate evidence (WO-V3c head `7659012`, 2026-12-28, macOS arm64; CI green on all 3 OSes): full gate
+green — `uv lock --check` + `uv sync --all-packages` exit 0; `ruff check` +
+`ruff format --check` clean; `mypy --strict packages/visceral/src` clean;
+combined `pytest packages/visceral packages/vitools-core packages/yt-md` 840
+passed; `vitools sync` x2 idempotent; `validate --strict --check-drift` 0
+errors / 0 warnings; `vitools check` green; both concurrency suites 10/10
+green (now including the two WO-V3c claim-vs-re-plan interleaving tests).
+Full detail in docs/decisions.md (2026-12-28 Visceral WO-V3c entry).
 
 ## Environment (recorded 2026-12-26)
 

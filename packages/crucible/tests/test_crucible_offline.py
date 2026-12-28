@@ -1,7 +1,9 @@
-"""Zero-network booby-trap tests (M2 process rule).
+"""Zero-network booby-trap tests (M2+M3 process rule).
 
 Monkeypatches the socket layer to raise on ANY real network attempt, then
 runs the full M2 flows (search, fetch waterfall, snowball, yt-md ingest)
+and the M3 corpus flows (index, keyword_search, semantic_search over both
+the TF-IDF fallback and a fake VectorIndex, chunk_read, the lancedb guard)
 over httpx.MockTransport fakes — all must succeed, proving the modules
 perform zero real network I/O when transports are injected. A negative
 control proves the trap actually traps (a real httpx GET raises), so the
@@ -269,3 +271,81 @@ def test_serp_and_fetched_files_contain_no_credentials(tmp_path: Path, no_networ
             assert "fake-secret-value" not in content, path
             if path.suffix == ".json":
                 json.loads(content)  # still valid JSON
+
+
+# --- M3: the corpus operations perform zero real network I/O -------------------
+
+
+def test_corpus_operations_are_offline(tmp_path: Path, no_network: None) -> None:
+    """index/keyword/semantic(tfidf + fake lancedb)/chunk_read: zero network."""
+    from crucible.corpus import (
+        SqliteCorpusIndexer,
+        chunk_id_for,
+        chunk_read,
+        index_source_text,
+        keyword_search,
+        semantic_search,
+    )
+    from crucible.sources import SourceInput, register_sources
+    from test_crucible_corpus import FakeVectorIndex
+
+    conn = db.connect_session(tmp_path, "s1")
+    try:
+        source_id = register_sources(
+            conn,
+            tmp_path,
+            "s1",
+            [SourceInput(key="https://a.example/x", url="https://a.example/x")],
+        )[0]
+        index_source_text(conn, "s1", source_id, "def foo_bar() returns HTTP 429. the cat sat.")
+        assert keyword_search(conn, "s1", "foo_bar()")
+        tfidf = semantic_search(conn, tmp_path, "s1", "cat sat")
+        assert tfidf.hits
+        lancedb = semantic_search(
+            conn, tmp_path, "s1", "cat", backend="lancedb", vector_index=FakeVectorIndex()
+        )
+        assert lancedb.hits
+        read = chunk_read(conn, "s1", chunk_id_for(source_id, 0), agent_id="agent-1")
+        assert read.chunk.text
+        # The indexer path (file read + chunk) is pure filesystem too.
+        layout = db.session_dir(tmp_path, "s1")
+        fetched = layout / "corpus" / "fetched"
+        fetched.mkdir(parents=True, exist_ok=True)
+        (fetched / f"{source_id}.md").write_text("raw body text.", encoding="utf-8")
+        register_sources(
+            conn,
+            tmp_path,
+            "s1",
+            [
+                SourceInput(
+                    key="https://a.example/x",
+                    url="https://a.example/x",
+                    local_path=f"corpus/fetched/{source_id}.md",
+                    sha256="x",
+                )
+            ],
+            update_content=True,
+        )
+        SqliteCorpusIndexer(conn, tmp_path).index_source(
+            session_id="s1",
+            source_id=source_id,
+            local_path=f"corpus/fetched/{source_id}.md",
+            sha256="x",
+        )
+    finally:
+        conn.close()
+
+
+def test_lancedb_guard_fires_offline_before_any_network(tmp_path: Path, no_network: None) -> None:
+    """backend='lancedb' without the extra fails fast under the socket trap."""
+    from crucible.corpus import semantic_search
+    from crucible.errors import MissingPrerequisiteError
+
+    conn = db.connect_session(tmp_path, "s1")
+    try:
+        with pytest.raises(MissingPrerequisiteError) as excinfo:
+            semantic_search(conn, tmp_path, "s1", "anything", backend="lancedb")
+        assert excinfo.value.code == "CRUCIBLE_VECTORS_NOT_INSTALLED"
+        assert excinfo.value.exit_code == 6
+    finally:
+        conn.close()

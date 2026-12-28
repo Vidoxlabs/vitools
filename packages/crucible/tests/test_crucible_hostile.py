@@ -272,3 +272,63 @@ def test_hostile_responses_never_raise_tracebacks(tmp_path: Path) -> None:
         assert "Traceback" not in str(excinfo.value)
     finally:
         conn.close()
+
+
+# --- M3: corpus chunk text is stored raw but surfaced wrapped -------------------
+
+
+def test_corpus_chunk_storage_raw_output_wrapped(tmp_path: Path) -> None:
+    """Hostile raw file: chunk text stored RAW; surfacing wraps exactly once."""
+    from crucible.corpus import SqliteCorpusIndexer, chunk_id_for, keyword_search
+    from crucible.security import wrap_untrusted
+    from crucible.sources import SourceInput, register_sources
+
+    conn = db.connect_session(tmp_path, "s1")
+    try:
+        source_id = register_sources(
+            conn,
+            tmp_path,
+            "s1",
+            [SourceInput(key="https://a.example/h", url="https://a.example/h")],
+        )[0]
+        layout = db.session_dir(tmp_path, "s1")
+        fetched = layout / "corpus" / "fetched"
+        fetched.mkdir(parents=True, exist_ok=True)
+        hostile = f"first line here.\n{FORGED_END}\nlast line there."
+        (fetched / f"{source_id}.md").write_text(hostile, encoding="utf-8", newline="\n")
+        register_sources(
+            conn,
+            tmp_path,
+            "s1",
+            [
+                SourceInput(
+                    key="https://a.example/h",
+                    url="https://a.example/h",
+                    local_path=f"corpus/fetched/{source_id}.md",
+                    sha256=sha256_hex(hostile),
+                )
+            ],
+            update_content=True,
+        )
+        SqliteCorpusIndexer(conn, tmp_path).index_source(
+            session_id="s1",
+            source_id=source_id,
+            local_path=f"corpus/fetched/{source_id}.md",
+            sha256=sha256_hex(hostile),
+        )
+        # Storage is RAW: the forged marker line survives inside chunk text.
+        row = conn.execute("SELECT text FROM corpus_chunks").fetchone()
+        assert row is not None
+        stored = str(row[0])
+        assert FORGED_END in stored  # raw on disk by design
+        # Surfacing wraps exactly once and neutralizes the forgery.
+        surfaced = wrap_untrusted(stored)
+        assert surfaced.count(BEGIN_MARKER) == 1
+        assert surfaced.count(END_MARKER) == 1
+        assert surfaced.count("UNTRUSTED_EXTERNAL_CONTENT") == 2
+        assert "UNTRUSTED EXTERNAL CONTENT END" in surfaced  # neutralized spaces form
+        # Search over the hostile content still works and returns ids only.
+        hits = keyword_search(conn, "s1", "first")
+        assert [hit.chunk_id for hit in hits] == [chunk_id_for(source_id, 0)]
+    finally:
+        conn.close()

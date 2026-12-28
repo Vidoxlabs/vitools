@@ -122,3 +122,48 @@ def test_concurrent_fresh_session_connect_no_tear(tmp_path: Path) -> None:
     session = root / ".crucible" / "sessions" / "shared-session"
     assert (session / "state.db").is_file()
     assert (session / "plan.md").is_file()
+
+
+def test_concurrent_chunk_rereads_never_double_count(tmp_path: Path) -> None:
+    """8 threads re-read one chunk as ONE agent: exactly one tracker row.
+
+    Proves the INSERT OR IGNORE duplicate policy is race-safe under
+    BEGIN IMMEDIATE serialization: the agent's summed tokens count the
+    chunk exactly once no matter how many concurrent re-reads race.
+    """
+    from crucible.corpus import agent_tokens_read, chunk_id_for, chunk_read, index_source_text
+    from crucible.sources import SourceInput, register_sources
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    conn = db.connect_session(root, "s1")
+    try:
+        source_id = register_sources(
+            conn, root, "s1", [SourceInput(key="https://a.example/x", url="https://a.example/x")]
+        )[0]
+        chunks = index_source_text(conn, "s1", source_id, "only one chunk here.")
+        assert len(chunks) == 1
+        chunk_id = chunk_id_for(source_id, 0)
+        expected_tokens = chunks[0].token_count
+    finally:
+        conn.close()
+
+    def work(index: int) -> None:
+        worker = db.connect_session(root, "s1")
+        try:
+            chunk_read(worker, "s1", chunk_id, agent_id="shared-agent")
+        finally:
+            worker.close()
+
+    errors = _race(work, 8)
+    _assert_no_busy(errors)
+
+    conn = db.connect_session(root, "s1")
+    try:
+        rows = conn.execute(
+            "SELECT COUNT(*) FROM read_chunks WHERE session_id = 's1' AND agent_id = 'shared-agent'"
+        ).fetchone()
+        assert int(rows[0]) == 1  # exactly ONE tracker row despite 8 racing reads
+        assert agent_tokens_read(conn, "s1", "shared-agent") == expected_tokens  # counted once
+    finally:
+        conn.close()

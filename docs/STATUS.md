@@ -1,7 +1,7 @@
 # ViTools build status
 
-Last updated: 2026-12-28 (Crucible M5 full CLI + real session/claim MCP tools + four canonical skills on branch `crucible/m5`; M4 sandboxed trial runner + otel tracing + Hake-gain evaluator on `crucible/m4`; M3 A-RAG corpus + [vectors] guard on `crucible/m3`; M2 retrieval/enrichment on `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
-Current branch: `crucible/m5` (M5 worktree; round-1 head `9d17246` at round-2 start; other milestone work lands on worktree branches merged and pushed by the orchestrator)
+Last updated: 2026-12-28 (Crucible M5b stale-docstring audit + explicit-init-only session creation on branch `crucible/m5b`; M5 full CLI + real session/claim MCP tools + four canonical skills on `crucible/m5`; M4 sandboxed trial runner + otel tracing + Hake-gain evaluator on `crucible/m4`; M3 A-RAG corpus + [vectors] guard on `crucible/m3`; M2 retrieval/enrichment on `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
+Current branch: `crucible/m5b` (M5b worktree on top of M5 head `c3a6089`; other milestone work lands on worktree branches merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
 ## Crucible tool (M1 foundation, branch `crucible/m1`)
@@ -212,6 +212,52 @@ captures are in `/tmp/crucible-m5-manual/`; no checkout `.crucible/` was
 created. NOT pushed (orchestrator integrates and pushes). See
 `docs/decisions.md` "2026-12-28 (Crucible M5...)" for decisions + reverse
 paths.
+
+**CI status (orchestrator, appended after push):** PENDING — GitHub Actions
+remains account-blocked (see M2 note); the orchestrator pushes this
+milestone and retries CI.
+
+### Crucible M5b (branch `crucible/m5b`, 2026-12-28)
+
+M5b fixes the two quality findings flagged by the M5 session. Finding 1
+(stale pre-M5 docstrings/remediations): every docstring and remediation
+string in `packages/crucible/src/crucible/` was audited against the
+implemented behavior; the `CRUCIBLE_NOT_IMPLEMENTED` remediation (M1
+milestone-gate wording vs the real sandbox-client fork/write_file raise
+site), the `CRUCIBLE_EVAL_INVALID` remediation ("disjoint-case" vs the
+implemented exact case-id pairing), milestone-era module docstrings
+(errors.py, fetch.py NoOpCorpusIndexer, trial.py LLM-policy line,
+handoff.py/claims.py "wiring comes in M5") were corrected, and a
+grep-proof test now asserts every `crucible <word>` remediation reference
+names a real command group. All other remediation strings verified
+accurate (doctor checks, provider env vars, fetch tiers, Jaccard 0.8,
+limit 1..50, install commands pinned to vitool.toml); nothing flagged for
+later. Finding 2 (read-only commands auto-provisioned sessions): session
+creation is now EXPLICIT-INIT-ONLY — `crucible state init` /
+`crucible_session` init / the Python create primitives
+(`db.connect_session` + `state.init_session`); every other command requires
+an existing session (state.db file AND sessions row) and fails with
+`CRUCIBLE_SESSION_INVALID` (exit 2) naming the id, creating ZERO files or
+directories (pre-fix a read-only `state status` on an unknown id left 13
+files/dirs behind). New `db.connect_existing_session` (with `mode=ro`
+opens for pure-read commands) and `sources.require_session` replace the
+auto-provisioning paths across CLI, MCP, and module APIs. Skill docs
+(core + orchestrator SKILL.md, cli-and-mcp.md reference) updated within
+token budgets; `vitools sync` regenerated vendored copies with zero
+second-pass drift.
+
+Test count: **495** crucible tests (33 new: 29 in
+`test_crucible_m5b_sessions.py` + 4 remediation pins in
+`test_crucible_errors.py`; 25 existing expectations updated for the
+intentional behavior change, each preserving its intent by initializing
+explicitly first — enumerated in docs/decisions.md). Local gate green: lock/sync, ruff check + format,
+strict crucible mypy (20 files), CI-shape mypy, combined pytest, sync
+twice with zero drift, validate --strict --check-drift, `vitools check`,
+crucible smoke, release dry-run. Concurrency suites 10/10. Manual sanity:
+read-only command on an unknown session with CRUCIBLE_ROOT=tmp exits 2
+with CRUCIBLE_SESSION_INVALID and creates nothing. NOT pushed
+(orchestrator integrates and pushes). See docs/decisions.md "2026-12-28
+(Crucible M5b...)" for every decision + reverse path.
 
 **CI status (orchestrator, appended after push):** PENDING — GitHub Actions
 remains account-blocked (see M2 note); the orchestrator pushes this

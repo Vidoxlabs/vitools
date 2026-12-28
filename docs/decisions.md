@@ -2896,3 +2896,138 @@ state — before the implementation). Commits: tests `e39e962`, fix `075ce64`.
   fastembed, e2b, modal, and opentelemetry. No wiring edit was needed.
   Reverse: edit those two authored configuration files and rerun the CI-shape
   mypy/pytest commands.
+
+## 2026-12-28 (Crucible M5b: stale-docstring audit + explicit-init-only session creation, branch `crucible/m5b`)
+
+- **Finding 1 verdict (confirmed, fixed): stale pre-M5 docstrings/remediation
+  strings.** Every docstring and remediation string in
+  `packages/crucible/src/crucible/` was audited against the implemented
+  behavior. Fixed: (a) `CRUCIBLE_NOT_IMPLEMENTED` remediation described an
+  M1 milestone gate ("not implemented in M1 ... wait for the milestone");
+  the code only raises it when a remote sandbox client lacks
+  `fork()`/`write_file()` (sandbox.py), so the remediation now names that
+  real mechanism; (b) `CRUCIBLE_EVAL_INVALID` remediation said hake-gain
+  needs "disjoint-case" pass rates — eval.py enforces EXACT case-id pairing
+  (mismatched sets are rejected), so the remediation now says the case-id
+  sets must match exactly; (c) errors.py module docstring exit-3/6
+  descriptions and the `not_implemented` constructor docstring carried
+  milestone-era wording; (d) fetch.py `NoOpCorpusIndexer`/`CorpusIndexer`
+  docstrings said "until M3 lands" (M3 shipped; CLI/MCP pass the real
+  `SqliteCorpusIndexer`); (e) trial.py module docstring called LLM-backed
+  policies "an M5 wiring concern" (M5 wired the caller-scripted
+  `StaticReplicatePolicy`/`QueueBFTSPolicy` adapters — no LLM inside the
+  tool); (f) handoff.py/claims.py module docstrings said their CLI wiring
+  "comes in M5" (both wired). Evidence: failing-first tests
+  `test_eval_remediation_names_exact_case_pairing_not_disjoint_cases`,
+  `test_not_implemented_remediation_describes_the_real_mechanism` (both
+  failed pre-fix on the stale strings). All other remediation strings were
+  verified against the code and needed no change: doctor check names,
+  provider env vars (PARALLEL/EXA/BRAVE/CRUCIBLE_SEARXNG_URL/OPENALEX/
+  SEMANTIC_SCHOLAR), fetch tiers (jina/firecrawl/local), token-Jaccard 0.8
+  (`NEAR_DUP_JACCARD_THRESHOLD`), limit 1..50 (`MAX_LIMIT`), trial item
+  bounds 1..100, reproduction classifications, and the [vectors]/[sandbox]
+  install commands (pinned to vitool.toml by existing tests). A grep-proof
+  test (`test_every_crucible_command_reference_in_remediations_exists`)
+  now asserts every `crucible <word>` reference in any remediation names a
+  real CLI command group; it failed pre-fix on the old SESSION_INVALID
+  wording ("run crucible inside ..." → 'inside' is not a command), which
+  the Finding-2 reword also eliminated. Nothing was flagged for a later
+  milestone. Reverse: restore the old strings in `crucible/errors.py`,
+  `fetch.py`, `trial.py`, `handoff.py`, `claims.py` and delete the pinning
+  tests in `tests/test_crucible_errors.py`.
+- **Finding 2 verdict (confirmed, fixed): read-only commands auto-provisioned
+  sessions.** Pre-fix evidence (live): `crucible state status` on an unknown
+  session id exited 2 with `CRUCIBLE_SESSION_INVALID` but left the full
+  `.crucible/sessions/<id>/` layout + `state.db` + `.gitignore` behind (13
+  files/dirs) because M2-M5 needed auto-provisioning while
+  `crucible_session` was a stub. **The exact session-creation rule
+  implemented:** session creation happens ONLY via explicit init —
+  `crucible state init` (CLI), `crucible_session` action `init` (MCP), or
+  the Python create primitives `db.connect_session` + `state.init_session`.
+  Every other command REQUIRES an existing session: the session id is
+  validated, `<root>/.crucible/sessions/<id>/state.db` must already be a
+  file AND carry the `sessions` row, otherwise `CRUCIBLE_SESSION_INVALID`
+  (exit 2) is raised NAMING the id and ZERO files or directories are
+  created (the existence check runs before any open). Pure-read commands
+  open the existing db through the sqlite URI `mode=ro` form.
+- **Finding 2 call sites changed.** `db.connect_session` is now the explicit
+  CREATE primitive (layout + state.db + `sessions` row via INSERT OR
+  IGNORE; only the init action calls it). NEW
+  `db.connect_existing_session(root, id, read_only=False)` is the
+  require-existing open used by every other command; `read_only=True` is
+  wired for pure reads (CLI: `state status`, `corpus keyword`/`semantic`,
+  `claim verify-report`, `trial status`, `eval fact-check`; MCP:
+  `crucible_session` status/inspect, `crucible_corpus`
+  keyword_search/semantic_search, `crucible_claim` verify-report,
+  `crucible_trial` status). `sources.ensure_session` (auto-provision
+  INSERT OR IGNORE) was replaced by `sources.require_session` (fail-closed
+  SELECT check raising `CRUCIBLE_SESSION_INVALID` naming the id); call
+  sites updated in `sources.register_sources`, `search.search`,
+  `enrich.snowball`, `enrich.ingest_yt_note`, `fetch.fetch_url`,
+  `state.add_node`, `state.push_gap`, `trial._create_trial`. CLI `_connect`
+  and MCP `_connect` take `create=`/`read_only=` flags wired per command.
+  The `CRUCIBLE_SESSION_INVALID` remediation now names
+  `crucible state init`. No call site keeps auto-provisioning: init is the
+  only creation path, consistently across CLI, MCP, and module APIs.
+  Documented nuance: on an EXISTING session a `mode=ro` open may create
+  transient WAL sidecars (`state.db-shm`/`-wal`, gitignored by the
+  `state.db*` pattern) — inherent sqlite WAL mechanics identical to any
+  open; no session state, rows, or layout are ever created by non-init
+  commands, and unknown-session commands create nothing at all.
+  Reverse: restore `ensure_session` + the inline INSERT OR IGNORE sites,
+  make `connect_session` the universal open again, and drop
+  `connect_existing_session`/`require_session`.
+- **Finding 2 test expectations updated (intentional behavior change; each
+  preserves its original intent by initializing explicitly first).**
+  (1) `test_crucible_mcp_contract.py` domain-call test: claim add on unknown
+  `s1` expected `CRUCIBLE_CLAIM_INVALID` via auto-provisioning; now inits
+  `s1` over stdio first (new shared `init_session` helper) so the add
+  reaches the unknown-source check; fixture comment updated. (2-7)
+  `test_crucible_mcp_m2.py`: search-unconfigured, fetch-invalid-url,
+  enrich-without-seed, enrich-unknown-source, m5-tools-domain-codes,
+  no-state-leaks — all called tools on auto-provisioned `s1`; each now
+  inits first so the original domain error still fires. (8-11)
+  `test_crucible_mcp_m3.py`: keyword-empty-success, blank-query,
+  chunk-read-unknown-chunk, index-unknown-source — now pre-seed the session
+  via the Python create primitive (new `seed_session` helper, matching the
+  file's documented pre-seed pattern). (12-18) `test_crucible_mcp_m4.py`:
+  exec-script x2, trial-domain-failure, sandbox-guard, replicate-flow,
+  bfts-flow, session-and-claim-real — init first over stdio.
+  (19) `test_crucible_mcp_m5.py` domain-failures test: claim add on unknown
+  `s1` inits first (unknown session now fails earlier with
+  `CRUCIBLE_SESSION_INVALID`). (20) `test_crucible_m5_cli.py`
+  error-paths test: fetch invalid URL on unknown `s1` inits first so
+  `CRUCIBLE_INPUT_INVALID` still fires. (21) `test_crucible_m5_cli.py`
+  handoff test: STRENGTHENED — now asserts the unknown-session failure
+  creates zero files (`not (tmp_path/".crucible").exists()`) instead of only
+  asserting handoff.json absent. (22) `test_crucible_sources.py`:
+  `ensure_session` import/test replaced by `require_session` tests
+  (fail-closed on missing row, passes after explicit `state.init_session`,
+  rejects bad ids, never writes); the `_conn` fixture now initializes the
+  row explicitly. (23) `test_crucible_search.py` duplicate-query test:
+  second session `s2` now initialized explicitly. (24)
+  `test_crucible_corpus.py` session-scoping test: `sA`/`sB` initialized
+  explicitly on the shared bare db. (25) `test_crucible_db.py`
+  connect_session test: STRENGTHENED with a sessions-row assertion (the
+  create primitive now inserts the row). New file
+  `test_crucible_m5b_sessions.py` (29 tests; plus 4 remediation pins in
+  `test_crucible_errors.py`, 33 new tests total) proves the rule end-to-end:
+  read-only and write commands on unknown sessions exit 2 with the code,
+  name the id, and create nothing (CLI argv + MCP stdio + module APIs);
+  init creates the layout; `mode=ro` connections reject writes; a state.db
+  without its sessions row fails cleanly. No test was weakened, skipped, or
+  deleted. Reverse: revert the test files to their M5 expectations together
+  with the Finding-2 source revert above.
+- **Skill docs updated to match the rule.** `skills/crucible/SKILL.md`
+  blackboard section now states "`state init` is the ONLY creation path;
+  other commands require an existing session — an unknown id fails
+  `CRUCIBLE_SESSION_INVALID` (exit 2), creating nothing" (body re-trimmed
+  to 1,079 M2 tokens, within the 750..1,100 budget; two redundant sentences
+  removed to make room). `skills/crucible-orchestrator/SKILL.md` gained the
+  same rule clause in "Plan before the first search" (1,091 tokens).
+  `skills/crucible/references/cli-and-mcp.md` carries the full rule for CLI
+  and MCP. The worker and trial skills make no auto-provisioning claims
+  (both already assume an existing session) and were left unchanged.
+  `uv run vitools sync` regenerated the vendored plugin copies (second pass
+  zero drift). Reverse: restore the M5 skill texts and re-run
+  `uv run vitools sync`.

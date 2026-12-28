@@ -30,7 +30,9 @@ session state.
 Persist `.crucible/sessions/<id>/plan.md` and every node's sufficiency
 predicates BEFORE search number one: initialize the session, write the plan
 file, then add each DAG node with `--sufficiency-criterion` entries so the
-blackboard holds completion predicates before retrieval runs.
+blackboard holds completion predicates before retrieval runs. Init is the
+only creation path — every later command requires that session (unknown id:
+CRUCIBLE_SESSION_INVALID, exit 2, nothing created).
 
 ```
 crucible state init --session-id ID --objective "TEXT"

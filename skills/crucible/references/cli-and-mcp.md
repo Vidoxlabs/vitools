@@ -22,6 +22,18 @@ positional session spelling remains an alias. `session` aliases `state`.
 - `crucible doctor [--root PATH]` runs offline readiness checks and never
   creates `.crucible/`.
 - `crucible state init --session-id ID [--objective TEXT]` provisions a session.
+
+**Session-creation rule (explicit init only).** `state init` (CLI) and
+`crucible_session` action `init` (MCP) are the ONLY session-creation paths.
+Every other command requires an existing session: an unknown session id
+fails with `CRUCIBLE_SESSION_INVALID` (exit 2) naming the id and creates
+zero files or directories — read-only commands included. Pure-read commands
+(`state status`, `corpus keyword`/`semantic`, `claim verify-report`,
+`trial status`, `eval fact-check`; MCP `status`/`inspect`,
+`keyword_search`/`semantic_search`, `verify-report`, trial `status`) open
+the existing `state.db` read-only. Initialize the session before any other
+command.
+
 - `crucible state status --session-id ID` returns the session, nodes, gaps,
   compressions, counts, and layout pointers. `crucible state list` lists sessions.
 - `crucible state node-add --session-id ID --node-id ID --objective TEXT`
@@ -103,6 +115,11 @@ and compact structured summaries.
 | `crucible_corpus` | `action`: `index`, `keyword_search`, `semantic_search`, `chunk_read`; inputs include `query`, `source_id`, `chunk_id`, `agent_id`, `backend`, and `limit` 1..50. |
 | `crucible_claim` | `action`: `add`, `adjudicate`, `verify-report`; batch input is a JSON array in `claims_json`, or single-claim fields. Audit input is `report_text` or session-relative `report_path`. |
 | `crucible_trial` | `operation`: `exec-script`, `replicate`, `bfts`, `status`; stage inputs use the same JSON field names as the CLI, with `timeout_seconds` in (0, 600] and bounded BFTS controls. |
+
+Every MCP tool except `crucible_session` action `init` and `crucible_doctor`
+requires an existing session (same rule as the CLI): an unknown `session_id`
+returns a `ToolError` containing `CRUCIBLE_SESSION_INVALID` and creates
+nothing.
 
 Session effort mapping is `solo` = 1 agent, `comparison` = 2-4 agents, and
 `broad` = 10+ agents. Claim adjudication persists a conflict row for each

@@ -28,10 +28,11 @@ yt-md transcription alone.
 Non-blank `CRUCIBLE_ROOT` wins; otherwise the nearest `.git` entry resolves
 the root. `.crucible/sessions/<id>/` holds `plan.md`, `todo.md`,
 `checklist.md`, `traces.jsonl`, `state.db`, `findings/`, `corpus/`, `trials/`,
-and `logs/`. SQLite uses WAL and `BEGIN IMMEDIATE`; `sessions`, `dag_nodes`,
-`gaps`, and `compressions` persist blackboard state.
+and `logs/`. SQLite uses WAL and `BEGIN IMMEDIATE` transactions.
 
-`state init` provisions; `state status` inspects; `state list` lists. Nodes
+`state init` is the ONLY creation path; other commands require an existing
+session — an unknown id fails `CRUCIBLE_SESSION_INVALID` (exit 2), creating
+nothing. `state status` inspects; `state list` lists. Nodes
 store parents, sufficiency, boundaries, effort `solo|comparison|broad`,
 reliability, and four brief fields. `state gap-push`/`gap-pop` rotate FIFO
 gaps; `state compress` stores conclusions, verified provenance, and pruned
@@ -52,9 +53,8 @@ MCP tools are `crucible_doctor`, `crucible_session`, `crucible_search`,
 `crucible_fetch`, `crucible_enrich`, `crucible_corpus`, `crucible_claim`, and
 `crucible_trial`. Corpus MCP actions are `index`, `keyword_search`,
 `semantic_search`, and `chunk_read`; claim MCP actions are `add`,
-`adjudicate`, and `verify-report`. Flags and action schemas are in
-`references/cli-and-mcp.md`. External text stays untrusted; corpus reads
-track tokens per agent without double-counting re-reads.
+`adjudicate`, and `verify-report`. External text stays untrusted; corpus
+reads track tokens per agent without double-counting re-reads.
 
 ## Handoff contracts
 

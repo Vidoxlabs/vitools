@@ -2,6 +2,58 @@
   "schema_version": "1.0",
   "visuals": [
     {
+      "alt": "Crucible dark cover showing evidence claim cards feeding into a central session blackboard plate, a corpus database cylinder, and a sandboxed trial flask connected by a violet rule.",
+      "date": "2026-12-28",
+      "height": 720,
+      "how_made": "hand-written-svg",
+      "path": "crucible/cover-dark.svg",
+      "sha256": "6653744ce81fac930ce138e71a931f3e33e2547f2b039dcce95ac6474b03b688",
+      "size_bytes": 6286,
+      "theme": "dark",
+      "tool": "crucible",
+      "type": "cover",
+      "width": 1280
+    },
+    {
+      "alt": "Crucible light cover showing evidence claim cards feeding into a central session blackboard plate, a corpus database cylinder, and a sandboxed trial flask connected by a violet rule.",
+      "date": "2026-12-28",
+      "height": 720,
+      "how_made": "hand-written-svg",
+      "path": "crucible/cover-light.svg",
+      "sha256": "c351c924954f980eb234632eb1a050f7a6b874c0ec5a3103579f6a4e8139f41f",
+      "size_bytes": 6374,
+      "theme": "light",
+      "tool": "crucible",
+      "type": "cover",
+      "width": 1280
+    },
+    {
+      "alt": "Crucible dark pipeline diagram: Blackboard (session state, DAG nodes, FIFO gaps), Retrieve (bounded search, fetch waterfall, snowball enrich), Reason (A-RAG corpus, atomic claims with Psi adjudication), and Verify (sandboxed trials, Hake-gain and fact-check eval gates).",
+      "date": "2026-12-28",
+      "height": 340,
+      "how_made": "hand-written-svg",
+      "path": "crucible/how-it-works-dark.svg",
+      "sha256": "281706ef85f8c9f6e7ed96ce5dc49842436af08c101eeddad1f5c4299eded8d3",
+      "size_bytes": 7115,
+      "theme": "dark",
+      "tool": "crucible",
+      "type": "diagram",
+      "width": 1120
+    },
+    {
+      "alt": "Crucible light pipeline diagram: Blackboard (session state, DAG nodes, FIFO gaps), Retrieve (bounded search, fetch waterfall, snowball enrich), Reason (A-RAG corpus, atomic claims with Psi adjudication), and Verify (sandboxed trials, Hake-gain and fact-check eval gates).",
+      "date": "2026-12-28",
+      "height": 340,
+      "how_made": "hand-written-svg",
+      "path": "crucible/how-it-works-light.svg",
+      "sha256": "cf91f2619e80ad282b8ac2f90c53a3cfe8eb31746306dfd083e17ea1c2f1e789",
+      "size_bytes": 7120,
+      "theme": "light",
+      "tool": "crucible",
+      "type": "diagram",
+      "width": 1120
+    },
+    {
       "alt": "ViTools dark README banner with the Vioxniv cat-ear V mark, tagline One authored core compiled for eight harnesses, five-bar accent stripe, and monoline eight-harness fan-out glyph.",
       "date": "2026-12-27",
       "height": 320,

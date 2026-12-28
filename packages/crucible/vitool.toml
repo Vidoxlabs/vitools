@@ -13,7 +13,7 @@ homepage = "https://github.com/Vioxniv/vitools/tree/main/packages/crucible"
 repository = "https://github.com/Vioxniv/vitools"
 logo = "assets/logo.png"
 antigravity_logo = "assets/logo-antigravity.png"
-brand_color = "#B45309"
+brand_color = "#7F49EC"
 suggested_prompts = [
   "Run crucible_doctor to verify crucible readiness",
   "Start a crucible session for the current research question",

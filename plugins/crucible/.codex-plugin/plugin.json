@@ -15,7 +15,7 @@
       "Read",
       "Write"
     ],
-    "brandColor": "#B45309",
+    "brandColor": "#7F49EC",
     "logo": "./assets/logo.png",
     "defaultPrompt": [
       "Run crucible_doctor to verify crucible readiness",

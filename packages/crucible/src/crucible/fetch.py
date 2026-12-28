@@ -386,17 +386,21 @@ class CorpusIndexer(Protocol):
     def index_source(
         self, *, session_id: str, source_id: str, local_path: str, sha256: str
     ) -> None:
-        """Index one fetched source file (M3 implements chunking + vectors)."""
+        """Index one fetched source file (chunking + FTS5/TF-IDF; see crucible.corpus)."""
         ...
 
 
 class NoOpCorpusIndexer:
-    """The default indexer: a deliberate no-op until M3 lands."""
+    """The Python-API default indexer: a deliberate no-op.
+
+    The CLI and MCP surfaces pass the real :class:`crucible.corpus.SqliteCorpusIndexer`;
+    API callers that want indexing pass one explicitly.
+    """
 
     def index_source(
         self, *, session_id: str, source_id: str, local_path: str, sha256: str
     ) -> None:
-        """Do nothing (M3 replaces this with real chunk indexing)."""
+        """Do nothing (pass a real indexer to chunk + index)."""
         return None
 
 

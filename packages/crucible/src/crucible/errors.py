@@ -6,14 +6,14 @@ The taxonomy mirrors the visceral/yt-md errors.py conventions:
 
 Exit codes: 0 success, 1 unexpected internal error, 2 usage-class input
 errors (unsafe paths, invalid session/claim/trial/eval input, duplicate
-queries, bad URLs/seeds/notes), 3 domain blocked state (a milestone-gated
-capability not yet implemented, a retrieval blocked by external conditions
-— an upstream provider failure or an exhausted fetch waterfall — or an M4
+queries, bad URLs/seeds/notes), 3 domain blocked state (a capability absent
+from the build or provider client, a retrieval blocked by external conditions
+— an upstream provider failure or an exhausted fetch waterfall — or a
 sandbox timeout / failed clean-room reproduction), 4 conflict (a claim or
 aspect contest that fails closed), 5 doctor failures (one or more offline
 environment checks failed), 6 missing optional prerequisite (the ``vectors``
-or ``sandbox`` extra is not installed — M3/M4 — or a requested provider's
-credential is absent from the environment — M2).
+or ``sandbox`` extra is not installed, or a requested provider's
+credential is absent from the environment).
 
 The taxonomy is extensible: add a code to :data:`ERROR_EXIT_CODES` and
 :data:`DEFAULT_REMEDIATIONS` (both key sets must stay equal — a test
@@ -88,9 +88,10 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
         "verbatim quote, and a stance of supports, refutes, or neutral."
     ),
     "CRUCIBLE_NOT_IMPLEMENTED": (
-        "This capability is milestone-gated and not implemented in M1; use the "
-        "Python API modules that exist (paths, security, db, claims, handoff) "
-        "or wait for the milestone that wires the command."
+        "The requested capability is absent from this build or provider "
+        "client (for example a remote sandbox client that does not expose "
+        "fork() or write_file()). Use the local sandbox backend, or a "
+        "provider client that implements the required method."
     ),
     "CRUCIBLE_CONFLICT": (
         "The aspect is contested by independent evidence; review the "
@@ -167,9 +168,9 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
     ),
     "CRUCIBLE_EVAL_INVALID": (
         "Pass well-formed evaluator input: hake-gain needs two result files "
-        "with disjoint-case pass rates where pass_without < 1.0 (g is "
-        "undefined at 1.0), and fact-check needs a report whose [claim:...] "
-        "citations resolve against the session ledger."
+        "whose case-id sets match exactly (exact pairing) with pass_without < "
+        "1.0 (g is undefined at 1.0), and fact-check needs a report whose "
+        "[claim:...] citations resolve against the session ledger."
     ),
 }
 
@@ -215,7 +216,7 @@ class CrucibleError(Exception):
 
     @classmethod
     def not_implemented(cls, message: str) -> CrucibleError:
-        """A milestone-gated capability was called before its milestone."""
+        """A capability absent from the build or provider client was requested."""
         return cls.of("CRUCIBLE_NOT_IMPLEMENTED", message)
 
     @classmethod

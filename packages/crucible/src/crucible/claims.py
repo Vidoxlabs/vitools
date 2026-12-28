@@ -45,8 +45,8 @@ Citation audit
 :func:`audit_report_citations` verifies every ``[claim:<id>]`` /
 ``[claim:<id>@<locator>]`` citation in a draft report against the claims
 ledger (READ-ONLY: SELECTs only, prose is never mutated). Unknown claim ids
-and locator mismatches are reported as issues; the full CLI wiring
-(``verify-report``) comes in M5.
+and locator mismatches are reported as issues; wired as ``claim
+verify-report`` (CLI) and ``crucible_claim`` action ``verify-report`` (MCP).
 """
 
 from __future__ import annotations

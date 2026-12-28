@@ -7,8 +7,8 @@ patterns + acceptance criteria) so a visceral swarm can execute the
 research plan. The write goes through :func:`crucible.db.write_file_atomic`
 (temp file + bounded-retry atomic rename), and the JSON encoding is
 deterministic (sorted keys, fixed indent, trailing newline) so racing
-writers converge on identical bytes. The ``state handoff-visceral`` CLI
-subcommand wiring comes in M5; M1 exposes the Python API only.
+writers converge on identical bytes. Wired as the ``state handoff-visceral``
+CLI subcommand (M5) and available through the Python API.
 """
 
 from __future__ import annotations

@@ -203,3 +203,24 @@ def test_sandbox_install_command_stays_in_sync_with_vitool_manifest() -> None:
     assert manifest["entrypoints"]["mcp"]["binary"] in command
     assert "sandbox" in runtime["extras"]
     assert f"{runtime['package_name']}[sandbox]" in command
+
+
+# --- M5b: remediation strings must match the implemented behavior ---
+
+
+def test_eval_remediation_names_exact_case_pairing_not_disjoint_cases() -> None:
+    """M5b Finding 1: eval.py enforces EXACT case-id pairing, not disjoint cases."""
+    remediation = DEFAULT_REMEDIATIONS["CRUCIBLE_EVAL_INVALID"]
+    assert "disjoint" not in remediation.lower()
+    assert "case-id" in remediation
+    assert "match exactly" in remediation or "exact" in remediation
+
+
+def test_not_implemented_remediation_describes_the_real_mechanism() -> None:
+    """M5b Finding 1: no stale M1/milestone wording; names the real seam."""
+    remediation = DEFAULT_REMEDIATIONS["CRUCIBLE_NOT_IMPLEMENTED"]
+    lowered = remediation.lower()
+    assert "m1" not in lowered
+    assert "milestone" not in lowered
+    assert "wait for" not in lowered
+    assert "fork" in lowered  # the real raise site: sandbox client without fork()

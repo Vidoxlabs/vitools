@@ -13,8 +13,9 @@ seam (default: the zero-dep :class:`LocalCleanEnvSandbox`); trial
 stdout/stderr is hostile data — raw on disk (storage-layer semantics,
 M3 rule), wrapped via :func:`crucible.security.wrap_untrusted` in every
 returned preview. All "agent" decisions come from injectable policy
-functions (scripted fixtures in tests — NO LLM, NO network in M4); the
-LLM-backed policies are an M5 wiring concern.
+functions (scripted fixtures in tests — NO LLM, NO network); the MCP/CLI
+surfaces wire the caller-scripted :class:`StaticReplicatePolicy` /
+:class:`QueueBFTSPolicy` adapters, so no LLM runs inside the tool.
 
 Techniques
 ----------

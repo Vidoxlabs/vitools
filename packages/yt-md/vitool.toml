@@ -44,6 +44,27 @@ name = "Local Whisper ASR"
 purpose = "Local speech-to-text fallback (mlx-whisper on macOS arm64, faster-whisper on other platforms) for when captions are unavailable and max_tier=\"asr\"; without the extra, ASR fallback requests fail fast with YT_ASR_NOT_INSTALLED before any audio download."
 approximate_installed_size_mb = 1087
 
+# Round-3 M5: the Google Sheets/Drive RRT sync (yt-md sheets sync) lives in
+# the [sheets] optional-dependency extra (packages/yt-md/pyproject.toml
+# [project.optional-dependencies] sheets = google-auth + requests). Size
+# basis: INSTALLED size the extra adds, measured 2026-12-27 on macOS arm64 as
+# the du -sk delta between two fresh `uv venv --python 3.12` environments
+# measured immediately after `uv pip install` (bytecode already compiled at
+# install): base install 58364 KB (57.0 MiB) vs +[sheets] install 61084 KB
+# (59.7 MiB) = 2720 KB ~ 2.7 MiB. The delta is exactly google-auth 2.63.7
+# (+ pyasn1 0.6.5, pyasn1-modules 0.4.2); requests is already present
+# transitively via youtube-transcript-api, so it adds ~nothing. See
+# docs/decisions.md (Round 3 M5).
+[runtime.extras.sheets]
+name = "Google Sheets/Drive RRT sync"
+purpose = "Syncs the Research Reference Table to Google Sheets and uploads transcript notes to Google Drive (yt-md sheets sync, CLI-only); without the extra the command fails fast with YT_SHEETS_NOT_INSTALLED before any network activity."
+approximate_installed_size_mb = 2.7
+secrets_optional = ["YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON"]
+env_optional = ["YT_MD_SHEETS_SPREADSHEET_ID", "YT_MD_DRIVE_FOLDER_ID"]
+
+[runtime.extras.sheets.permissions]
+network_outbound = true
+
 [runtime.system_dependencies]
 optional_binaries = [
   { name = "ffmpeg", purpose = "Required for Tier 2 yt-dlp audio extraction and WAV post-processing", check_cmd = ["ffmpeg", "-version"] },

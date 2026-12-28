@@ -291,6 +291,95 @@ def test_runtime_without_extras_loads_empty(tmp_path: Path) -> None:
     assert manifest.runtime.extras == {}
 
 
+#: Round-3 M5: the owner-mandated extra metadata fields (permissions,
+#: secrets_optional, env_optional) on top of the round-2 M2 base fields.
+EXTRAS_METADATA_TOML = """
+[runtime.extras.sheets]
+name = "Google Sheets/Drive RRT sync"
+purpose = "Sync the Research Reference Table to Google Sheets and Drive."
+approximate_installed_size_mb = 12.5
+secrets_optional = ["YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON"]
+env_optional = ["YT_MD_SHEETS_SPREADSHEET_ID", "YT_MD_DRIVE_FOLDER_ID"]
+
+[runtime.extras.sheets.permissions]
+network_outbound = true
+"""
+
+
+def test_runtime_extras_metadata_fields_load(tmp_path: Path) -> None:
+    """Round-3 M5: permissions.network_outbound + secrets/env optional load."""
+    path = write_file(
+        tmp_path / "vitool.toml", tool_toml("demo-tool", "0.1.0") + EXTRAS_METADATA_TOML
+    )
+    manifest = load_tool_manifest(path)
+    spec = manifest.runtime.extras["sheets"]
+    assert spec.permissions is not None
+    assert spec.permissions.network_outbound is True
+    assert spec.secrets_optional == ["YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON"]
+    assert spec.env_optional == ["YT_MD_SHEETS_SPREADSHEET_ID", "YT_MD_DRIVE_FOLDER_ID"]
+
+
+def test_runtime_extras_metadata_fields_default_empty(tmp_path: Path) -> None:
+    """The new fields are optional; the round-2 M2 minimal form is unchanged."""
+    path = write_file(tmp_path / "vitool.toml", tool_toml("demo-tool", "0.1.0") + EXTRAS_TOML)
+    manifest = load_tool_manifest(path)
+    spec = manifest.runtime.extras["asr"]
+    assert spec.permissions is None
+    assert spec.secrets_optional == []
+    assert spec.env_optional == []
+
+
+_EXTRAS_METADATA_MUTATIONS: list[tuple[str, str, str]] = [
+    (
+        "permissions not an object",
+        "approximate_installed_size_mb = 12.5",
+        'approximate_installed_size_mb = 12.5\npermissions = "yes"',
+    ),
+    (
+        "network_outbound not a boolean",
+        "network_outbound = true",
+        'network_outbound = "yes"',
+    ),
+    (
+        "permissions unknown field",
+        "network_outbound = true",
+        "network_outbound = true\nunexpected_field = 1",
+    ),
+    (
+        "secrets_optional not an array",
+        'secrets_optional = ["YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON"]',
+        'secrets_optional = "YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON"',
+    ),
+    (
+        "secrets_optional non-string item",
+        'secrets_optional = ["YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON"]',
+        "secrets_optional = [1]",
+    ),
+    (
+        "env_optional not an array",
+        'env_optional = ["YT_MD_SHEETS_SPREADSHEET_ID", "YT_MD_DRIVE_FOLDER_ID"]',
+        'env_optional = "YT_MD_SHEETS_SPREADSHEET_ID"',
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "label,old,new",
+    [pytest.param(label, old, new, id=label) for label, old, new in _EXTRAS_METADATA_MUTATIONS],
+)
+def test_invalid_runtime_extras_metadata_fail_schema(
+    tmp_path: Path, label: str, old: str, new: str
+) -> None:
+    """Round-3 M5: every malformed extra-metadata shape is rejected."""
+    del label  # used only as the parametrization id
+    text = tool_toml("demo-tool", "0.1.0") + EXTRAS_METADATA_TOML
+    mutated = text.replace(old, new)
+    assert mutated != text
+    path = write_file(tmp_path / "vitool.toml", mutated)
+    with pytest.raises(ManifestError):
+        load_tool_manifest(path)
+
+
 _EXTRAS_MUTATIONS: list[tuple[str, str, str]] = [
     (
         "missing purpose",

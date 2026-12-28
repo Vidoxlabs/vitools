@@ -428,7 +428,7 @@ Round 3 M4 entry. Commits are local on `fp/m4`; never pushed.
 
 | Milestone | State | Last commit | What is left |
 | :-- | :-- | :-- | :-- |
-| R3-M5 Google Sheets/Drive RRT sync (`yt-md sheets sync`, `[sheets]` extra) | in progress (local gate green; CI pending) | `e68551d` `dada83c` `3ac110b` `d2dd64e` `609ea5a` `28ba5b3` + this docs commit on top (branch head at handoff per `git log`) | orchestrator merge + push; CI green; flip to done and add the CI run link |
+| R3-M5 Google Sheets/Drive RRT sync (`yt-md sheets sync`, `[sheets]` extra) | done (local gate green; CI run [52194784126](https://github.com/Vioxniv/vitools/actions/runs/52194784126) all 7 jobs success) | `dcde6ba` (merged into `feat/yt-md-proxy-rrt`) | none — recorded done per orchestrator |
 
 Delivered on branch `fp/m5` (cut from `feat/yt-md-proxy-rrt` at `b87d547`,
 includes the completed M1 proxy-correctness, M2 batch-mode, and M4 index
@@ -470,3 +470,20 @@ transport seam — zero real network in tests. Full evidence: docs/decisions.md
 2026-12-27 Round 3 M5 entry. NOT verified (impossible offline): real Google
 API behavior, real auth, live sync. Commits are local on `fp/m5`; never
 pushed.
+
+## Round 3 M6: integration, final report (orchestrator, branch `feat/yt-md-proxy-rrt`)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| R3-M6 final docs + report (`docs/reports/VITOOLS-03.md`) | in progress (this commit; CI link added after push) | this commit | orchestrator observes CI green, then flips this row |
+
+Integration facts: all round-3 milestone branches (`fp/m1` `fp/m2` `fp/m4`
+`fp/m5`) were merged `--ff-only` into `feat/yt-md-proxy-rrt`, pushed, and
+observed green on all 7 CI jobs per milestone (runs 52188185443, 52190673144,
+52192456051, 52194784126; the single intermediate failure — run 52190058395
+on `872b838`, windows-latest path-quoting assertion — was fixed in `222173d`
+and is recorded in decisions.md and docs/reports/VITOOLS-03.md). The
+milestone sections above retain their original handoff wording ("commits are
+local, never pushed"); this section is the authoritative integration record.
+`main` was never pushed to or committed on directly. Final report:
+`docs/reports/VITOOLS-03.md`.

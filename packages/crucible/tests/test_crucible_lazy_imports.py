@@ -25,6 +25,11 @@ HEAVY_MODULES = (
     "crucible.fetch",
     "crucible.enrich",
     "crucible.corpus",
+    "crucible.trial",
+    "crucible.eval",
+    "crucible.otel",
+    "crucible.sandbox",
+    "crucible.state",
     "lancedb",
     "fastembed",
     "pydantic",
@@ -47,6 +52,11 @@ HEAVY = (
     "crucible.fetch",
     "crucible.enrich",
     "crucible.corpus",
+    "crucible.trial",
+    "crucible.eval",
+    "crucible.otel",
+    "crucible.sandbox",
+    "crucible.state",
     "lancedb",
     "fastembed",
     "pydantic",
@@ -129,3 +139,58 @@ def test_help_works_with_heavy_imports_blocked() -> None:
     result = _run(HELP_SCRIPT)
     assert result.returncode == 0, result.stderr
     assert "doctor" in result.stdout
+
+
+SURFACE_HELP_SCRIPT = (
+    BLOCKER_PREAMBLE
+    + """
+from crucible.cli import main
+for argv in (
+    ["doctor", "--help"],
+    ["state", "--help"],
+    ["session", "--help"],
+    ["search", "--help"],
+    ["fetch", "--help"],
+    ["enrich", "--help"],
+    ["corpus", "--help"],
+    ["claim", "--help"],
+    ["trial", "--help"],
+    ["eval", "--help"],
+):
+    try:
+        main(argv)
+    except SystemExit as exc:
+        if exc.code != 0:
+            raise
+"""
+)
+
+
+def test_nested_help_covers_new_surface_with_heavy_imports_blocked() -> None:
+    result = _run(SURFACE_HELP_SCRIPT)
+    assert result.returncode == 0, result.stderr
+    for name in (
+        "init",
+        "status",
+        "list",
+        "node-add",
+        "node-complete",
+        "gap-push",
+        "gap-pop",
+        "compress",
+        "ingest-yt",
+        "handoff-visceral",
+        "index",
+        "keyword",
+        "semantic",
+        "read",
+        "add",
+        "adjudicate",
+        "verify-report",
+        "exec-script",
+        "replicate",
+        "bfts",
+        "hake-gain",
+        "fact-check",
+    ):
+        assert name in result.stdout, name

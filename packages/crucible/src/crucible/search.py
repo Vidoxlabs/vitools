@@ -645,6 +645,7 @@ def search(
     *,
     provider: str = "auto",
     limit: int = 10,
+    budget: int = MAX_QUERY_TOKENS,
     transport: httpx.BaseTransport | None = None,
     env: Mapping[str, str] | None = None,
     now: Callable[[], str] = utcnow_iso,
@@ -666,6 +667,8 @@ def search(
         raise CrucibleError.input_invalid("at least one query is required")
     if not 1 <= limit <= MAX_LIMIT:
         raise CrucibleError.input_invalid(f"limit must be within 1..{MAX_LIMIT}")
+    if budget < 1:
+        raise CrucibleError.input_invalid("budget must be a positive token count")
     environment = dict(env) if env is not None else dict(os.environ)
     resolved_reference = reference if reference is not None else datetime.fromisoformat(now())
 
@@ -703,7 +706,7 @@ def search(
             for hit in raw_hits
             if clean_field(hit.url)
         ]
-        per_query_hits.append(enforce_token_budget(cleaned))
+        per_query_hits.append(enforce_token_budget(cleaned, budget=budget))
 
     # Cross-query appearance frequency within this call's batch.
     appearances: dict[str, int] = {}

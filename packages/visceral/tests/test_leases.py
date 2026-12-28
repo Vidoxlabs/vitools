@@ -237,3 +237,90 @@ def test_list_active_excludes_expired(tmp_path: Path) -> None:
         assert row is not None and row[0] == 1
     finally:
         conn.close()
+
+
+def test_same_identity_reacquire_is_not_a_conflict(tmp_path: Path) -> None:
+    """WO-V3b finding 1: re-acquiring under the SAME (run_id, task_id,
+    holder) is self re-acquisition, not a conflict — so one task's
+    self-overlapping patterns (``src/**`` plus ``src/auth/login.py``) all
+    acquire cleanly and a same-identity re-claim is idempotent."""
+    conn = _conn(tmp_path)
+    try:
+        first = leases.acquire_lease(
+            conn,
+            path_pattern="src/**",
+            holder="worker-1",
+            run_id="run-1",
+            task_id="task-a",
+            now=T0,
+        )
+        overlap = leases.acquire_lease(
+            conn,
+            path_pattern="src/auth/login.py",
+            holder="worker-1",
+            run_id="run-1",
+            task_id="task-a",
+            now=T0,
+        )
+        assert overlap.lease_id != first.lease_id
+        again = leases.acquire_lease(
+            conn,
+            path_pattern="src/**",
+            holder="worker-1",
+            run_id="run-1",
+            task_id="task-a",
+            now=T0,
+        )
+        assert again.lease_id not in {first.lease_id, overlap.lease_id}
+        assert len(leases.list_active_leases(conn, now=T0)) == 3
+    finally:
+        conn.close()
+
+
+def test_different_task_holder_or_run_still_conflicts(tmp_path: Path) -> None:
+    """WO-V3b finding 1: the self-exclusion is exact — any different
+    task_id, holder, or run_id still conflicts on overlap."""
+    conn = _conn(tmp_path)
+    try:
+        leases.acquire_lease(
+            conn,
+            path_pattern="src/**",
+            holder="worker-1",
+            run_id="run-1",
+            task_id="task-a",
+            now=T0,
+        )
+        # Same holder + run, DIFFERENT task: still a conflict.
+        with pytest.raises(leases.LeaseConflictError):
+            leases.acquire_lease(
+                conn,
+                path_pattern="src/auth/**",
+                holder="worker-1",
+                run_id="run-1",
+                task_id="task-b",
+                now=T0,
+            )
+        # Same task + run, DIFFERENT holder: still a conflict.
+        with pytest.raises(leases.LeaseConflictError):
+            leases.acquire_lease(
+                conn,
+                path_pattern="src/auth/**",
+                holder="worker-2",
+                run_id="run-1",
+                task_id="task-a",
+                now=T0,
+            )
+        # Same holder + task, DIFFERENT run: still a conflict.
+        with pytest.raises(leases.LeaseConflictError):
+            leases.acquire_lease(
+                conn,
+                path_pattern="src/auth/**",
+                holder="worker-1",
+                run_id="run-2",
+                task_id="task-a",
+                now=T0,
+            )
+        # The conflicting acquires wrote nothing.
+        assert len(leases.list_active_leases(conn, now=T0)) == 1
+    finally:
+        conn.close()

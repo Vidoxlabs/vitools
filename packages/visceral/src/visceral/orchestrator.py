@@ -631,7 +631,10 @@ def claim(
     Acquires one lease per task pattern via
     :func:`visceral.leases.acquire_lease`; a ``LeaseConflictError`` becomes a
     clean ``VISCERAL_LEASE_CONFLICT`` (exit 4) and any patterns already
-    acquired for this claim are released (compensation). The status update
+    acquired for this claim are released (compensation). Leases held by the
+    same (run_id, task_id, holder) never conflict, so a task whose patterns
+    overlap each other claims cleanly (WO-V3b finding 1); leases held by a
+    different task/holder still conflict. The status update
     is conditional (``WHERE status = 'pending'``, rowcount-checked) so
     concurrent claims serialize with exactly one winner; a lost race
     releases the just-acquired leases and raises ``VISCERAL_TASK_STATE``.

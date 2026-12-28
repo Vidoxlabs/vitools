@@ -401,6 +401,72 @@ def test_claim_conflict_is_clean_error_and_compensates(tmp_path: Path) -> None:
         conn.close()
 
 
+def test_claim_self_overlapping_patterns_succeeds(tmp_path: Path) -> None:
+    """WO-V3b finding 1: a task whose patterns overlap ITSELF (``src/**``
+    plus ``src/a.py``) claims cleanly — the second acquire used to conflict
+    with the task's own first lease (VISCERAL_LEASE_CONFLICT)."""
+    root = _planned_root(tmp_path, tasks=[_task("task-a", patterns=["src/**", "src/a.py"])])
+    result = claim(root, run_id="run-1", task_id="task-a", holder="worker-1", now=T0)
+    assert [lease.path_pattern for lease in result.leases] == ["src/**", "src/a.py"]
+    assert {lease.holder for lease in result.leases} == {"worker-1"}
+    assert _task_status(root, "run-1", "task-a") == "claimed"
+    conn = db.connect(root)
+    try:
+        rows = conn.execute(
+            "SELECT path_pattern, holder, task_id FROM leases ORDER BY path_pattern"
+        ).fetchall()
+        assert [(str(r["path_pattern"]), str(r["holder"]), str(r["task_id"])) for r in rows] == [
+            ("src/**", "worker-1", "task-a"),
+            ("src/a.py", "worker-1", "task-a"),
+        ]
+    finally:
+        conn.close()
+
+
+def test_run_executes_self_overlapping_task(tmp_path: Path) -> None:
+    """WO-V3b finding 1: the run driver executes a self-overlapping task end
+    to end (claim -> worker -> checkpoint releases both leases)."""
+    root = _planned_root(tmp_path, tasks=[_task("task-a", patterns=["src/**", "src/a.py"])])
+    summary = run(root, run_id="run-1", worker=noop_worker, now=T0)
+    assert summary.executed == ["task-a"]
+    assert summary.failed == []
+    assert summary.skipped == []
+    assert _task_status(root, "run-1", "task-a") == "completed"
+    conn = db.connect(root)
+    try:
+        assert conn.execute("SELECT COUNT(*) AS n FROM leases").fetchone()["n"] == 0
+    finally:
+        conn.close()
+
+
+def test_claim_different_tasks_with_overlapping_patterns_conflict(tmp_path: Path) -> None:
+    """WO-V3b finding 1: the self-exclusion never leaks across tasks — a
+    second task with an overlapping pattern still gets
+    VISCERAL_LEASE_CONFLICT while the first task holds its lease."""
+    root = _planned_root(
+        tmp_path,
+        tasks=[
+            _task("task-a", patterns=["src/**"]),
+            _task("task-b", patterns=["src/auth/**"]),
+        ],
+    )
+    claim(root, run_id="run-1", task_id="task-a", holder="worker-1", now=T0)
+    with pytest.raises(VisceralError) as excinfo:
+        claim(root, run_id="run-1", task_id="task-b", holder="worker-2", now=T0)
+    assert excinfo.value.code == "VISCERAL_LEASE_CONFLICT"
+    assert excinfo.value.exit_code == 4
+    assert _task_status(root, "run-1", "task-b") == "pending"
+    conn = db.connect(root)
+    try:
+        holders = [
+            (str(r["path_pattern"]), str(r["holder"]))
+            for r in conn.execute("SELECT path_pattern, holder FROM leases").fetchall()
+        ]
+        assert holders == [("src/**", "worker-1")]  # no leftover task-b lease
+    finally:
+        conn.close()
+
+
 def test_checkpoint_completes_and_releases_leases(tmp_path: Path) -> None:
     """checkpoint claimed -> completed releases the task's leases + event."""
     root = _planned_root(tmp_path)

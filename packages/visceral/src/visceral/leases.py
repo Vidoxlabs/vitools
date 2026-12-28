@@ -9,7 +9,10 @@ checking, and insertion run inside ONE ``BEGIN IMMEDIATE`` transaction
 (see :func:`visceral.db.write_transaction`), so concurrent acquirers
 serialize and exactly one winner emerges per overlapping pattern set,
 with zero SQLITE_BUSY errors (proven by
-``tests/test_db_concurrency.py``).
+``tests/test_db_concurrency.py``). The overlap check excludes leases
+whose (run_id, task_id, holder) exactly match the requester: self
+re-acquisition (one task's own overlapping patterns) is not a conflict,
+while different tasks/holders still conflict (WO-V3b finding 1).
 
 Pattern validation (absolute paths, ``..`` traversal, blocked folders,
 symlink escapes) lives in :func:`visceral.paths.validate_rel_pattern`;
@@ -211,13 +214,33 @@ def _reap_expired(conn: sqlite3.Connection, now_iso: str) -> int:
     return cursor.rowcount
 
 
-def _find_conflicts(conn: sqlite3.Connection, path_pattern: str) -> tuple[tuple[str, str], ...]:
-    """Active leases overlapping ``path_pattern`` (the caller reaps first)."""
-    rows = conn.execute("SELECT path_pattern, holder FROM leases").fetchall()
+def _find_conflicts(
+    conn: sqlite3.Connection,
+    path_pattern: str,
+    *,
+    holder: str,
+    run_id: str,
+    task_id: str | None,
+) -> tuple[tuple[str, str], ...]:
+    """Active leases overlapping ``path_pattern`` held by OTHERS (caller reaps first).
+
+    Leases whose (run_id, task_id, holder) exactly match the requester are
+    excluded: a task re-acquiring its own patterns — including patterns that
+    overlap each other, e.g. ``src/**`` plus ``src/auth/login.py`` — is self
+    re-acquisition, not a conflict (WO-V3b review finding 1). Any different
+    task_id, holder, or run_id still conflicts, so distinct tasks/holders
+    keep exactly-one-winner semantics.
+    """
+    rows = conn.execute("SELECT path_pattern, holder, run_id, task_id FROM leases").fetchall()
     return tuple(
         (cast(str, row["path_pattern"]), cast(str, row["holder"]))
         for row in rows
-        if patterns_overlap(cast(str, row["path_pattern"]), path_pattern)
+        if not (
+            cast(str, row["run_id"]) == run_id
+            and cast(str | None, row["task_id"]) == task_id
+            and cast(str, row["holder"]) == holder
+        )
+        and patterns_overlap(cast(str, row["path_pattern"]), path_pattern)
     )
 
 
@@ -240,6 +263,11 @@ def acquire_lease(
     be tz-aware; ``ttl_seconds`` may be negative to create an already
     expired lease (used by tests). ``conn`` must come from
     :func:`visceral.db.connect` / :func:`connect_at`.
+
+    Overlap is checked against leases held by OTHERS only: rows whose
+    (run_id, task_id, holder) exactly match this request are excluded, so
+    a task re-acquiring its own (possibly self-overlapping) patterns never
+    conflicts with itself — different tasks/holders still conflict.
     """
     moment = now if now is not None else datetime.now(UTC)
     if moment.tzinfo is None:
@@ -250,7 +278,9 @@ def acquire_lease(
     new_lease_id = lease_id if lease_id is not None else uuid.uuid4().hex
     with write_transaction(conn):
         _reap_expired(conn, acquired_at)
-        conflicts = _find_conflicts(conn, path_pattern)
+        conflicts = _find_conflicts(
+            conn, path_pattern, holder=holder, run_id=run_id, task_id=task_id
+        )
         if conflicts:
             raise LeaseConflictError(path_pattern, holder, conflicts)
         conn.execute(

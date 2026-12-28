@@ -1,7 +1,7 @@
 """The ``yt-md`` command-line interface.
 
-Subcommands: ``transcribe``, ``metadata``, ``doctor``, ``batch``; plus
-``--version``.
+Subcommands: ``transcribe``, ``metadata``, ``doctor``, ``batch``, ``index``;
+plus ``--version``.
 Exit codes per errors.py (0 success, 1 internal error, 2-7 taxonomy).
 All logging/diagnostics go to stderr; stdout carries only command output
 (``--json`` payloads or the human-readable summary).
@@ -112,6 +112,46 @@ def _build_parser() -> argparse.ArgumentParser:
             "except the first"
         ),
     )
+
+    index = subparsers.add_parser(
+        "index",
+        help=(
+            "generate a Research Reference Table (RRT) from a manifest plus the "
+            "notes on disk (fully offline; HTML/Markdown/CSV)"
+        ),
+    )
+    index.add_argument(
+        "source",
+        help=(
+            "manifest file in the same formats as yt-md batch: plain text (one "
+            "URL or video ID per line), JSON (.json), or CSV (.csv) with "
+            "optional ref_id/title/url/video_id/date_added fields"
+        ),
+    )
+    index.add_argument(
+        "--output-dir",
+        default=DEFAULT_OUTPUT_DIR,
+        help="notes directory whose *.md notes are joined with the manifest rows",
+    )
+    index.add_argument(
+        "--output",
+        default=None,
+        help=(
+            "RRT output file path (resolved like --output-dir; transcript links "
+            "are relative to its directory); omit to write the table to stdout"
+        ),
+    )
+    index.add_argument(
+        "--format",
+        choices=["html", "markdown", "csv"],
+        default=None,
+        dest="output_format",
+        help=(
+            "output format; inferred from the --output extension when omitted "
+            "(stdout defaults to html)"
+        ),
+    )
+    index.add_argument("--allow-external-output", action="store_true")
     return parser
 
 
@@ -210,6 +250,19 @@ def main(argv: list[str] | None = None) -> int:
             effective_argv = list(argv) if argv is not None else sys.argv[1:]
             summary = run_batch(args.source, batch_options, argv=effective_argv)
             return summary.exit_code
+        if args.command == "index":
+            from yt_md.index import IndexOptions, run_index
+
+            index_summary = run_index(
+                args.source,
+                IndexOptions(
+                    output_dir=args.output_dir,
+                    output=args.output,
+                    output_format=args.output_format,
+                    allow_external_output=args.allow_external_output,
+                ),
+            )
+            return index_summary.exit_code
         parser.print_help(sys.stderr)
         return 2
     except YtMdError as exc:

@@ -55,6 +55,7 @@ import yt_md.cli
 import yt_md.doctor
 import yt_md.errors
 import yt_md.formatter
+import yt_md.index
 import yt_md.mcp_server
 import yt_md.media
 import yt_md.models

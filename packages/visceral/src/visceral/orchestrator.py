@@ -37,11 +37,13 @@ Stage semantics (exact)
    the VerifierFn on ``completed`` tasks only, records ``verifications``
    rows + ``task_verified`` events, and moves passed tasks to ``verified``
    (failed verifications are recorded; the task stays ``completed``).
-   ``learn`` derives per-pattern outcomes (completed/verified = success,
-   failed = failure; other statuses excluded), records them via
-   :func:`visceral.learning.record_learning` (failure_rate = failures /
-   total, polarity positive iff failure_rate < 0.5, confidence = majority
-   share), emits ``learnings_recorded``, and optionally exports
+   ``learn`` derives per-pattern outcomes (WO-V2b rule: a task is a
+   FAILURE when its status is ``failed`` OR its latest verification
+   verdict is ``failed``; a success only when ``completed``/``verified``
+   with no failed latest verification; other statuses excluded), records
+   them via :func:`visceral.learning.record_learning` (failure_rate =
+   failures / total, polarity positive iff failure_rate < 0.5, confidence
+   = majority share), emits ``learnings_recorded``, and optionally exports
    ``.visceral/learnings.jsonl``.
 
 Vocabularies (documented extensions of the V0/V1a schema)
@@ -468,6 +470,25 @@ def _transitive_dependencies(packet: HandoffPacket, by_id: dict[str, HandoffPack
         if dependency in by_id:
             stack.extend(by_id[dependency].depends_on)
     return seen
+
+
+def _latest_verification_statuses(conn: sqlite3.Connection, run_id: str) -> dict[str, str]:
+    """Latest verification verdict per task_id of a run (WO-V2b).
+
+    ``created_at`` is fixed-width UTC ISO so TEXT ordering is chronological;
+    ``rowid`` breaks same-timestamp ties by insertion order (the later row
+    wins, matching re-verification semantics). Rows with NULL task_id are
+    skipped.
+    """
+    latest: dict[str, str] = {}
+    for row in conn.execute(
+        "SELECT task_id, status FROM verifications WHERE run_id = ? ORDER BY created_at, rowid",
+        (run_id,),
+    ).fetchall():
+        task_id = row["task_id"]
+        if task_id is not None:
+            latest[cast(str, task_id)] = cast(str, row["status"])
+    return latest
 
 
 # --- stage 1: recon ---------------------------------------------------------------
@@ -925,10 +946,15 @@ def learn(
 ) -> LearnSummary:
     """Stage 4 learn: derive per-pattern learnings from task outcomes.
 
-    completed/verified tasks count as successes, failed tasks as failures
-    (other statuses excluded); per pattern, ``failure_rate`` = failures /
-    total, polarity is ``positive`` iff failure_rate < 0.5, confidence is
-    the majority share. Records via
+    Outcome rule (WO-V2b): a task counts as a FAILURE when its status is
+    ``failed`` OR its latest verification verdict (``verifications`` table)
+    is ``failed``; it counts as a success only when ``completed``/``verified``
+    with no failed latest verification (other statuses excluded). The task
+    status itself is unchanged — a failed verification leaves the task
+    ``completed`` (the work was done; the verdict lives in
+    ``verifications``). Per pattern, ``failure_rate`` = failures / total,
+    polarity is ``positive`` iff failure_rate < 0.5, confidence is the
+    majority share. Records via
     :func:`visceral.learning.record_learning`, emits ``learnings_recorded``,
     and optionally exports ``.visceral/learnings.jsonl``.
     """
@@ -944,13 +970,14 @@ def learn(
                 "SELECT task_id, status FROM tasks WHERE run_id = ?", (run_id,)
             ).fetchall()
         }
+        latest_verdicts = _latest_verification_statuses(conn, run_id)
         outcomes: dict[str, tuple[int, int]] = {}  # pattern -> (successes, failures)
         for packet in packets:
             task_status = statuses.get(packet.task_id)
-            if task_status in ("completed", "verified"):
-                success = True
-            elif task_status == "failed":
+            if task_status == "failed":
                 success = False
+            elif task_status in ("completed", "verified"):
+                success = latest_verdicts.get(packet.task_id) != "failed"
             else:
                 continue
             for pattern in packet.patterns:

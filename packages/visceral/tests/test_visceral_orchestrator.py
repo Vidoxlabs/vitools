@@ -627,6 +627,72 @@ def test_learn_records_outcome_derived_learnings_and_exports(tmp_path: Path) -> 
     assert excinfo.value.code == "VISCERAL_TASK_UNKNOWN"
 
 
+def test_learn_counts_failed_verification_as_failure(tmp_path: Path) -> None:
+    """WO-V2b: a task whose latest verification FAILED counts as a failure
+    in learn's outcome derivation, even though the task stays `completed`
+    (the work was done; the verdict lives in `verifications`). Previously
+    it was counted as a success, corrupting the failure_rate signal.
+    """
+    root = _planned_root(
+        tmp_path,
+        tasks=[
+            _task("task-a", patterns=["src/a/**"]),
+            _task("task-b", patterns=["src/b/**"]),
+        ],
+    )
+    run(root, run_id="run-1", worker=noop_worker, now=T0)
+
+    def verifier(packet: HandoffPacket) -> VerificationOutcome:
+        status = "failed" if packet.task_id == "task-a" else "passed"
+        return VerificationOutcome(task_id=packet.task_id, status=status)
+
+    verify(root, run_id="run-1", verifier=verifier, now=T0)
+    assert _task_status(root, "run-1", "task-a") == "completed"  # status unchanged
+    assert _task_status(root, "run-1", "task-b") == "verified"
+
+    learn(root, run_id="run-1", now=T0)
+    conn = db.connect(root)
+    try:
+        rows = conn.execute(
+            "SELECT pattern, polarity, failure_rate FROM learnings ORDER BY pattern"
+        ).fetchall()
+        assert [(r["pattern"], r["polarity"], r["failure_rate"]) for r in rows] == [
+            ("src/a/**", "negative", 1.0),
+            ("src/b/**", "positive", 0.0),
+        ]
+    finally:
+        conn.close()
+
+
+def test_learn_uses_latest_verification_verdict(tmp_path: Path) -> None:
+    """WO-V2b: the LATEST verification verdict per task decides — a task
+    that failed verification and then passed re-verification (still
+    `completed`, so verifiable again) counts as a success. Both passes
+    share the injected timestamp, so the insertion order breaks the tie.
+    """
+    root = _planned_root(tmp_path)
+    run(root, run_id="run-1", worker=noop_worker, now=T0)
+
+    verdicts = iter(["failed", "passed"])
+
+    def verifier(packet: HandoffPacket) -> VerificationOutcome:
+        return VerificationOutcome(task_id=packet.task_id, status=next(verdicts))
+
+    verify(root, run_id="run-1", verifier=verifier, now=T0)
+    assert _task_status(root, "run-1", "task-a") == "completed"
+    verify(root, run_id="run-1", verifier=verifier, now=T0)
+    assert _task_status(root, "run-1", "task-a") == "verified"
+
+    learn(root, run_id="run-1", now=T0)
+    conn = db.connect(root)
+    try:
+        row = conn.execute("SELECT polarity, failure_rate FROM learnings").fetchone()
+        assert row is not None
+        assert (row["polarity"], row["failure_rate"]) == ("positive", 0.0)
+    finally:
+        conn.close()
+
+
 # --- status / unlock-stale -----------------------------------------------------------
 
 

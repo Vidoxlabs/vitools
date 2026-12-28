@@ -33,10 +33,10 @@ ViTools is an MIT-licensed monorepo of multi-harness agent plugins, Model Contex
   <img src="../visuals/vitools/how-it-works-light.svg" alt="ViTools compiler pipeline diagram: Author once, Validate, Compile, and Install natively across eight coding harnesses." width="1120" height="340">
 </picture>
 
-1. **Author once** — keep tool code and `vitool.toml` under `packages/`, skills under `skills/`, bundles under `bundles/`, and repository metadata in `catalog.toml`.
-2. **Validate** — `uv run vitools validate --strict` checks schemas, version agreement, standalone package isolation, skill rules, ownership, symlinks, and secret patterns.
-3. **Compile** — `uv run vitools sync` runs pure per-harness adapters and emits deterministic UTF-8/LF files plus a `.generated.sha256` manifest per plugin.
-4. **Install natively** — each supported harness reads its own generated plugin folder, marketplace catalog, standalone config, or skills registry entry.
+1. **Author once:** keep tool code and `vitool.toml` under `packages/`, skills under `skills/`, bundles under `bundles/`, and repository metadata in `catalog.toml`.
+2. **Validate:** `uv run vitools validate --strict` checks schemas, version agreement, standalone package isolation, skill rules, ownership, symlinks, and secret patterns.
+3. **Compile:** `uv run vitools sync` runs pure per-harness adapters and emits deterministic UTF-8/LF files plus a `.generated.sha256` manifest per plugin.
+4. **Install natively:** each supported harness reads its own generated plugin folder, marketplace catalog, standalone config, or skills registry entry.
 
 ## What is in the catalog
 
@@ -55,10 +55,10 @@ Results below come from automated checks recorded in `docs/reports/VITOOLS-02.md
 | OpenAI Codex (`codex`) | Tested | `0.180.0` | Local marketplace add, plugin add, plugin list, and MCP server registration list. |
 | OpenCode (`opencode`) | Tested | `1.19.6` | Generated V2 `mcp.servers.<id>` config accepted and live MCP connection verified via local override. |
 | Mistral Vibe (`mistral-vibe`) | Partly tested | `3.2.9` | Generated `mistral-vibe.config.toml` validates against Vibe's own config schema; plugin loading needs sign-in. |
-| Cursor (`cursor`) | Not tested | — | Manual procedure only; no automated credential-free client check. |
-| Google Antigravity (`antigravity`) | Not tested | — | Manual procedure only; no automated credential-free client check. |
-| Generic Agent Plugins (`agent-plugins`) | Not tested | — | Closed 1.0.0 manifest shape verified in unit tests; no live generic client run. |
-| `npx skills` (`skills-sh`) | Not tested | — | Root `skills.sh.json` shape verified in unit tests; `npx skills` not run locally. |
+| Cursor (`cursor`) | Not tested | None | Manual procedure only; no automated credential-free client check. |
+| Google Antigravity (`antigravity`) | Not tested | None | Manual procedure only; no automated credential-free client check. |
+| Generic Agent Plugins (`agent-plugins`) | Not tested | None | Closed 1.0.0 manifest shape verified in unit tests; no live generic client run. |
+| `npx skills` (`skills-sh`) | Not tested | None | Root `skills.sh.json` shape verified in unit tests; `npx skills` not run locally. |
 
 ## Run locally from source
 

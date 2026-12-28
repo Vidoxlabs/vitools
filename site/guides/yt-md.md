@@ -45,10 +45,10 @@ visuals:
   <img src="../visuals/yt-md/how-it-works-light.svg" alt="yt-md pipeline diagram: Validate and cache, Captions first, Optional asr extra, and Untrusted note on disk." width="1120" height="340">
 </picture>
 
-1. **Validate & cache** — parses the URL or 11-character video ID, checks workspace output containment, and verifies any existing note's body `sha256` hash.
-2. **Captions first** — fetches `captions_manual`, then `captions_generated`, and optionally `captions_translated` via `youtube-transcript-api` without downloading media.
-3. **Optional `[asr]`** — when captions are unavailable and `max_tier="asr"`, extracts an ephemeral 16 kHz mono WAV via `yt-dlp` and `ffmpeg`, transcribes locally with `mlx-whisper` (macOS arm64) or `faster-whisper` (non-macOS), and deletes the WAV on exit.
-4. **Untrusted note** — writes YAML frontmatter, chapter headings, and `UNTRUSTED_EXTERNAL_TRANSCRIPT` BEGIN/END markers to disk while returning only compact index metadata to the caller.
+1. **Validate & cache:** parses the URL or 11-character video ID, checks workspace output containment, and verifies any existing note's body `sha256` hash.
+2. **Captions first:** fetches `captions_manual`, then `captions_generated`, and optionally `captions_translated` via `youtube-transcript-api` without downloading media.
+3. **Optional `[asr]`:** when captions are unavailable and `max_tier="asr"`, extracts an ephemeral 16 kHz mono WAV via `yt-dlp` and `ffmpeg`, transcribes locally with `mlx-whisper` (macOS arm64) or `faster-whisper` (non-macOS), and deletes the WAV on exit.
+4. **Untrusted note:** writes YAML frontmatter, chapter headings, and `UNTRUSTED_EXTERNAL_TRANSCRIPT` BEGIN/END markers to disk while returning only compact index metadata to the caller.
 
 ## Set it up
 
@@ -154,7 +154,7 @@ uv run --package vitools-yt-md yt-md transcribe "https://www.youtube.com/watch?v
   --max-tier captions --output-dir <temp-dir> --allow-external-output --json
 ```
 
-Real output observed from this IP (exit `5` — not retried, per `YT_IP_BLOCKED` guidance):
+Real output observed from this IP (exit `5`, not retried, per `YT_IP_BLOCKED` guidance):
 
 ```text
 error [YT_IP_BLOCKED] YouTube blocked the caption request (IpBlocked)

@@ -19,7 +19,7 @@ visuals:
 
 ## What it does
 
-Crucible coordinates deep-research sessions through a shared stdlib `sqlite3` blackboard under `.crucible/` — no daemon, no required network service. It combines a DAG of research nodes, an atomic claim ledger with deterministic Psi conflict scoring, a local A-RAG corpus (keyword BM25 + optional vector search), and sandboxed technique trials with offline Hake-gain evaluation, exposed through both a full CLI (`crucible`) and eight stdio MCP tools (`crucible-mcp`).
+Crucible coordinates deep-research sessions through a shared stdlib `sqlite3` blackboard under `.crucible/` (no daemon, no required network service). It combines a DAG of research nodes, an atomic claim ledger with deterministic Psi conflict scoring, a local A-RAG corpus (keyword BM25 + optional vector search), and sandboxed technique trials with offline Hake-gain evaluation, exposed through both a full CLI (`crucible`) and eight stdio MCP tools (`crucible-mcp`).
 
 ## When to use it, and when not to
 
@@ -43,14 +43,14 @@ Crucible coordinates deep-research sessions through a shared stdlib `sqlite3` bl
   <img src="../visuals/crucible/how-it-works-light.svg" alt="Crucible pipeline diagram: Blackboard, Retrieve, Reason, and Verify stages with the eight MCP tool chips below." width="1120" height="340">
 </picture>
 
-1. **Blackboard** — `crucible state init` creates the session layout (`.crucible/sessions/<id>/` with `state.db` in WAL mode, `plan.md`, `todo.md`, `checklist.md`, `traces.jsonl`, `findings/`, `corpus/`, `trials/`); DAG nodes, FIFO gaps, and RE-TRAC compressions persist here. Session creation is explicit-init-only: every other command requires an existing session and fails `CRUCIBLE_SESSION_INVALID` (exit 2) for an unknown id, creating nothing.
-2. **Retrieve** — `crucible search` runs bounded multi-provider search (Parallel, Exa, Brave, SearxNG), `crucible fetch` walks a fetch waterfall (Jina Reader, Firecrawl, local fallback), and `crucible enrich` snowballs scholarship (OpenAlex, Semantic Scholar) or ingests yt-md notes. All returns are disk-pointer-only; fetched content lands under `corpus/fetched/`.
-3. **Reason** — `crucible corpus index` chunks and indexes stored sources; `crucible corpus keyword` runs FTS5 BM25 search (and `corpus semantic` adds vector search with the `[vectors]` extra, falling back to TF-IDF without it). `crucible claim add` atomically logs evidence claims; `crucible claim adjudicate` scores each aspect with deterministic Psi conflict scoring that fails closed (exit 4) on contested aspects.
-4. **Verify** — `crucible trial exec-script`/`replicate`/`bfts` run sandboxed technique trials (zero-dep local clean-env sandbox by default; E2B/Modal behind the `[sandbox]` extra). `crucible eval hake-gain` computes the paired promotion verdict `g = (pass_with - pass_without) / (1 - pass_without)`; `crucible eval fact-check` validates report citation structure offline.
+1. **Blackboard:** `crucible state init` creates the session layout (`.crucible/sessions/<id>/` with `state.db` in WAL mode, `plan.md`, `todo.md`, `checklist.md`, `traces.jsonl`, `findings/`, `corpus/`, `trials/`); DAG nodes, FIFO gaps, and RE-TRAC compressions persist here. Session creation is explicit-init-only: every other command requires an existing session and fails `CRUCIBLE_SESSION_INVALID` (exit 2) for an unknown id, creating nothing.
+2. **Retrieve:** `crucible search` runs bounded multi-provider search (Parallel, Exa, Brave, SearxNG), `crucible fetch` walks a fetch waterfall (Jina Reader, Firecrawl, local fallback), and `crucible enrich` snowballs scholarship (OpenAlex, Semantic Scholar) or ingests yt-md notes. All returns are disk-pointer-only; fetched content lands under `corpus/fetched/`.
+3. **Reason:** `crucible corpus index` chunks and indexes stored sources; `crucible corpus keyword` runs FTS5 BM25 search (and `corpus semantic` adds vector search with the `[vectors]` extra, falling back to TF-IDF without it). `crucible claim add` atomically logs evidence claims; `crucible claim adjudicate` scores each aspect with deterministic Psi conflict scoring that fails closed (exit 4) on contested aspects.
+4. **Verify:** `crucible trial exec-script`/`replicate`/`bfts` run sandboxed technique trials (zero-dep local clean-env sandbox by default; E2B/Modal behind the `[sandbox]` extra). `crucible eval hake-gain` computes the paired promotion verdict `g = (pass_with - pass_without) / (1 - pass_without)`; `crucible eval fact-check` validates report citation structure offline.
 
 ## Set it up
 
-> **Pre-release notice:** The ViTools repository is **private** and Crucible is **untagged** — the `crucible-v0.1.0` git tag does not exist yet. Remote install commands (`uvx --from git+https://github.com/Vioxniv/vitools.git@crucible-v0.1.0#subdirectory=packages/crucible`) do not work for anyone until the orchestrator pushes the repository public and creates the per-tool release tag. Use the local workspace commands below instead.
+> **Pre-release notice:** The ViTools repository is **private** and Crucible is **untagged**: the `crucible-v0.1.0` git tag does not exist yet. Remote install commands (`uvx --from git+https://github.com/Vioxniv/vitools.git@crucible-v0.1.0#subdirectory=packages/crucible`) do not work for anyone until the orchestrator pushes the repository public and creates the per-tool release tag. Use the local workspace commands below instead.
 
 Run from a checkout of ViTools (Python 3.12+ and `uv`):
 
@@ -221,7 +221,7 @@ Real output (exit `0`):
 crucible doctor
 ```
 
-Real output (exit `0`; `session_root` path truncated for privacy):
+Real output (exit `0`; `session_root` path truncated for privacy, one em-dash in the warning normalized to a semicolon):
 
 ```json
 {
@@ -245,7 +245,7 @@ Real output (exit `0`; `session_root` path truncated for privacy):
     "tool": "crucible",
     "version": "0.1.0",
     "warnings": [
-      "no retrieval provider credential configured; crucible_search / crucible_fetch / crucible_enrich will raise CRUCIBLE_PROVIDER_NOT_CONFIGURED until one is set (boolean presence only — values are never displayed)"
+      "no retrieval provider credential configured; crucible_search / crucible_fetch / crucible_enrich will raise CRUCIBLE_PROVIDER_NOT_CONFIGURED until one is set (boolean presence only; values are never displayed)"
     ]
   },
   "tool": "crucible",
@@ -260,21 +260,21 @@ Real output (exit `0`; `session_root` path truncated for privacy):
 - **Plan before the first search** (crucible-orchestrator skill): persist `plan.md` and decompose the objective into a DAG of nodes with sufficiency predicates and negative boundaries before any retrieval; delegate four-part briefs to worker agents on the shared blackboard.
 - **Log atomic claims, never conclusions** (crucible-worker skill): each claim is one verbatim quote + one source + one stance (`supports`/`refutes`/`neutral`) + one aspect tag; run `claim adjudicate` per aspect and let Psi scoring fail closed on contested aspects instead of forcing consensus.
 - **Rotate the FIFO gap queue**: `state gap-push` records open questions; `state gap-pop` claims the oldest; compress dead ends with `state compress` (RE-TRAC 3-facet) so the blackboard stays signal-dense.
-- **Gate technique promotions with Hake-gain** (crucible-trial skill): pair baseline and candidate result files with matching case-id sets; promotion requires `g > 0` AND zero regressions — the `pass_without = 1.0` edge fails closed because `g` is undefined there.
+- **Gate technique promotions with Hake-gain** (crucible-trial skill): pair baseline and candidate result files with matching case-id sets; promotion requires `g > 0` AND zero regressions; the `pass_without = 1.0` edge fails closed because `g` is undefined there.
 - **Audit citations before synthesis**: `claim verify-report` (read-only) and `eval fact-check` validate that every `[claim:...]` citation in a report resolves against the session ledger with well-formed locators.
 
 ## When something goes wrong
 
-Every domain error maps deterministically to a CLI exit code and an MCP `ToolError` containing the code. Real capture (exit `2`):
+Every domain error maps deterministically to a CLI exit code and an MCP `ToolError` containing the code. Real capture (exit `2`, one em-dash in the remediation normalized to a semicolon):
 
 ```text
 error [CRUCIBLE_SESSION_INVALID] unknown session id 'nonexistent'; run crucible state init first
-remediation: Pass an existing session id (a short slug); create the session first with crucible state init --session-id ID (MCP: crucible_session, action init) — every other command requires an existing session and creates nothing for an unknown id. CRUCIBLE_ROOT selects the session root; otherwise the nearest .git entry at or above the working directory resolves it.
+remediation: Pass an existing session id (a short slug); create the session first with crucible state init --session-id ID (MCP: crucible_session, action init); every other command requires an existing session and creates nothing for an unknown id. CRUCIBLE_ROOT selects the session root; otherwise the nearest .git entry at or above the working directory resolves it.
 ```
 
 | Code | Exit | Meaning and fix |
 | :-- | :-- | :-- |
-| `CRUCIBLE_PATH_UNSAFE` | `2` | Use a relative POSIX-style path inside the session root without `..` segments, absolute escapes, symlink escapes, or VCS/harness config folders (`.git`, `.claude`, `.codex`, `.cursor`, `.agents`, `.vibe`, `.opencode`, `.ssh` — matched after NFKC + casefold folding). |
+| `CRUCIBLE_PATH_UNSAFE` | `2` | Use a relative POSIX-style path inside the session root without `..` segments, absolute escapes, symlink escapes, or VCS/harness config folders (`.git`, `.claude`, `.codex`, `.cursor`, `.agents`, `.vibe`, `.opencode`, `.ssh`; matched after NFKC + casefold folding). |
 | `CRUCIBLE_SESSION_INVALID` | `2` | Pass an existing session id; create the session first with `crucible state init --session-id ID`. Every other command requires an existing session and creates nothing for an unknown id. |
 | `CRUCIBLE_CLAIM_INVALID` | `2` | Pass a unique claim id slug, an existing source id, a non-empty verbatim quote, and a stance of `supports`, `refutes`, or `neutral`. |
 | `CRUCIBLE_INPUT_INVALID` | `2` | Pass a valid input: an http(s) URL for fetch, a non-empty DOI/OpenAlex/Semantic Scholar seed for snowball, a known provider name, and a limit within 1..50. |

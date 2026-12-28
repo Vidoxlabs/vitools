@@ -59,3 +59,16 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = ["lancedb", "lancedb.*", "fastembed", "fastembed.*"]
 ignore_missing_imports = true
+
+# Crucible [sandbox]/[otel] extras (M4): e2b/modal/opentelemetry are
+# imported lazily inside crucible.sandbox / crucible.otel behind find_spec
+# guards and are absent from base installs (the guards raise
+# CRUCIBLE_SANDBOX_NOT_INSTALLED exit 6 / warn-and-continue), so mypy must
+# not require their stubs — same pattern as the ASR/vector backends.
+[[tool.mypy.overrides]]
+module = [
+  "e2b", "e2b.*",
+  "modal", "modal.*",
+  "opentelemetry", "opentelemetry.*",
+]
+ignore_missing_imports = true

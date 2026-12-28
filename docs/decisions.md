@@ -1687,3 +1687,42 @@ M6). Each entry records the decision, the evidence, and a reverse path.
   a temp copy (`probe-vis`): 6 hand-edited files under `site/`,
   `validate --strict --check-drift` 0 errors / 0 warnings, and `site export`
   succeeded with `guides=3 visuals=20 source_files=0`.
+
+## 2026-12-28 (Visceral WO-V0 foundation, branch `feat/visceral`)
+
+New tool `packages/visceral` (`vitools-visceral` v0.1.0): zero-daemon
+multi-harness subagent swarm orchestrator on stdlib sqlite3. WO-V0 landed the
+scaffold (via `vitools new visceral --with-mcp --with-cli`, conformed to spec),
+manifests (`launch_strategy="uvx-git"`, `git_ref="visceral-v0.1.0"`, all 8
+adapter targets, 8 MCP tool names, both skill claims with strict-clean
+placeholder SKILL.md files pending WO-V2), MIT LICENSE, 512x512 PNG logos,
+`paths.py` (worktree common-root resolution via `.git` file -> `commondir`;
+NFKC+casefold `validate_rel_pattern` mirroring yt-md), and `db.py`/`leases.py`
+(WAL + synchronous=NORMAL + foreign_keys=ON + busy_timeout=5000 + explicit
+BEGIN IMMEDIATE; tables runs/recon_findings/tasks/plan_critiques/leases/
+verifications/events/learnings + learnings_fts FTS5; segment-aware
+`patterns_overlap`; atomic expired-lease reaping; `.visceral/.gitignore`
+ignoring only `state.db*`). Concurrency proven with the 8-worker barrier race
+(4 overlapping `src/auth/**` contenders -> 1 winner; 4 disjoint -> 4 winners;
+expired lease reaped; zero SQLITE_BUSY). 76 package tests, all shown failing
+first. Reverse: delete `packages/visceral`, `skills/visceral*`, the catalog
+entry, and regenerate (`vitools sync`).
+
+### WO-V0 integration fix: fresh-connect pragma-order flake (orchestrator)
+
+- **Found:** `test_concurrent_fresh_connect_initializes_schema` flaked
+  (~1 in 5 runs) on the integrated state with
+  `OperationalError('database is locked')` — 8 threads connecting to a fresh
+  DB concurrently.
+- **Root cause:** `connect_at` set `PRAGMA busy_timeout = 5000` AFTER
+  `PRAGMA journal_mode = WAL`; the WAL switch on a fresh database briefly
+  takes an exclusive lock, so concurrent first-connects ran it with the
+  default zero busy timeout and failed instantly.
+- **Fix:** set `busy_timeout` first (new `BUSY_TIMEOUT_MS` constant), plus a
+  bounded retry (5 attempts, 25 ms linear backoff) around the idempotent
+  pragma+schema sequence for residual lock errors a busy timeout cannot wait
+  out. Added strengthening test
+  `test_concurrent_fresh_connect_race_is_deterministic` (repeats the race
+  15x; existing tests untouched). Verified: 0 failures in 30 consecutive
+  concurrency-suite runs (~570 race executions) vs ~1/5 pre-fix.
+- **Reverse:** restore the old pragma order (reintroduces the flake).

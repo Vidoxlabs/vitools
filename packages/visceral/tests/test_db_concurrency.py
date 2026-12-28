@@ -205,3 +205,38 @@ def test_concurrent_fresh_connect_initializes_schema(tmp_path: Path) -> None:
         assert row is not None and row[0] >= 9
     finally:
         conn.close()
+
+
+def test_concurrent_fresh_connect_race_is_deterministic(tmp_path: Path) -> None:
+    """Repeat the fresh-connect race 15x: regression guard for the
+    busy_timeout-after-journal_mode pragma-order flake (a concurrent
+    first-connect used to fail intermittently with 'database is locked'
+    because the WAL switch ran with the default zero busy timeout)."""
+    for iteration in range(15):
+        root = tmp_path / f"repo-{iteration}"
+        barrier = threading.Barrier(8)
+        errors: list[Exception] = []
+        lock = threading.Lock()
+
+        def runner(
+            index: int,
+            barrier: threading.Barrier = barrier,
+            root: Path = root,
+            lock: threading.Lock = lock,
+            errors: list[Exception] = errors,
+        ) -> None:
+            try:
+                barrier.wait(timeout=60)
+                conn = db.connect(root)
+                conn.close()
+            except Exception as exc:  # captured; asserted below
+                with lock:
+                    errors.append(exc)
+
+        threads = [threading.Thread(target=runner, args=(i,)) for i in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=120)
+        assert all(not thread.is_alive() for thread in threads), "a worker thread hung"
+        _assert_no_busy(errors)

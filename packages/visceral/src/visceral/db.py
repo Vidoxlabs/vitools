@@ -75,6 +75,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import tempfile
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
@@ -91,6 +92,14 @@ GITIGNORE_FILENAME = ".gitignore"
 
 #: Current schema version, stored in ``PRAGMA user_version``.
 SCHEMA_VERSION = 1
+
+#: ``busy_timeout`` pragma value in milliseconds (owner contract: 5000).
+BUSY_TIMEOUT_MS = 5000
+
+#: Bounded retry for residual "database is locked" errors during connect
+#: (WAL-switch contention that even a busy timeout cannot wait out).
+_CONNECT_LOCK_RETRY_ATTEMPTS = 5
+_CONNECT_LOCK_RETRY_DELAY_SECONDS = 0.025
 
 #: Ignore rules for the state directory: database files only.
 GITIGNORE_CONTENT = "# Visceral local coordination state: database files only.\nstate.db*\n"
@@ -264,16 +273,33 @@ def connect_at(db_path: Path) -> sqlite3.Connection:
     foreign_keys=ON, busy_timeout=5000, autocommit + explicit
     transactions) and the schema when the database is fresh. Parent
     directories are created. The caller owns the returned connection.
+
+    ``busy_timeout`` is set BEFORE ``journal_mode=WAL``: switching a fresh
+    database into WAL briefly takes an exclusive lock, and with the default
+    zero timeout a concurrent first-connect fails instantly with
+    ``database is locked`` (observed as a flake in
+    ``test_concurrent_fresh_connect_initializes_schema``). A bounded retry
+    covers residual lock errors that even a busy timeout cannot wait out
+    (e.g. WAL-switch contention across processes); every retried step is
+    idempotent (``IF NOT EXISTS`` DDL + ``user_version`` re-check).
     """
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path, isolation_level=None)
     conn.row_factory = sqlite3.Row
     try:
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = NORMAL")
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA busy_timeout = 5000")
-        _apply_schema(conn)
+        for attempt in range(_CONNECT_LOCK_RETRY_ATTEMPTS):
+            try:
+                conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+                conn.execute("PRAGMA journal_mode = WAL")
+                conn.execute("PRAGMA synchronous = NORMAL")
+                conn.execute("PRAGMA foreign_keys = ON")
+                _apply_schema(conn)
+                break
+            except sqlite3.OperationalError as exc:
+                last_attempt = attempt == _CONNECT_LOCK_RETRY_ATTEMPTS - 1
+                if last_attempt or "locked" not in str(exc).lower():
+                    raise
+                time.sleep(_CONNECT_LOCK_RETRY_DELAY_SECONDS * (attempt + 1))
     except BaseException:
         conn.close()
         raise

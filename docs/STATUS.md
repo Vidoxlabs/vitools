@@ -1,6 +1,6 @@
 # ViTools build status
 
-Last updated: 2026-12-28 (Crucible M6 Option 3 visuals + site guide + full DoD evidence on branch `crucible/m6`; M5b stale-docstring audit + explicit-init-only session creation on `crucible/m5b`; M5 full CLI + real session/claim MCP tools + four canonical skills on `crucible/m5`; M4 sandboxed trial runner + otel tracing + Hake-gain evaluator on `crucible/m4`; M3 A-RAG corpus + [vectors] guard on `crucible/m3`; M2 retrieval/enrichment on `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
+Last updated: 2026-12-28 (Part A1 public site-export readiness on branch `feat/site-export-a`; Crucible M6 Option 3 visuals + site guide + full DoD evidence on branch `crucible/m6`; M5b stale-docstring audit + explicit-init-only session creation on `crucible/m5b`; M5 full CLI + real session/claim MCP tools + four canonical skills on `crucible/m5`; M4 sandboxed trial runner + otel tracing + Hake-gain evaluator on `crucible/m4`; M3 A-RAG corpus + [vectors] guard on `crucible/m3`; M2 retrieval/enrichment on `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
 Current branch: `crucible/m6` (M6 worktree on top of M5b head `c1506c3`; other milestone work lands on worktree branches merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
@@ -725,3 +725,63 @@ strict both packages (34 files), 526 tests, `validate --strict
 docs/decisions.md (2026-12-27 R2-M6 entry). Commits are local on
 `r2/m6-review`; the orchestrator merges, pushes, and observes CI per the
 round-2 done-rule.
+
+## Part A1: public site-export readiness (branch `feat/site-export-a`, 2026-12-28)
+
+Public-release prep part A1 on top of the `feat/crucible` integration head
+`7030c0b`; commits are local on `feat/site-export-a` (orchestrator
+integrates; nothing pushed, tagged, or merged). Three orchestrator-verified
+findings fixed:
+
+- **Finding 1 (public export failed):** `docs/decisions.md` (224,588 bytes)
+  exceeded `max_file_bytes` (200,000) in the public allow-list, so
+  `vitools site export --visibility public` exited 1. Fixed by excluding
+  `docs/decisions.md` in `site/export.toml` (mirrors the `docs/STATUS.md`
+  precedent; internal engineering log, not site content), with a repo-config
+  regression test and an excluded-oversized-file mechanism test.
+- **Finding 2 (guide copy bar):** scrubbed all 23 em-dashes (U+2014) from
+  `site/guides/{vitools,yt-md,crucible}.md` with plain punctuation
+  (colons, commas, semicolons, parentheses; `None` table cells), preserving
+  meaning; zero banned cliches and zero private patterns (verified).
+  Enforcement wired into guide loading in `site_export.py`
+  (`_check_guide_copy_bar`): export now fails closed on em-dashes and banned
+  marketing cliches in any guide, in both visibilities. Tests written first
+  and observed red: a fixture plant test (tool + overview guides) and a
+  repo-level scan of the real guides (em-dashes, cliches, emails, home
+  paths, secret patterns). Two verbatim crucible output quotes had one
+  em-dash each normalized to a semicolon, with framing notes saying so; the
+  live strings (`packages/crucible/src/crucible/doctor.py`, `errors.py`)
+  still contain em-dashes, an optional follow-up so the quotes can be
+  restored verbatim.
+- **Finding 3 (CI):** added `.github/workflows/site-export.yml` (push to
+  `main` on catalog/packages/bundles/skills/site paths + published
+  releases): aggregate gate, deterministic double public export with zero
+  diff, `vitools-site-bundle` artifact (index.json, guides/, visuals/,
+  checksums.json only), and an optional `vitools-site-export`
+  repository_dispatch to `Vidoxlabs/vioxniv.com` gated on
+  `secrets.VIOXNIV_SITE_DISPATCH_TOKEN != ''` (skipped, never fails, when
+  unset). All actions pinned to the same full-length SHAs as `ci.yml`;
+  `permissions: contents: read`. One deliberate addition: an explicit
+  `uv sync --all-packages` step before `vitools check` (the check runs
+  mypy/pytest/smoke over every workspace package; the virtual root env
+  alone only carries vitools-core).
+
+Gate evidence on the final commit (local, macOS arm64): `uv lock --check` +
+`uv sync --all-packages` exit 0; ruff check + format clean (246 files);
+mypy strict clean (23 files vitools-core-only; 71 files with the CI-shape
+invocation); **1372 tests passed** (vitools-core + yt-md + visceral +
+crucible); `vitools sync` twice, second run 0 written (103 unchanged);
+`validate --strict --check-drift` 0 errors / 0 warnings; `vitools check`
+7/7 PASS (smoke 6 passed, 1 skipped); **double public export zero-diff**:
+156 files per export (guides=3, visuals=20, source_files=131), identical
+trees, checksums.json covers all 155 other files, exported guides
+em-dash-free; `scripts/release.py --dry-run --verify-install` (no arg)
+rehearsed all three tools (crucible, visceral, yt-md) with clean-venv
+install + MCP handshake proofs, exit 0 (`dist/` cleaned up). Public export
+contents: index.json, checksums.json, guides/ (crucible.md, vitools.md,
+yt-md.md; visceral still opted out via `[tools.visceral]`, expected at this
+stage), visuals/ (20 files), files/ (131 allow-listed sources;
+`docs/decisions.md` and `docs/STATUS.md` absent). NOT VERIFIED: any CI run
+(Actions still account-blocked) and the workflow's dispatch step (secret
+unset locally). Full decision record with reverse paths: docs/decisions.md
+"2026-12-28 (Part A1: public site-export readiness)".

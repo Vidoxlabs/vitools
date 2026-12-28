@@ -3188,3 +3188,83 @@ evidence chain. No package behavior changes.
 - Reverse: close PR #7, delete `feat/crucible`, and revert the
   integration merge; per-milestone reverse paths are in the M1–M6
   entries above.
+
+## 2026-12-28 (Part A1: public site-export readiness)
+
+Work on branch `feat/site-export-a` (from the `feat/crucible` integration
+head `7030c0b`); commits local only, orchestrator integrates. Each decision
+below carries a one-line reverse path.
+
+- **Finding 1 fix: exclude `docs/decisions.md` in `site/export.toml` rather
+  than raising `max_file_bytes`.** The internal engineering log (224,588
+  bytes) exceeded the 200,000-byte public allow-list cap and made
+  `vitools site export --visibility public` exit 1; it is not site content,
+  so the `docs/STATUS.md` exclusion precedent applies. Regressions guarded
+  by `test_real_export_config_excludes_internal_engineering_logs` (repo
+  config) and `test_excluded_oversized_file_skipped_in_public_mode`
+  (mechanism). Reverse: delete the `"docs/decisions.md"` exclude line (the
+  public export fails closed again while the file exceeds the cap).
+- **Finding 2 enforcement: wired into guide loading in `site_export.py`
+  (`_check_guide_copy_bar`, called from `_load_guide`) instead of a
+  dedicated test file.** `vitools site export` now fails closed on em-dashes
+  and banned cliches in any guide, in BOTH visibilities (guides are site
+  content in private mode too); secrets, emails, and home-folder paths were
+  already refused over all exported bytes by `_scan_text`. Tests written
+  first and observed red: `test_guide_em_dash_and_cliche_fail_export`
+  (fixture plants in tool + overview guides) and
+  `test_real_guides_meet_public_copy_bar` (repo-level scan of the real
+  guides for em-dashes, cliches, emails, home paths, secret patterns).
+  Reverse: remove the `_check_guide_copy_bar` call, the `EM_DASH` /
+  `BANNED_CLICHE_RE` constants, and the two tests.
+- **Cliche matching is case-insensitive whole-word with inflection stems**
+  (`empower\w*`, `leverage\w*`, `unlock\w*`; exact for seamless, robust,
+  cutting-edge, revolutionary, synergistic) so inflected forms cannot slip
+  through. Reverse: narrow `BANNED_CLICHE_RE` to exact words.
+- **Guide scrub: all 23 em-dashes replaced with plain punctuation**
+  (colons after bold step labels, commas/semicolons in prose, parentheses
+  for asides; the four "Pinned version" table cells in `vitools.md` became
+  `None` because `clients.toml` pins only the four tested clients).
+  Meaning preserved; no other rewriting. Two verbatim crucible output
+  quotes (doctor warning, `CRUCIBLE_SESSION_INVALID` remediation) had one
+  em-dash each normalized to a semicolon, and their framing notes now say
+  so; the live source strings (`packages/crucible/src/crucible/doctor.py`
+  and `errors.py`) still contain em-dashes, so restoring verbatim quotes
+  needs a small source scrub first (optional follow-up, owner/orchestrator
+  call since it changes user-facing tool output). Reverse: restore the
+  em-dashes in the guides (and drop the two framing notes) once the source
+  strings are scrubbed.
+- **Finding 3: `.github/workflows/site-export.yml` added with the exact
+  action pins reused from `ci.yml`** (checkout v7.0.1, setup-uv v10.4.2,
+  setup-python v7.1.0, upload-artifact v7.0.2, all full-length SHAs),
+  workflow-level `permissions: contents: read`, triggers on push to `main`
+  (paths: catalog.toml, packages/**, bundles/**, skills/**, site/**) and
+  release published. The job runs `vitools check`, a deterministic double
+  public export with `diff -r` (zero diff required), uploads
+  `vitools-site-bundle` containing exactly index.json, guides/, visuals/,
+  checksums.json (`if-no-files-found: error`; `files/` deliberately not
+  uploaded), then an OPTIONAL repository_dispatch (`vitools-site-export`
+  to `Vidoxlabs/vioxniv.com`, client_payload carries run id + artifact
+  name) gated on `secrets.VIOXNIV_SITE_DISPATCH_TOKEN != ''` so the step is
+  skipped, never failed, when the secret is unset. Reverse: delete the
+  workflow file.
+- **Deviation from the literal Finding-3 step list: an explicit
+  `uv sync --all-packages` step was added before `uv run vitools check`.**
+  `vitools check` runs mypy, pytest, and smoke over EVERY workspace
+  package, but the virtual root environment alone installs only
+  vitools-core, so without the sync the check would fail on missing
+  packages in a fresh runner (mirrors the `ci.yml` verify job). Reverse:
+  delete the "Sync workspace" step (and expect `vitools check` to fail on a
+  fresh runner).
+- **Gate evidence (local, macOS arm64, final commit):** lock check + sync
+  exit 0; ruff check/format clean (246 files); mypy strict clean (23 files
+  vitools-core-only, 71 files CI-shape); 1372 tests passed across
+  vitools-core + yt-md + visceral + crucible; `vitools sync` twice with the
+  second run writing 0 files (103 unchanged); `validate --strict
+  --check-drift` 0 errors / 0 warnings; `vitools check` 7/7 PASS; double
+  public export zero-diff at 156 files per export (guides=3, visuals=20,
+  source_files=131; visceral still opted out via `[tools.visceral]`,
+  expected at this stage); no-arg `scripts/release.py --dry-run
+  --verify-install` rehearsed all three tools with clean-venv install and
+  MCP handshake proofs. NOT VERIFIED: any CI run (Actions account-blocked)
+  and the dispatch step (secret unset locally). Reverse: n/a (evidence
+  record).

@@ -2092,3 +2092,110 @@ fixed behavior and `uv run vitools sync` re-vendored the generated copies.
   alone again (the regression tests then fail).
 - **docs/STATUS.md not updated** (visceral workstream precedent: decisions
   only). Reverse: add a section if the owner wants it.
+
+## 2026-12-28 (Visceral WO-V3: final monorepo wiring, branch `wo/v3`)
+
+WO-V3 is the last work order for `packages/visceral`: it wires the already-
+merged tool (WO-V0/V1a/V1b), both skills (WO-V2), and the two correctness fixes
+(WO-V2b) into the monorepo's type-check, CI, and release rehearsal. **Owner
+decision: LOCAL-ONLY round — no push, no tag, no PR, and CI will NOT run this
+round.** Every gate below is a local gate; the round-2 done-rule (CI green on
+three OSes) is deliberately not applied. All work was done in the assigned
+worktree on branch `wo/v3` (cut from `feat/visceral` at `c60fe53`); the other
+checkouts were not touched.
+
+- **mypy strict override extended to visceral (root `pyproject.toml`).** Added
+  `"visceral"` and `"visceral.*"` to the existing strict
+  `[[tool.mypy.overrides]]` module list (same block as `vitools_core`/`yt_md`),
+  so `packages/visceral/src` is now type-checked strictly both by the CI mypy
+  step and by `vitools check` (which mypy-runs every `packages/*/src`).
+  Verified: the exact CI command shape `uv run mypy packages/vitools-core/src
+  packages/yt-md/src packages/visceral/src scripts/release.py
+  scripts/verify_release_tag.py scripts/ci_verify.py` -> "Success: no issues
+  found in 51 source files". Reverse: drop the two module entries (visceral
+  reverts to non-strict type-checking).
+- **ci.yml verify job wired for visceral.** (a) mypy step: added
+  `packages/visceral/src`; (b) pytest step: changed to the combined
+  `uv run pytest packages/vitools-core packages/yt-md packages/visceral` (the
+  earlier basename collision was already fixed in WO-V1a by renaming
+  `test_errors.py` -> `test_visceral_errors.py`, so the combined run passes
+  locally: 817 passed). Reverse: remove `packages/visceral/src` from the mypy
+  step and `packages/visceral` from the pytest step.
+- **Multi-tool release dry-run — approach (i) chosen: extend `release.py`.**
+  The owner reported the no-arg dry-run derived its synthetic tag from only the
+  FIRST tool manifest (`tools[0]`), so with two tools present only one was
+  rehearsed. Chosen fix: replace `resolve_tag` with `resolve_targets` — with no
+  tag in `--dry-run` mode the full pipeline now runs ONCE PER tool manifest
+  (every tool, sorted by slug), each writing into its own `<out-dir>/<tool>/`
+  subdirectory so per-tool artifacts never collide; an explicit tag or the
+  tag-event environment still resolves to a single flat target. Approach (i)
+  over the ci.yml-loop alternative (ii) because the repo principle is that
+  `scripts/release.py` is the SINGLE home of the release pipeline — keeping the
+  per-tool iteration inside the tested script (rather than in YAML/inline
+  python) keeps the derivation logic (which manifests exist, their versions) in
+  one unit-tested place, and leaves the ci.yml `release-dry-run` step command
+  unchanged (`--out-dir dist`; the upload step's `path: dist/` already captures
+  the per-tool subdirs recursively). Tests were written FIRST and observed
+  failing before the implementation (key failing line: `AssertionError: second
+  tool's tag is derived too (not just tools[0])` / `assert 'beta-tool-v0.2.0'
+  in "no tag given; derived synthetic tag 'alpha-tool-v0.1.0' ..."`); 4 new
+  tests added (31 total in test_release_script.py). The two tests that called
+  the removed `resolve_tag` were updated to `resolve_targets` with the same
+  assertions (env supplies the tag; argv wins over env) — a refactor
+  adaptation, no coverage removed. Reverse: restore `resolve_tag`'s tools[0]
+  derivation (the new multi-tool tests then fail).
+- **`release.yml` (real tag workflow) needs NO change — confirmed.** It
+  triggers on `*-v*` tags and passes `"${{ github.ref_name }}"` as the explicit
+  positional tag, so `resolve_targets` returns a single flat target and real
+  mode is byte-for-byte unaffected by the multi-tool dry-run change; per-tool
+  tags (`visceral-v0.1.0`, `yt-md-v0.1.0`) already work via `github.ref_name`.
+  Both workflow files parse as valid YAML (pyyaml `safe_load`). Reverse: n/a
+  (no change made).
+- **Smoke mechanism / evidence.** `vitools smoke` launches a tool via
+  `default_command_builder` = `uv run --package <package> <binary>` — i.e. the
+  local WORKSPACE package, NOT `uvx-git` (the manifest's `launch_strategy =
+  "uvx-git"` is only used by the generated client configs, never by local
+  smoke). That is why `yt-md` smoke passes before its git tag exists and why
+  `visceral` smoke passes pre-tag too; no git tag is needed locally.
+  Evidence: `uv run vitools smoke visceral` -> `PASS visceral cli: --help and
+  --version exited 0` / `PASS visceral mcp: handshake ok; 8 tool(s) match the
+  manifest` / `smoke: OK` (exit 0). Reverse: n/a (existing mechanism, unchanged).
+- **Release dry-run evidence (both tools, local uv cache, no network).**
+  Explicit tag `visceral-v0.1.0` (exit 0): tag verified
+  (`tool=visceral package=vitools-visceral version=0.1.0`); wheel
+  `vitools_visceral-0.1.0-py3-none-any.whl` 61,741 bytes; SBOM
+  `visceral.sbom.cdx.json` 182,471 bytes / 30 components; SHA256SUMS written and
+  independently verified (`shasum -a 256 -c` -> OK); clean-venv
+  `visceral --version` -> `visceral 0.1.0` (exit 0); `visceral-mcp` handshake ok
+  (initialize -> tools/list: the 8 tools). Regression explicit tag
+  `yt-md-v0.1.0` (exit 0): wheel `vitools_yt_md-0.1.0-py3-none-any.whl` 36,860
+  bytes; SBOM 371,502 bytes / 44 components; `yt-md --version` -> `yt-md 0.1.0`;
+  `yt-md-mcp` handshake ok (3 tools); digests verified. The CI no-arg/derived
+  mode run locally (exit 0) now covers BOTH tools, deriving `visceral-v0.1.0`
+  and `yt-md-v0.1.0` into per-tool `dist/visceral/` and `dist/yt-md/` dirs.
+  Refusal spot-check: `visceral-v9.9.9` exits 1 with `error: version mismatch:
+  tag 'visceral-v9.9.9' says 9.9.9 but the visceral manifest declares 0.1.0`.
+  Reverse: n/a (evidence, not a code change).
+- **Full local gate green (WO-V3).** `uv lock --check` + `uv sync
+  --all-packages` exit 0; `ruff check .` + `ruff format --check .` clean;
+  mypy (CI shape) 51 files clean; combined pytest 817 passed (320 vitools-core +
+  229 yt-md + 268 visceral); `vitools sync` x2 idempotent (0 written, 78
+  unchanged); `validate --strict --check-drift` 0 errors / 0 warnings;
+  `vitools check` 7/7 (smoke --all 4 passed, 1 skipped); the two visceral
+  concurrency suites ran 10x in a loop, 8 passed every run. Reverse: n/a.
+- **CI NOT run (owner decision: local-only round).** No push, no tag, no PR was
+  performed; the CI workflow (including the updated mypy/pytest steps and the
+  multi-tool release-dry-run job) has NOT been executed on real runners. This
+  is the honest status: all evidence is local. Reverse: the orchestrator pushes
+  `wo/v3` and observes CI green on all three OSes.
+- **Deferred.** (1) Real-mode `gh release create` end-to-end (no tag exists and
+  creating one is forbidden this round) — unchanged from R2-M4. (2) The CI
+  `release-dry-run` job on real runners with the new per-tool out-dirs (the
+  upload step's `path: dist/` is expected to capture the subdirs recursively,
+  but this is unverified on CI). (3) `vitools clients` (network) was not run
+  per the work-order scope. Reverse: run each when its precondition is met.
+- **docs/STATUS.md updated** (this round overrides the earlier visceral
+  "decisions only" precedent per the WO-V3 work order): added a "Visceral tool"
+  section with the WO-V0..WO-V3 milestone table, per-milestone local-gate-green
+  / CI-not-run state, the tool summary, and the test count. Reverse: remove the
+  section.

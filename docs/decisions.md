@@ -1914,3 +1914,96 @@ M6). Each entry records the decision, the evidence, and a reverse path.
   weakened — the expected command is still exact, now including its quoting.
   Reverse: revert the test line to the raw-path form (reintroduces the
   Windows-only failure).
+
+## 2026-12-27 (Round 3 M4: yt-md index RRT generator, branch `fp/m4`)
+
+`yt-md index <source>` generates the Research Reference Table (RRT) offline
+from a manifest plus the notes on disk. Decisions, each with its reverse path:
+
+- **Shared manifest parsing.** The index reuses `batch.load_manifest`
+  (text/JSON/CSV, optional ref_id/title/url/video_id/date_added) and
+  `batch.BatchState` verbatim — one implementation, one error behavior; a spy
+  test (`test_index_shares_batch_manifest_parser`) pins the call. Reverse:
+  give the index its own parser (duplicates M2 logic — rejected).
+- **Shared error codes, no new taxonomy entries.** Malformed manifest rows,
+  empty manifests, and corrupt batch state files raise the M2
+  `YT_BATCH_MANIFEST_INVALID` (exit 2) naming the row/file; output-target
+  problems (traversal, outside the workspace, unwritable target,
+  unknown/uninferrable format) raise `YT_OUTPUT_PATH_UNSAFE` (exit 2) with
+  index-specific remediation text via `YtMdError.of`'s remediation override.
+  No new codes, so `tests/test_errors.py` and
+  `vitools-core/tests/test_site_export.py` needed no expectation updates.
+  Reverse: add a dedicated `YT_INDEX_OUTPUT_*` code and update both
+  restated-table tests.
+- **Status precedence.** A joinable note on disk → `Transcript Ready`; else
+  the batch state records `ip_blocked` → `IP Blocked`; else → `Pending` (a
+  `done` state whose note file is missing and a `failed` state both yield
+  `Pending`). Reverse: reorder the three branches in `_build_rows`.
+- **Ref-ID assignment.** The manifest `ref_id` wins; otherwise the row's
+  1-based MANIFEST POSITION formatted `RRT-001`… (position-based, not a
+  counter over unlabeled rows) — the ID always matches the row number in the
+  table and a given manifest always yields the same IDs. Reverse: switch to
+  a counter incremented only for rows without a ref_id.
+- **Join key = frontmatter `video_id`** (read with `formatter.split_note`,
+  the same reader the pipeline cache uses), NOT the filename; notes with
+  unreadable frontmatter, no valid `video_id`, or a duplicate `video_id`
+  (first in sorted filename order wins) are warned to stderr and skipped.
+  Reverse: join on the `<video_id>-` filename prefix instead.
+- **Relative-link base.** Transcript links are POSIX-separator paths relative
+  to the generated output file's directory (`--output`), or to the current
+  working directory on stdout, so the folder stays portable when moved or
+  zipped. Reverse: emit absolute paths or output-dir-relative links.
+- **Orphan notes** (frontmatter `video_id` not in the manifest) are listed to
+  stderr as a warning and EXCLUDED — the manifest stays the source of truth;
+  duplicate manifest rows are likewise kept (every row appears in manifest
+  order). Reverse: append orphan rows to the table / deduplicate rows.
+- **CLI-only in M4** — no MCP tool exposes the index (the MCP contract test
+  still asserts exactly `yt_transcribe`/`yt_metadata`/`yt_doctor`). Reverse:
+  add a `yt_index` tool in mcp_server.py plus contract-test updates.
+- **Output-format selection.** `--format` wins; else inferred from the
+  `--output` extension (`.html`/`.htm`, `.md`/`.markdown`, `.csv`); stdout
+  without `--format` defaults to HTML; an unrecognized extension without
+  `--format` is a clean exit-2 error (never a silent wrong format). Reverse:
+  default unknown extensions to HTML.
+- **Output destination.** `--output` writes atomically (temp file +
+  `os.replace`, correction 24) and stdout stays clean; omitting `--output`
+  writes the table to stdout. The output path's PARENT directory goes through
+  `pipeline.resolve_output_dir` (the same containment rules as
+  `--output-dir`). Reverse: write directly / always require `--output`.
+- **CSV carries six columns** (Ref ID, Title, Video URL, Transcript File
+  Link, Status, Date Added) because CSV has no hyperlinks — title and URL are
+  separate plain values; HTML/Markdown use the five RRT columns with
+  hyperlinked titles. Reverse: merge title+URL into one CSV cell.
+- **Deterministic output** (no generation timestamp in the subtitle) so the
+  RRT diffs cleanly in version control. Reverse: add a timestamp.
+- **Date/title precedence.** Date Added: manifest `date_added` → note
+  `extracted_at_utc` date → note `upload_date` → empty. Title: manifest
+  `title` → note frontmatter `title` → video ID. Reverse: reorder either
+  chain in `_build_rows`.
+- **Read-only against the notes dir.** The index never creates the output
+  dir, never writes notes, and never touches the batch state file (unlike
+  `yt-md batch`). Reverse: mkdir the output dir like batch does.
+- **Href safety.** Video links always use `urls.canonical_url(video_id)`
+  built from the validated ID — manifest/note URLs are never emitted as
+  hrefs, so `javascript:`/non-http(s) hrefs are impossible; all untrusted
+  text is HTML-escaped (`quote=True`) in HTML, pipe-escaped in Markdown
+  tables, and CSV-quoted. Hostile-title and hostile-frontmatter regression
+  tests pin this. Reverse: emit the manifest/note URL directly
+  (reintroduces the injection risk).
+- **Windows-CI lesson (from the M2 fix) applied.** No test asserts raw
+  absolute-path substrings in emitted text; links are compared as
+  POSIX-relative strings built from `Path.name`, warnings name files by
+  `Path.name` only, and the unwritable-output test forces the OSError with a
+  directory-as-target (deterministic on every OS) instead of permission
+  bits. Reverse: reintroduce raw-path assertions (Windows-only failures).
+- **Intentional test update (an addition, not a weakening):**
+  `tests/test_lazy_imports.py` LAZY_IMPORTS_SCRIPT gains
+  `import yt_md.index` — the new module stays stdlib-only at module level per
+  correction 16 (pipeline/formatter imports are lazy inside functions).
+  Reverse: drop the import line.
+- **Verification is offline only**: zero network calls, proven by a
+  booby-trapped socket/urllib test plus the fully local data flow. 52 new
+  tests (701 total vs 649 baseline), each shown failing before the
+  implementation (collection error `ModuleNotFoundError: No module named
+  'yt_md.index'`; lazy-imports subprocess `assert 1 == 0`). NOT verified
+  here: nothing live — the command is offline by construction.

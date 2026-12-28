@@ -1,8 +1,31 @@
 # ViTools build status
 
-Last updated: 2026-12-28 (Visceral WO-V3c; CI green on draft PR #6; Round 2 M6 status below unchanged)
+Last updated: 2026-12-28 (Crucible M1 foundation on branch `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
 Current branch: `build/foundation` (round-1 head `9d17246` at round-2 start; round-2 milestone work lands on worktree branches such as `r2/m1-findings`, merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
+
+## Crucible tool (M1 foundation, branch `crucible/m1`)
+
+`packages/crucible` — **Crucible**: a zero-daemon deep-research blackboard,
+multi-provider evidence retrieval/citation engine, local A-RAG corpus, and
+sandboxed technique trial runner. M1 lands the foundation: fail-closed path
+containment (NFKC+casefold blocked folders), the untrusted-external-content
+boundary markers, the visceral-hardened WAL sqlite3 contract reimplemented
+standalone (9 tables incl. the claim ledger, FIFO gaps, read_chunks Context
+Tracker, trials, and RE-TRAC `compressions`), atomic claim logging with the
+deterministic Psi conflict scorer, the read-only citation audit, the visceral
+handoff manifest writer, a real offline NON-MUTATING doctor, and CI-green
+CLI/MCP stubs (8 tools exactly; 7 milestone-gated bodies raise
+CRUCIBLE_NOT_IMPLEMENTED exit 3 until M2-M4). Four placeholder skills
+(`crucible`, `crucible-orchestrator`, `crucible-worker`, `crucible-trial`;
+M5 authors real content). CI wiring (mypy override + ci.yml mypy/pytest
+steps) landed in M1 ahead of the M5 plan so per-milestone CI covers crucible.
+Test count: **146** crucible tests. Measured install sizes (du -sk deltas in
+fresh uv venvs, macOS arm64): base 29.4 MiB, +vectors 462.9 MiB, +sandbox
+22.7 MiB, +otel 7.4 MiB. Local gate green; NOT pushed (orchestrator
+integrates and pushes `feat/crucible`). See docs/decisions.md
+"2026-12-28 (Crucible M1)" for every decision + reverse path.
+
 
 ## Visceral tool (WO-V0..WO-V3c, branch `feat/visceral` — draft PR #6)
 

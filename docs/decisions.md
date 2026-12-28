@@ -2267,3 +2267,93 @@ state — before the implementation). Commits: tests `e39e962`, fix `075ce64`.
   (atomic claim in one BEGIN IMMEDIATE transaction); reply posted to comment
   5069863706. No further bot findings after this head.
 - Real-mode release, tagging, merging: not performed (owner decisions).
+
+## 2026-12-28 (Crucible M1: foundation, branch `crucible/m1`)
+
+- **Dependency bounds chosen (all spec ranges resolve unmodified).**
+  Runtime: `mcp>=2.2.0,<3.0.0` (resolves 2.4.1), `pydantic>=2.9.0,<3.0.0`
+  (2.14.4), `pyyaml>=6.0.2,<7.0.0` (6.0.5), `httpx>=0.27.0,<1.0.0` (0.29.0).
+  Extras: `vectors` = `lancedb>=0.14.0,<1.0.0` (0.42.1) +
+  `fastembed>=0.4.0,<1.0.0` (0.10.0, ONNX-based, NO torch); `sandbox` =
+  `e2b>=1.0.0,<2.0.0` (1.11.1) + `modal>=0.64.0,<1.0.0` (0.77.0);
+  `otel` = `opentelemetry-api/sdk/exporter-otlp-proto-http>=1.30.0,<2.0.0`
+  (1.46.2). `uv lock` resolved every bound as specified — no adjustment
+  was needed. Zero `[tool.uv.sources]` workspace entries (standalone
+  isolation). Reverse: widen/narrow bounds in packages/crucible/pyproject.toml
+  and re-run `uv lock`.
+- **Extras measured sizes (method: fresh `uv venv --python 3.12` temp venvs,
+  `uv pip install ./packages/crucible[_extra]`, `du -sk` on the venv dir,
+  macOS arm64, 2026-12-28).** Empty venv 60 KiB; base install 30,116 KiB ->
+  **base delta 29.4 MiB** (under the ~65 MiB target); +`[vectors]` venv
+  504,084 KiB -> **vectors delta 462.9 MiB** (lancedb/pyarrow/ONNX runtime
+  dominate); +`[sandbox]` 53,356 KiB -> **sandbox delta 22.7 MiB**; +`[otel]`
+  37,668 KiB -> **otel delta 7.4 MiB**. Deltas are vs the fresh base venv
+  (same method as yt-md's asr measurement). These numbers are recorded in
+  `vitool.toml` `runtime.extras.*.approximate_installed_size_mb`. Reverse:
+  re-measure after dependency changes and update the manifest.
+- **Extras carry NO permissions fields (spec premise corrected).** The
+  mission assumed visceral had extended the schema's ExtraSpec with
+  `permissions.network_outbound/secrets_optional/env_optional`; in this repo
+  state `schemas/vitool.schema.json` ExtraSpec has
+  `additionalProperties: false` with only `name`/`purpose`/
+  `approximate_installed_size_mb`, and visceral declares no extras at all.
+  Adding the fields would fail schema validation, so all network/secret/env
+  declarations live in the top-level `[permissions]` (provider hosts in
+  `network_outbound`; the 11 secret env-var NAMES in `secrets_optional`;
+  `CRUCIBLE_ROOT`/`CRUCIBLE_SEARXNG_URL`/`OTEL_EXPORTER_OTLP_ENDPOINT` in
+  `env_optional`). If extras-level permissions are wanted later, extend
+  `schemas/vitool.schema.json` first (authored file; `vitools sync`
+  refreshes the bundled copies). Reverse: move declarations into extras
+  after a schema extension.
+- **Psi conflict-scorer formula (deterministic, owner-chosen weights).**
+  Per stance group g in {supports, refutes} (neutral counted, never scored):
+  `S_g = 0.5*A_g + 0.3*C_g + 0.2*R_g` where A_g = max authority-tier weight
+  in the group (A=1.0, B=0.7, C=0.4, D=0.1, unknown=0.0), C_g =
+  `min(1, distinct_lineage_keys/3)` with lineage key = folded source domain
+  (case/www-insensitive) else `sha256:<content hash>` (same-domain /
+  same-content sources count ONCE — circular repetition discounted), R_g =
+  max per-claim recency `max(0, 1 - age_days/1825)` against a
+  caller-supplied reference instant (missing/unparseable dates = 0.0,
+  future = 1.0). `psi = S_supports - S_refutes` in [-1, 1]; label:
+  `psi >= +0.15` Supported, `psi <= -0.15` Refuted, otherwise Contested —
+  unresolved ties are PRESERVED as Contested, never forced. Implemented in
+  `crucible.claims.score_aspect`; pinned by tests. Reverse: change the
+  constants in `crucible/claims.py` (TIER_WEIGHTS, W_*, thresholds) and
+  update the docstring + tests.
+- **Blocked-folder list (NFKC + casefold on EVERY segment).** `.git`,
+  `.claude`, `.codex`, `.cursor`, `.agents`, `.vibe`, `.opencode`, `.ssh` —
+  mirroring visceral/yt-md; `.crucible` itself is NOT blocked (it is the
+  tool's own session state root). Confusables (U+017F long s, fullwidth
+  forms) fold to blocked names and are refused. Reverse: edit
+  `BLOCKED_FOLDER_NAMES` in `crucible/paths.py`.
+- **Schema choices.** `PRAGMA user_version` + `MIGRATIONS` pattern from the
+  start (SCHEMA_VERSION = 1, empty migrations map — the mechanism exists so
+  M2+ adds entries). RE-TRAC 3-facet compression (conclusions / verified
+  provenance / pruned dead-end queries) is a SEPARATE `compressions` table
+  (not columns on `dag_nodes`) so one node can accumulate multiple
+  compression generations without widening the hot node row. Session state
+  is per-checkout (`.crucible/sessions/<id>/state.db`); unlike visceral
+  there is no commondir resolution — each worktree gets its own state.
+  Report citations use the canonical form `[claim:<id>]` /
+  `[claim:<id>@<locator>]` (unambiguous vs markdown links) for the
+  read-only citation audit. Reverse: add MIGRATIONS entries / move columns.
+- **Stub strategy (CI-green from M1).** `crucible_doctor` is real (offline,
+  NON-MUTATING — it never creates `.crucible/`, the visceral session
+  lesson); the other 7 MCP tools and 7 CLI subcommands are registered with
+  their final compact input models but raise `CRUCIBLE_NOT_IMPLEMENTED`
+  (exit 3) until M2-M4 wire them. Smoke and the release dry-run rehearse
+  initialize -> tools/list with exact 8-tool parity, so CI stays green from
+  the moment the manifest registers crucible. Reverse: wire the bodies in
+  M2-M4 and delete the stubs.
+- **CI wiring moved earlier than M5 (orchestrator decision).** Root
+  `pyproject.toml` `[[tool.mypy.overrides]]` now includes `crucible` /
+  `crucible.*` in the strict module list, and `.github/workflows/ci.yml`
+  adds `packages/crucible/src` to the verify mypy step and `packages/crucible`
+  to the pytest step (YAML parse-checked with pyyaml safe_load), so
+  per-milestone CI is green WITH crucible coverage from M1. M5 re-verifies.
+  Reverse: remove the two ci.yml additions and the mypy override modules.
+- **Doctor non-mutation contract.** `run_doctor` never creates
+  `.crucible/` (or any file) in the probed root: an existing state dir is
+  probed with a immediately-deleted temp file, otherwise only
+  `os.access(root, W_OK)` is tested. First-use creation belongs to
+  `db.connect_session`. Reverse: n/a (safety property).

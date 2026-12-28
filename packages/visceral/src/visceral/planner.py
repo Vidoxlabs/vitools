@@ -91,7 +91,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from visceral import db
 from visceral.errors import VisceralError
@@ -471,12 +471,48 @@ def _write_plan_document(
 # --- persistence ---------------------------------------------------------------
 
 
-def _insert_run(conn: sqlite3.Connection, spec: PlanSpec, now_iso: str, root: Path) -> None:
-    """Insert the runs row (status "planning") with triage metadata."""
+def _insert_run(
+    conn: sqlite3.Connection,
+    spec: PlanSpec,
+    now_iso: str,
+    root: Path,
+    *,
+    existing_run_ok: bool,
+) -> None:
+    """Insert the runs row (status "planning") with triage metadata.
+
+    WO-V1b extension: when a row for ``run_id`` already exists (e.g. created
+    by orchestrator recon with mode "pending"/status "recon"), the default
+    behavior raises a clean ``VISCERAL_PLAN_INVALID`` (no more raw
+    sqlite3.IntegrityError); with ``existing_run_ok=True`` the row is
+    upgraded in place (created_at preserved) and any prior tasks/critiques
+    of the run are replaced (re-plan semantics).
+    """
     meta = {
         "triage": spec.triage.model_dump(mode="json"),
         "plan_file": _plan_file_relative(spec.run_id),
     }
+    existing = conn.execute("SELECT run_id FROM runs WHERE run_id = ?", (spec.run_id,)).fetchone()
+    if existing is not None:
+        if not existing_run_ok:
+            raise VisceralError.plan_invalid(
+                f"run_id {spec.run_id!r} already exists; pass existing_run_ok=True "
+                "to re-plan over it (WO-V1b orchestrator plan does this)"
+            )
+        conn.execute("DELETE FROM tasks WHERE run_id = ?", (spec.run_id,))
+        conn.execute("DELETE FROM plan_critiques WHERE run_id = ?", (spec.run_id,))
+        conn.execute(
+            "UPDATE runs SET repo_root = ?, mode = ?, status = 'planning',"
+            " updated_at = ?, meta_json = ? WHERE run_id = ?",
+            (
+                str(root.resolve()),
+                spec.triage.mode,
+                now_iso,
+                json.dumps(meta, sort_keys=True),
+                spec.run_id,
+            ),
+        )
+        return
     conn.execute(
         "INSERT INTO runs (run_id, repo_root, mode, status, created_at, updated_at,"
         " meta_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -565,6 +601,7 @@ def create_plan(
     *,
     critic: CriticFn | None = None,
     now: datetime | None = None,
+    existing_run_ok: bool = False,
 ) -> PlanResult:
     """Validate, plan, persist, and render a run; return the loaded plan.
 
@@ -573,7 +610,9 @@ def create_plan(
     pattern is validated with :func:`validate_rel_pattern` against
     ``root``; the critic seam runs only for ``full_swarm`` modes. All DB
     writes commit in one transaction before the plan document is written
-    atomically. Raises ``VISCERAL_PLAN_INVALID`` on any invalid input.
+    atomically. Raises ``VISCERAL_PLAN_INVALID`` on any invalid input,
+    including a duplicate ``run_id`` (unless ``existing_run_ok=True``, the
+    WO-V1b re-plan path used by :mod:`visceral.orchestrator`).
     """
     now_iso = _now_iso(now)
     _validate_slug(spec.run_id, "run_id")
@@ -600,7 +639,7 @@ def create_plan(
     conn = db.connect(root)
     try:
         with db.write_transaction(conn):
-            _insert_run(conn, spec, now_iso, root)
+            _insert_run(conn, spec, now_iso, root, existing_run_ok=existing_run_ok)
             _insert_tasks(conn, spec, planned, now_iso)
             _insert_critiques(conn, spec.run_id, critiques, now_iso)
             _insert_event(
@@ -671,8 +710,14 @@ def load_plan(conn: sqlite3.Connection, *, run_id: str) -> PlanResult:
     if row is None:
         raise VisceralError.plan_invalid(f"unknown run_id {run_id!r}")
     meta = json.loads(cast(str, row["meta_json"]))
-    triage = TriageResult.model_validate(meta["triage"])
-    plan_file = meta["plan_file"]
+    try:
+        triage = TriageResult.model_validate(meta["triage"])
+        plan_file = meta["plan_file"]
+    except (KeyError, TypeError, ValidationError) as exc:
+        raise VisceralError.plan_invalid(
+            f"run {run_id!r} has no valid plan metadata (triage/plan_file); "
+            "plan it first (a recon-only run has none)"
+        ) from exc
     if not isinstance(plan_file, str):
         raise VisceralError.plan_invalid(f"run {run_id!r} has a corrupt meta_json")
     task_rows = conn.execute(

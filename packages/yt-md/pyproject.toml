@@ -20,12 +20,22 @@ dependencies = [
 # [asr] extra (correction 16's recommendation, now implemented). The base
 # install keeps captions, metadata, doctor, CLI, and MCP server; ASR fallback
 # requests fail fast with YT_ASR_NOT_INSTALLED when the extra is absent.
+# Round-3 M5: the [sheets] extra adds the Google Sheets/Drive RRT sync
+# (yt-md sheets sync). Only google-auth (credentials) + requests (REST
+# transport) are added — no google-api-python-client/gspread. requests is
+# already present transitively (youtube-transcript-api), so the real delta is
+# google-auth; the base install never imports either (lazy, correction 16) and
+# sheets commands fail fast with YT_SHEETS_NOT_INSTALLED when it is absent.
 [project.optional-dependencies]
 asr = [
     "mlx-whisper>=0.4.3; sys_platform == 'darwin' and platform_machine == 'arm64'",
     # Correction 15: current onnxruntime has no Intel macOS wheel, so
     # faster-whisper is excluded from ALL macOS; Intel Macs get captions only.
     "faster-whisper>=1.2.1; sys_platform != 'darwin'",
+]
+sheets = [
+    "google-auth>=2.35.0",
+    "requests>=2.31.0",
 ]
 
 [project.scripts]

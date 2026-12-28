@@ -26,24 +26,30 @@ Timestamp contract: every ``*_at`` / ``ts`` column stores fixed-width UTC
 ISO-8601 with microseconds (``utcnow_iso()``), so TEXT comparison is
 chronological and lease expiry needs no parsing.
 
-Schema (WO-V1 builds on these tables; vocabularies for ``mode``/``status``/
-``kind``/``polarity``/``verdict`` are intentionally unconstrained here and
-defined by WO-V1):
+Schema (WO-V1 builds on these tables; the vocabularies for ``mode``/
+``status``/``kind``/``verdict``/``polarity`` are defined by WO-V1a/V1b —
+see :mod:`visceral.planner` and :mod:`visceral.learning`):
 
 - ``runs(run_id PK, repo_root, mode, status, created_at, updated_at,
   meta_json)`` — one row per swarm run; ``repo_root`` is the canonical
-  coordination root, ``meta_json`` carries free-form run metadata.
+  coordination root, ``meta_json`` carries free-form run metadata
+  (WO-V1a stores the triage result and plan-file path there).
 - ``tasks(run_id FK->runs ON DELETE CASCADE, task_id, title, wave,
-  status, assignee, created_at, updated_at, PK(run_id, task_id))`` —
-  planned work items; ``wave`` orders execution waves, ``assignee`` names
-  the holding subagent.
+  status, assignee, created_at, updated_at, meta_json, PK(run_id,
+  task_id))`` — planned work items; ``wave`` orders execution waves,
+  ``assignee`` names the holding subagent, and ``meta_json`` (added in
+  schema v2) carries the per-task Worker Handoff Packet JSON
+  (``visceral.planner.HandoffPacket``).
 - ``recon_findings(finding_id PK, run_id FK->runs CASCADE, kind, path,
   summary, detail_json, created_at)`` — reconnaissance output feeding
   planning; ``path`` is a repo-relative file path when applicable.
 - ``plan_critiques(critique_id PK, run_id FK->runs CASCADE, task_id,
-  critic, verdict, detail_json, created_at)`` — critic reviews of the
-  plan; ``task_id`` is logical (no FK) so critiques can target
-  not-yet-inserted tasks.
+  critic, verdict, detail_json, created_at, resolved_at)`` — critic
+  reviews of the plan; ``task_id`` is logical (no FK) so critiques can
+  target not-yet-inserted tasks. WO-V1a defines ``verdict`` as the
+  severity class ``blocker``/``warning``/``info`` and uses
+  ``resolved_at`` (added in schema v2; NULL = unresolved) to record
+  blocker resolution for the fail-closed finalize gate.
 - ``leases(lease_id PK, path_pattern, holder, run_id, task_id,
   acquired_at, expires_at)`` — file-pattern leases; deliberately NO FK to
   ``runs`` so external holders can lease before a run row exists and
@@ -91,7 +97,23 @@ DB_FILENAME = "state.db"
 GITIGNORE_FILENAME = ".gitignore"
 
 #: Current schema version, stored in ``PRAGMA user_version``.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+#: Incremental migrations keyed by the version being upgraded FROM. Each
+#: entry holds the statements that bring a database from version N to
+#: N+1; they run inside ONE write transaction at connect time (see
+#: :func:`_apply_schema`). Fresh databases (version 0) skip migrations
+#: entirely: SCHEMA_STATEMENTS already describes the latest shape.
+#:
+#: v1 -> v2 (WO-V1a): plan_critiques gains ``resolved_at`` (NULL while a
+#: critique is unresolved) and tasks gains ``meta_json`` (Worker Handoff
+#: Packet JSON persisted by visceral.planner).
+MIGRATIONS: dict[int, tuple[str, ...]] = {
+    1: (
+        "ALTER TABLE plan_critiques ADD COLUMN resolved_at TEXT",
+        "ALTER TABLE tasks ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+    ),
+}
 
 #: ``busy_timeout`` pragma value in milliseconds (owner contract: 5000).
 BUSY_TIMEOUT_MS = 5000
@@ -125,6 +147,7 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         assignee TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
+        meta_json TEXT NOT NULL DEFAULT '{}',
         PRIMARY KEY (run_id, task_id)
     )""",
     """CREATE TABLE IF NOT EXISTS recon_findings (
@@ -143,7 +166,8 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         critic TEXT NOT NULL,
         verdict TEXT NOT NULL,
         detail_json TEXT NOT NULL DEFAULT '{}',
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        resolved_at TEXT
     )""",
     """CREATE TABLE IF NOT EXISTS leases (
         lease_id TEXT PRIMARY KEY,
@@ -238,12 +262,19 @@ def ensure_state_dir(root: Path) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     gitignore = directory / GITIGNORE_FILENAME
     if not gitignore.exists():
-        _write_file_atomic(gitignore, GITIGNORE_CONTENT)
+        write_file_atomic(gitignore, GITIGNORE_CONTENT)
     return directory
 
 
-def _write_file_atomic(path: Path, content: str) -> None:
-    """Write ``content`` to ``path`` via a temp file + rename (correction 24)."""
+def write_file_atomic(path: Path, content: str) -> None:
+    """Write ``content`` to ``path`` via a temp file + atomic rename.
+
+    Public so WO-V1 modules (planner plan documents, learning exports)
+    share the same crash-safe write path as the auto-written .gitignore:
+    concurrent or interrupted writers never leave a partially written
+    file, and deterministic content makes racing writers converge on
+    identical bytes.
+    """
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
@@ -306,28 +337,47 @@ def connect_at(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
-def _schema_current(conn: sqlite3.Connection) -> bool:
-    """True when the database already carries at least SCHEMA_VERSION."""
+def _schema_version(conn: sqlite3.Connection) -> int:
+    """The database's ``PRAGMA user_version`` (0 for a fresh database)."""
     row = conn.execute("PRAGMA user_version").fetchone()
-    return row is not None and int(row[0]) >= SCHEMA_VERSION
+    return int(row[0]) if row is not None else 0
 
 
 def _apply_schema(conn: sqlite3.Connection) -> None:
-    """Apply SCHEMA_STATEMENTS once, when the database is fresh.
+    """Bring the database to SCHEMA_VERSION, once, at connect time.
 
-    The ``user_version`` check runs outside the write lock first so that
-    connects to an initialized database never take the write lock; it is
-    re-checked inside ``BEGIN IMMEDIATE`` so concurrent first-connects
-    cannot interleave DDL (every statement is ``IF NOT EXISTS`` anyway).
+    The version check runs outside the write lock first so that connects
+    to an initialized database never take the write lock; it is re-checked
+    inside ``BEGIN IMMEDIATE`` so concurrent first-connects cannot
+    interleave DDL. A fresh database (version 0) gets the full
+    SCHEMA_STATEMENTS (every statement is ``IF NOT EXISTS``) and is
+    stamped SCHEMA_VERSION directly. An older versioned database walks
+    :data:`MIGRATIONS` one version at a time inside the same transaction,
+    so a v1 database upgrades to v2 in place with its rows preserved. A
+    database NEWER than SCHEMA_VERSION is used as-is (forward
+    compatibility, same rule as WO-V0).
     """
-    if _schema_current(conn):
+    if _schema_version(conn) >= SCHEMA_VERSION:
         return
     with write_transaction(conn):
-        if _schema_current(conn):
+        version = _schema_version(conn)
+        if version >= SCHEMA_VERSION:
             return
-        for statement in SCHEMA_STATEMENTS:
-            conn.execute(statement)
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        if version == 0:
+            for statement in SCHEMA_STATEMENTS:
+                conn.execute(statement)
+            version = SCHEMA_VERSION
+        else:
+            while version < SCHEMA_VERSION:
+                if version not in MIGRATIONS:
+                    raise RuntimeError(
+                        f"no migration path from schema version {version} "
+                        f"to {SCHEMA_VERSION}; refusing to open the database"
+                    )
+                for statement in MIGRATIONS[version]:
+                    conn.execute(statement)
+                version += 1
+        conn.execute(f"PRAGMA user_version = {version}")
 
 
 @contextmanager

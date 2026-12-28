@@ -4,8 +4,9 @@ Spawns ``python -m crucible.mcp_server`` with a SCRUBBED environment (no
 provider credentials, CRUCIBLE_ROOT pointed at tmp_path so any session
 state lands in the temp dir, never the checkout) and proves: the three
 real tools fail with clean domain errors (never tracebacks, never
-CRUCIBLE_NOT_IMPLEMENTED) when unconfigured/invalid; the four remaining
-tools stay M1 stubs; and the new input/output schemas stay well under the
+CRUCIBLE_NOT_IMPLEMENTED) when unconfigured/invalid; the three remaining
+tools stay M1 stubs (crucible_corpus went real in M3, covered by
+test_crucible_mcp_m3.py); and the new input/output schemas stay well under the
 16 KiB budget. Fully offline.
 """
 
@@ -30,8 +31,8 @@ SCRUBBED_ENV_VARS = (
     "CRUCIBLE_SEARXNG_URL",
 )
 
-REAL_TOOLS = ("crucible_search", "crucible_fetch", "crucible_enrich")
-STILL_STUBBED = ("crucible_session", "crucible_corpus", "crucible_claim", "crucible_trial")
+REAL_TOOLS = ("crucible_search", "crucible_fetch", "crucible_enrich", "crucible_corpus")
+STILL_STUBBED = ("crucible_session", "crucible_claim", "crucible_trial")
 
 
 @pytest.fixture()
@@ -111,7 +112,6 @@ def test_remaining_tools_stay_stubbed(mcp_client: McpClient) -> None:
     initialize(mcp_client)
     calls = {
         "crucible_session": {"session_id": "s1", "action": "status"},
-        "crucible_corpus": {"session_id": "s1", "action": "stats"},
         "crucible_claim": {"session_id": "s1", "source_id": "src-x", "quote": "q"},
         "crucible_trial": {"session_id": "s1", "technique": "t"},
     }

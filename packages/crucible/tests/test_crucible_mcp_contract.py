@@ -179,8 +179,9 @@ def test_doctor_call_returns_structured_report(mcp_client: McpClient, tmp_path: 
 def test_stub_call_maps_to_tool_error_with_code_contained(mcp_client: McpClient) -> None:
     """A milestone-gated stub surfaces as isError with the code CONTAINED.
 
-    M2 wires crucible_search/fetch/enrich real, so the stub probe targets
-    crucible_corpus (still gated until M3); the assertions are unchanged.
+    M2 wired crucible_search/fetch/enrich real (probe moved to
+    crucible_corpus); M3 wires crucible_corpus real, so the probe targets
+    crucible_claim (still gated until M5); the assertions are unchanged.
     """
     initialize(mcp_client)
     mcp_client.send(
@@ -189,8 +190,8 @@ def test_stub_call_maps_to_tool_error_with_code_contained(mcp_client: McpClient)
             "id": 4,
             "method": "tools/call",
             "params": {
-                "name": "crucible_corpus",
-                "arguments": {"session_id": "s1", "action": "stats"},
+                "name": "crucible_claim",
+                "arguments": {"session_id": "s1", "source_id": "src-x", "quote": "q"},
             },
         }
     )

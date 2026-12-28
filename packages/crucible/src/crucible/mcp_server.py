@@ -15,10 +15,16 @@ Milestone status: ``crucible_doctor`` is real (offline, non-mutating);
 since M2 (bounded multi-provider search, the three-stage fetch waterfall,
 scholar snowballing + yt-md ingestion — all over injectable transports,
 so the server's default real transport is used in production and fakes in
-tests); ``crucible_session`` / ``crucible_corpus`` / ``crucible_claim`` /
-``crucible_trial`` remain milestone-gated stubs raising
-``CRUCIBLE_NOT_IMPLEMENTED`` (exit 3) until M3-M5. CLI subcommands stay
-stubs until M5 (recorded in docs/decisions.md).
+tests); ``crucible_corpus`` is REAL since M3 (the local A-RAG corpus:
+index / keyword_search / semantic_search / chunk_read over the schema-v3
+corpus tables, with the [vectors] guard firing CRUCIBLE_VECTORS_NOT_INSTALLED
+exit 6 when backend="lancedb" is requested without the extra); and
+``crucible_fetch`` now passes the real :class:`crucible.corpus.SqliteCorpusIndexer`
+so fetched markdown is chunked + indexed by default in session flows (the
+no-op indexer remains available through the Python API).
+``crucible_session`` / ``crucible_claim`` / ``crucible_trial`` remain
+milestone-gated stubs raising ``CRUCIBLE_NOT_IMPLEMENTED`` (exit 3) until
+M4-M5. CLI subcommands stay stubs until M5 (recorded in docs/decisions.md).
 
 M2 tools auto-provision session state on first use
 (:func:`crucible.db.connect_session` creates the layout) because
@@ -41,10 +47,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
-from crucible import __version__, db, enrich, fetch, search, sources
+from crucible import __version__, corpus, db, enrich, fetch, search, sources
 from crucible.doctor import DoctorReport, run_doctor
 from crucible.errors import CrucibleError
 from crucible.paths import resolve_session_root
+from crucible.security import wrap_untrusted
 
 #: Owner-mandated serialized schema-size budget per tool (input and output).
 MAX_SCHEMA_BYTES = 16384
@@ -124,6 +131,56 @@ class EnrichToolOutput(BaseModel):
     video_id: str = ""
     note_path: str = ""
     chapter_locators: list[str] = []
+
+
+class CorpusClueModel(BaseModel):
+    """One scored sentence clue within a semantic chunk hit."""
+
+    model_config = ConfigDict(frozen=True)
+
+    sentence_id: str
+    sentence_index: int
+    score: float
+
+
+class CorpusHitModel(BaseModel):
+    """One search hit: chunk identity + score (+ sentence clues when semantic)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    chunk_id: str
+    source_id: str
+    chunk_index: int
+    token_count: int
+    score: float
+    clues: list[CorpusClueModel] = []
+
+
+class CorpusChunkModel(BaseModel):
+    """One chunk_read result; ``text`` is wrap_untrusted-wrapped external text."""
+
+    model_config = ConfigDict(frozen=True)
+
+    chunk_id: str
+    source_id: str
+    chunk_index: int
+    token_count: int
+    already_read: bool
+    text: str
+
+
+class CorpusToolOutput(BaseModel):
+    """Compact corpus return: ids + scores + pointers; text only via chunk_read."""
+
+    model_config = ConfigDict(frozen=True)
+
+    action: str
+    backend: str = ""
+    source_id: str = ""
+    indexed_chunks: int = 0
+    hits: list[CorpusHitModel] = []
+    chunks: list[CorpusChunkModel] = []
+    agent_tokens_read: int = 0
 
 
 @server.tool(
@@ -253,11 +310,22 @@ def crucible_fetch(
     session_id: Annotated[str, Field(min_length=1, description="Session id slug.")],
     url: Annotated[str, Field(min_length=1, description="http(s) URL to fetch.")],
 ) -> FetchToolOutput:
-    """Run the fetch waterfall; raise ToolError on domain failures."""
+    """Run the fetch waterfall; raise ToolError on domain failures.
+
+    M3: session flows pass the real SqliteCorpusIndexer, so the fetched
+    markdown is chunked + indexed into the corpus (FTS5 + TF-IDF) by
+    default; the no-op indexer remains available via the Python API.
+    """
     try:
         root, conn = _connect(session_id)
         try:
-            result = fetch.fetch_url(conn, root, session_id, url)
+            result = fetch.fetch_url(
+                conn,
+                root,
+                session_id,
+                url,
+                indexer=corpus.SqliteCorpusIndexer(conn, root),
+            )
         finally:
             conn.close()
         return FetchToolOutput(
@@ -369,12 +437,22 @@ def crucible_enrich(
 @server.tool(
     name="crucible_corpus",
     description=(
-        "Query the local A-RAG corpus (add/query/stats). Milestone-gated "
-        "until M3: raises CRUCIBLE_NOT_IMPLEMENTED (vectors extra lands in M3)."
+        "Query the local A-RAG corpus (M3): action='index' chunks a source's "
+        "fetched markdown into ~1,000-token parents; action='keyword_search' "
+        "runs FTS5 BM25 with exact symbol semantics (foo_bar() matches "
+        "exactly); action='semantic_search' scores sentence clues grouped by "
+        "parent chunk (backend='tfidf' deterministic default, or 'lancedb' "
+        "with the [vectors] extra — without it, fails fast with "
+        "CRUCIBLE_VECTORS_NOT_INSTALLED exit 6); action='chunk_read' returns "
+        "a chunk plus same-source neighbors, records the read in the "
+        "per-agent Context Tracker (re-reads return already_read=true and "
+        "never double-count tokens), and wraps text in untrusted-content "
+        "markers. Outputs are chunk ids + scores + pointers; bulk text only "
+        "via chunk_read."
     ),
     annotations=ToolAnnotations(
         title="Crucible Corpus",
-        read_only_hint=True,
+        read_only_hint=False,
         destructive_hint=False,
         idempotent_hint=True,
         open_world_hint=False,
@@ -383,13 +461,119 @@ def crucible_enrich(
 def crucible_corpus(
     session_id: Annotated[str, Field(min_length=1, description="Session id slug.")],
     action: Annotated[
-        Literal["add", "query", "stats"],
-        Field(description="Corpus action to perform."),
-    ] = "stats",
-    query: Annotated[str, Field(description="Query text (used by query).")] = "",
-) -> dict[str, str]:
-    """Milestone-gated stub (M3 wires the body)."""
-    raise _not_implemented("crucible_corpus")
+        Literal["index", "keyword_search", "semantic_search", "chunk_read"],
+        Field(description="Corpus operation to perform."),
+    ] = "keyword_search",
+    query: Annotated[str, Field(description="Query text (keyword_search / semantic_search).")] = "",
+    source_id: Annotated[str, Field(description="Stored source id (index).")] = "",
+    chunk_id: Annotated[str, Field(description="Chunk id to read (chunk_read).")] = "",
+    agent_id: Annotated[
+        str,
+        Field(description="Agent id for the Context Tracker (chunk_read)."),
+    ] = "mcp-caller",
+    backend: Annotated[
+        Literal["tfidf", "lancedb"],
+        Field(description="Semantic backend (tfidf = deterministic default)."),
+    ] = "tfidf",
+    limit: Annotated[int, Field(ge=1, le=50, description="Maximum hits to return (1-50).")] = 10,
+) -> CorpusToolOutput:
+    """Run one corpus operation; raise ToolError on domain failures."""
+    try:
+        root, conn = _connect(session_id)
+        try:
+            if action == "index":
+                if not source_id.strip():
+                    raise CrucibleError.input_invalid("source_id is required for action='index'")
+                row = sources.get_source(conn, session_id, source_id.strip())
+                if row is None:
+                    raise CrucibleError.input_invalid(
+                        f"unknown source id {source_id.strip()!r} in session {session_id!r}"
+                    )
+                local_path = str(row["local_path"] or "")
+                if not local_path:
+                    raise CrucibleError.input_invalid(
+                        f"source {source_id.strip()!r} has no fetched content to index"
+                    )
+                corpus.SqliteCorpusIndexer(conn, root).index_source(
+                    session_id=session_id,
+                    source_id=source_id.strip(),
+                    local_path=local_path,
+                    sha256=str(row["sha256"]),
+                )
+                count = conn.execute(
+                    "SELECT COUNT(*) FROM corpus_chunks WHERE session_id = ? AND source_id = ?",
+                    (session_id, source_id.strip()),
+                ).fetchone()
+                return CorpusToolOutput(
+                    action="index",
+                    source_id=source_id.strip(),
+                    indexed_chunks=int(count[0]),
+                )
+            if action == "keyword_search":
+                hits = corpus.keyword_search(conn, session_id, query, limit=limit)
+                return CorpusToolOutput(
+                    action="keyword_search",
+                    hits=[
+                        CorpusHitModel(
+                            chunk_id=hit.chunk_id,
+                            source_id=hit.source_id,
+                            chunk_index=hit.chunk_index,
+                            token_count=hit.token_count,
+                            score=hit.score,
+                        )
+                        for hit in hits
+                    ],
+                )
+            if action == "semantic_search":
+                result = corpus.semantic_search(
+                    conn, root, session_id, query, backend=backend, limit=limit
+                )
+                return CorpusToolOutput(
+                    action="semantic_search",
+                    backend=result.backend,
+                    hits=[
+                        CorpusHitModel(
+                            chunk_id=hit.chunk_id,
+                            source_id=hit.source_id,
+                            chunk_index=hit.chunk_index,
+                            token_count=hit.token_count,
+                            score=hit.score,
+                            clues=[
+                                CorpusClueModel(
+                                    sentence_id=clue.sentence_id,
+                                    sentence_index=clue.sentence_index,
+                                    score=clue.score,
+                                )
+                                for clue in hit.clues
+                            ],
+                        )
+                        for hit in result.hits
+                    ],
+                )
+            if not chunk_id.strip():
+                raise CrucibleError.input_invalid("chunk_id is required for action='chunk_read'")
+            read = corpus.chunk_read(conn, session_id, chunk_id.strip(), agent_id=agent_id)
+            returned = [read.chunk, *read.neighbors]
+            return CorpusToolOutput(
+                action="chunk_read",
+                chunks=[
+                    CorpusChunkModel(
+                        chunk_id=chunk.chunk_id,
+                        source_id=chunk.source_id,
+                        chunk_index=chunk.chunk_index,
+                        token_count=chunk.token_count,
+                        already_read=chunk.already_read,
+                        text=wrap_untrusted(chunk.text),
+                    )
+                    for chunk in returned
+                ],
+                agent_tokens_read=read.agent_tokens_read,
+            )
+        finally:
+            conn.close()
+    except CrucibleError as exc:
+        log.info("crucible_corpus failed: %s", exc.code)
+        raise _tool_error(exc) from exc
 
 
 @server.tool(

@@ -119,7 +119,10 @@ Recommended section order (drop any section with nothing real to say):
 8. Limits and privacy (network hosts, files read/written, subprocesses, secrets)
 
 Never include personal email addresses, home-folder paths, secrets, or machine
-names in guides, SVGs, or PNG metadata.
+names in guides, SVGs, or PNG metadata. Guides must also meet the public copy
+bar: zero em-dashes (U+2014) and zero banned marketing cliches (seamless,
+robust, empower, leverage, unlock, cutting-edge, revolutionary, synergistic;
+case-insensitive). `vitools site export` fails closed on any violation.
 
 ## 6. Validate and export
 

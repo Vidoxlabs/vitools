@@ -15,7 +15,11 @@ import pytest
 from jsonschema import Draft202012Validator
 from vitools_core.cli import main
 from vitools_core.site_export import (
+    BANNED_CLICHE_RE,
     DEFAULT_MAX_FILE_BYTES,
+    EM_DASH,
+    EMAIL_RE,
+    HOME_PATH_RE,
     SiteExportError,
     export_site,
     extract_error_taxonomy,
@@ -24,6 +28,7 @@ from vitools_core.site_export import (
     normalize_visibility,
     validate_site_index,
 )
+from vitools_core.validator import SECRET_PATTERNS
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -432,6 +437,25 @@ def test_planted_secret_email_and_home_paths_fail(tmp_path: Path) -> None:
         assert not out.exists()
 
 
+def test_guide_em_dash_and_cliche_fail_export(tmp_path: Path) -> None:
+    cases = (
+        ("em-dash", "demo-tool", "Wait \u2014 hold on.\n", "em-dash"),
+        ("cliche", "demo-tool", "A seamless and robust experience.\n", "cliche"),
+        ("overview-em-dash", "vitools", "Wait \u2014 hold on.\n", "em-dash"),
+    )
+    for label, guide_name, payload, needle in cases:
+        repo = tmp_path / f"repo-{label}"
+        out = tmp_path / f"out-{label}"
+        _make_site_repo(repo)
+        guide = repo / "site" / "guides" / f"{guide_name}.md"
+        _write(guide, guide.read_text(encoding="utf-8") + "\n" + payload)
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", f"plant {label}")
+        with pytest.raises(SiteExportError, match=needle):
+            export_site(repo, out)
+        assert not out.exists()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="symlinks need elevation on Windows")
 def test_real_symlink_fails_export(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
@@ -582,6 +606,21 @@ def test_real_export_config_excludes_internal_engineering_logs() -> None:
     exclude = data["files"]["exclude"]
     assert "docs/STATUS.md" in exclude
     assert "docs/decisions.md" in exclude
+
+
+def test_real_guides_meet_public_copy_bar() -> None:
+    guides = sorted((REPO_ROOT / "site" / "guides").glob("*.md"))
+    assert guides, "expected at least one site guide"
+    for guide in guides:
+        rel = guide.relative_to(REPO_ROOT).as_posix()
+        text = guide.read_text(encoding="utf-8")
+        assert EM_DASH not in text, f"{rel} contains an em-dash (U+2014)"
+        cliche = BANNED_CLICHE_RE.search(text)
+        assert cliche is None, f"{rel} contains banned cliche {cliche.group(0)!r}"
+        assert EMAIL_RE.search(text) is None, f"{rel} contains an email address"
+        assert HOME_PATH_RE.search(text) is None, f"{rel} contains a home-folder path"
+        for pattern_name, pattern in SECRET_PATTERNS:
+            assert pattern.search(text) is None, f"{rel} matches secret pattern {pattern_name}"
 
 
 def test_real_yt_md_ast_extraction() -> None:

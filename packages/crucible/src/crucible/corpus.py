@@ -89,14 +89,18 @@ that must not index.
 
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from importlib.util import find_spec
+from pathlib import Path
+from typing import Any, Protocol, runtime_checkable
 
 from crucible.db import utcnow_iso, write_transaction
 from crucible.errors import CrucibleError
-from crucible.paths import validate_session_id
+from crucible.paths import session_dir, validate_session_id
 from crucible.search import TOKEN_RE, count_tokens
 from crucible.security import sha256_hex
 
@@ -118,6 +122,14 @@ _SENTENCE_BOUNDARY_RE = re.compile(r"[.!?]+(?=\s|$)")
 
 #: Backend names accepted by semantic_search.
 SEMANTIC_BACKENDS: tuple[str, ...] = ("tfidf", "lancedb")
+
+#: Sentence-pool multiplier for the lancedb backend: semantic_search asks
+#: the VectorIndex for limit * SENTENCE_POOL_MULTIPLIER sentence hits so
+#: grouping by parent chunk can still fill `limit` chunk hits.
+SENTENCE_POOL_MULTIPLIER = 4
+
+#: Default fastembed model for the real [vectors] backend (ONNX, no torch).
+DEFAULT_EMBED_MODEL = "BAAI/bge-small-en-v1.5"
 
 
 # ---------------------------------------------------------------------------
@@ -361,20 +373,440 @@ def keyword_search(
     ]
 
 
+# ---------------------------------------------------------------------------
+# Semantic search: sentence derivation, TF-IDF fallback, VectorIndex seam
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SentenceRecord:
+    """One sentence derived from a stored chunk (the semantic granularity)."""
+
+    sentence_id: str
+    chunk_id: str
+    source_id: str
+    chunk_index: int
+    sentence_index: int
+    text: str
+
+
+def sentence_id_for(chunk_id: str, sentence_index: int) -> str:
+    """Deterministic sentence id: ``snt-<sha256(chunk_id\\n<index>)[:16]>``."""
+    return f"snt-{sha256_hex(chunk_id + chr(10) + str(sentence_index))[:16]}"
+
+
+def derive_sentences(chunks: Sequence[Chunk]) -> list[SentenceRecord]:
+    """Derive the sentence records of chunks from their STORED text.
+
+    The same :func:`split_sentences` rules apply, so indexing and search
+    always agree; hard-split pieces may re-derive as multiple sentences
+    (documented in the module docstring). Order follows the chunk order,
+    then sentence position within the chunk.
+    """
+    records: list[SentenceRecord] = []
+    for chunk in chunks:
+        for index, text in enumerate(split_sentences(chunk.text)):
+            records.append(
+                SentenceRecord(
+                    sentence_id=sentence_id_for(chunk.chunk_id, index),
+                    chunk_id=chunk.chunk_id,
+                    source_id=chunk.source_id,
+                    chunk_index=chunk.chunk_index,
+                    sentence_index=index,
+                    text=text,
+                )
+            )
+    return records
+
+
+def _load_session_chunks(conn: sqlite3.Connection, session_id: str) -> list[Chunk]:
+    """All of a session's chunks in deterministic order (read-only)."""
+    rows = conn.execute(
+        "SELECT chunk_id, source_id, chunk_index, token_count, text, sha256 "
+        "FROM corpus_chunks WHERE session_id = ? "
+        "ORDER BY source_id ASC, chunk_index ASC",
+        (session_id,),
+    ).fetchall()
+    return [
+        Chunk(
+            chunk_id=str(row[0]),
+            source_id=str(row[1]),
+            chunk_index=int(row[2]),
+            token_count=int(row[3]),
+            text=str(row[4]),
+            sha256=str(row[5]),
+        )
+        for row in rows
+    ]
+
+
+def _term_counts(text: str) -> dict[str, int]:
+    """Casefolded M2-token term counts of one text (sorted iteration)."""
+    counts: dict[str, int] = {}
+    for token in TOKEN_RE.findall(text.casefold()):
+        counts[token] = counts.get(token, 0) + 1
+    return counts
+
+
+def tfidf_scores(
+    query: str, sentences: Sequence[SentenceRecord]
+) -> list[tuple[SentenceRecord, float]]:
+    """Deterministic pure-Python TF-IDF cosine scores (stdlib math only).
+
+    Terms are the M2 tokens of the casefolded text. ``tf(t,s)`` is the
+    term's share of the sentence's tokens; ``idf(t) = ln((N+1)/(df(t)+1))
+    + 1`` over the session's N sentences; both vectors are L2-normalized
+    and the score is their dot product. Query terms absent from the corpus
+    contribute nothing; a zero query vector yields no hits. All summation
+    iterates in sorted term order so the float arithmetic is canonical.
+    Scores are rounded to :data:`SEMANTIC_SCORE_DECIMALS` decimals;
+    non-positive rounded scores are omitted. Returns hits sorted by score
+    descending, ties broken by ``sentence_id`` ascending.
+    """
+    if not sentences:
+        return []
+    documents = [_term_counts(sentence.text) for sentence in sentences]
+    total = len(sentences)
+    document_frequency: dict[str, int] = {}
+    for counts in documents:
+        for term in counts:
+            document_frequency[term] = document_frequency.get(term, 0) + 1
+
+    def idf(term: str) -> float:
+        return math.log((total + 1) / (document_frequency.get(term, 0) + 1)) + 1.0
+
+    query_counts = _term_counts(query)
+    query_total = sum(query_counts.values())
+    if query_total == 0:
+        return []
+    query_weights = {
+        term: (count / query_total) * idf(term)
+        for term, count in query_counts.items()
+        if term in document_frequency
+    }
+    query_norm = math.sqrt(sum(query_weights[term] ** 2 for term in sorted(query_weights)))
+    if query_norm == 0.0:
+        return []
+    query_vector = {term: query_weights[term] / query_norm for term in query_weights}
+
+    scored: list[tuple[SentenceRecord, float]] = []
+    for sentence, counts in zip(sentences, documents, strict=True):
+        sentence_total = sum(counts.values())
+        if sentence_total == 0:
+            continue
+        weights = {term: (count / sentence_total) * idf(term) for term, count in counts.items()}
+        norm = math.sqrt(sum(weights[term] ** 2 for term in sorted(weights)))
+        if norm == 0.0:
+            continue
+        dot = sum(query_vector.get(term, 0.0) * (weights[term] / norm) for term in sorted(weights))
+        score = round(dot, SEMANTIC_SCORE_DECIMALS)
+        if score > 0:
+            scored.append((sentence, score))
+    scored.sort(key=lambda pair: (-pair[1], pair[0].sentence_id))
+    return scored
+
+
+@dataclass(frozen=True)
+class VectorHit:
+    """One sentence-level hit from a :class:`VectorIndex` (higher = better)."""
+
+    sentence_id: str
+    chunk_id: str
+    source_id: str
+    score: float
+
+
+@runtime_checkable
+class VectorIndex(Protocol):
+    """The mission-mandated external boundary for vector search (M3).
+
+    Implementations store sentence vectors outside state.db (the real one
+    uses lancedb under the session dir) and must be deterministic for the
+    same inputs. Tests inject fakes through this seam — the real lancedb +
+    fastembed backend is never exercised by the test suite (no model
+    downloads).
+    """
+
+    def sync(self, *, session_id: str, sentences: Sequence[SentenceRecord]) -> None:
+        """Bring the index in line with ``sentences``: add missing, drop stale."""
+        ...
+
+    def search(self, *, session_id: str, query: str, limit: int) -> list[VectorHit]:
+        """Return up to ``limit`` sentence hits, best first (higher score = better)."""
+        ...
+
+
+@dataclass(frozen=True)
+class SentenceClue:
+    """One scored sentence clue within a parent chunk hit."""
+
+    sentence_id: str
+    sentence_index: int
+    score: float
+
+
+@dataclass(frozen=True)
+class SemanticChunkHit:
+    """One parent-chunk hit: identity + max clue score + its sentence clues."""
+
+    chunk_id: str
+    source_id: str
+    chunk_index: int
+    token_count: int
+    score: float
+    clues: list[SentenceClue]
+
+
+@dataclass(frozen=True)
+class SemanticSearchResult:
+    """The semantic-search return: backend + query + grouped chunk hits."""
+
+    backend: str
+    query: str
+    hits: list[SemanticChunkHit]
+
+
+def require_vectors_extra() -> None:
+    """Fail fast with CRUCIBLE_VECTORS_NOT_INSTALLED (exit 6) when missing.
+
+    Checks ``find_spec`` for lancedb and fastembed WITHOUT importing them;
+    raises :class:`MissingPrerequisiteError` whose remediation names the
+    exact install command (:data:`crucible.errors.VECTORS_EXTRA_INSTALL_COMMAND`).
+    Called BEFORE any indexing work when the real lancedb backend is requested.
+    """
+    missing = [name for name in ("lancedb", "fastembed") if find_spec(name) is None]
+    if missing:
+        raise CrucibleError.vectors_not_installed(
+            f"backend='lancedb' requires the [vectors] extra; not importable: "
+            f"{', '.join(missing)}. The base install stays keyword + TF-IDF only."
+        )
+
+
+class LanceDbVectorIndex:
+    """The real [vectors] backend: lancedb + fastembed (ONNX, NO torch).
+
+    ALL heavy imports are lazy (inside ``__init__``/methods) and guarded by
+    :func:`require_vectors_extra`; the base install never imports them.
+    Vectors live under ``<session>/corpus/vectors/`` (derived, regenerable
+    data). Scores are negated L2 distances (higher = better). This class is
+    never exercised by the test suite — tests inject VectorIndex fakes.
+    """
+
+    def __init__(self, root: Path, session_id: str, *, model: str = DEFAULT_EMBED_MODEL) -> None:
+        require_vectors_extra()
+        import lancedb  # lazy optional import; mypy override in root pyproject.toml
+        from fastembed import TextEmbedding  # lazy optional import, same override
+
+        self._session_id = session_id
+        self._db: Any = lancedb.connect(str(session_dir(root, session_id) / "corpus" / "vectors"))
+        self._embedder: Any = TextEmbedding(model_name=model)
+        self._table_name = "sentence_vectors"
+
+    def _table(self) -> Any:
+        """Open (creating on first use) the sentence-vector table."""
+        if self._table_name in self._db.table_names():
+            return self._db.open_table(self._table_name)
+        return self._db.create_table(
+            self._table_name,
+            data=[],
+            schema=None,
+            exist_ok=True,
+        )
+
+    def sync(self, *, session_id: str, sentences: Sequence[SentenceRecord]) -> None:
+        """Embed only the missing sentences; drop rows whose sentence is gone."""
+        if session_id != self._session_id:
+            raise CrucibleError.input_invalid(
+                f"vector index is bound to session {self._session_id!r}, not {session_id!r}"
+            )
+        table = self._table()
+        existing = {
+            str(row["sentence_id"])
+            for row in table.to_arrow().to_pylist()
+            if str(row.get("session_id", "")) == session_id
+        }
+        wanted = {sentence.sentence_id: sentence for sentence in sentences}
+        stale = sorted(existing - set(wanted))
+        if stale:
+            quoted = ", ".join(f"'{sid}'" for sid in stale)
+            table.delete(f"sentence_id IN ({quoted})")
+        missing = [wanted[sid] for sid in sorted(set(wanted) - existing)]
+        if not missing:
+            return
+        vectors = list(self._embedder.embed([sentence.text for sentence in missing]))
+        rows = [
+            {
+                "sentence_id": sentence.sentence_id,
+                "chunk_id": sentence.chunk_id,
+                "source_id": sentence.source_id,
+                "session_id": session_id,
+                "sentence_index": sentence.sentence_index,
+                "text": sentence.text,
+                "vector": [float(value) for value in vector],
+            }
+            for sentence, vector in zip(missing, vectors, strict=True)
+        ]
+        table.add(rows)
+
+    def search(self, *, session_id: str, query: str, limit: int) -> list[VectorHit]:
+        """Embed the query and return the nearest sentence hits (negated L2)."""
+        if session_id != self._session_id:
+            raise CrucibleError.input_invalid(
+                f"vector index is bound to session {self._session_id!r}, not {session_id!r}"
+            )
+        query_vector = [float(value) for value in next(self._embedder.query_embed(query))]
+        rows = (
+            self._table()
+            .search(query_vector)
+            .where(f"session_id = '{session_id}'")
+            .limit(limit)
+            .to_list()
+        )
+        return [
+            VectorHit(
+                sentence_id=str(row["sentence_id"]),
+                chunk_id=str(row["chunk_id"]),
+                source_id=str(row["source_id"]),
+                score=-float(row["_distance"]),
+            )
+            for row in rows
+        ]
+
+
+def _group_by_chunk(
+    scored: Sequence[tuple[SentenceRecord, float]],
+    chunks_by_id: dict[str, Chunk],
+    limit: int,
+) -> list[SemanticChunkHit]:
+    """Group scored sentence clues by parent chunk (max score wins).
+
+    Chunks whose id is unknown (stale index rows) are skipped; clues are
+    ordered by score descending then sentence_id; hits by score descending
+    then chunk_id; the top ``limit`` hits are returned.
+    """
+    grouped: dict[str, list[tuple[SentenceRecord, float]]] = {}
+    for sentence, score in scored:
+        grouped.setdefault(sentence.chunk_id, []).append((sentence, score))
+    hits: list[SemanticChunkHit] = []
+    for chunk_id, clues in grouped.items():
+        chunk = chunks_by_id.get(chunk_id)
+        if chunk is None:
+            continue
+        clue_models = [
+            SentenceClue(
+                sentence_id=sentence.sentence_id,
+                sentence_index=sentence.sentence_index,
+                score=score,
+            )
+            for sentence, score in clues
+        ]
+        clue_models.sort(key=lambda clue: (-clue.score, clue.sentence_id))
+        hits.append(
+            SemanticChunkHit(
+                chunk_id=chunk.chunk_id,
+                source_id=chunk.source_id,
+                chunk_index=chunk.chunk_index,
+                token_count=chunk.token_count,
+                score=max(clue.score for clue in clue_models),
+                clues=clue_models,
+            )
+        )
+    hits.sort(key=lambda hit: (-hit.score, hit.chunk_id))
+    return hits[:limit]
+
+
+def semantic_search(
+    conn: sqlite3.Connection,
+    root: Path,
+    session_id: str,
+    query: str,
+    *,
+    backend: str = "tfidf",
+    limit: int = DEFAULT_SEARCH_LIMIT,
+    vector_index: VectorIndex | None = None,
+) -> SemanticSearchResult:
+    """Sentence-level semantic search grouped by parent chunk.
+
+    ``backend="tfidf"`` (default) is the deterministic base-install
+    fallback: pure-Python TF-IDF over the session's derived sentences.
+    ``backend="lancedb"`` uses the :class:`VectorIndex` seam: an injected
+    index (tests) is used as-is; otherwise the real
+    :class:`LanceDbVectorIndex` is constructed AFTER
+    :func:`require_vectors_extra` fails fast with
+    ``CRUCIBLE_VECTORS_NOT_INSTALLED`` (exit 6) when lancedb/fastembed are
+    not importable — before any indexing work. Read-only against state.db.
+    """
+    _validate_search_input(session_id, query, limit)
+    if backend not in SEMANTIC_BACKENDS:
+        raise CrucibleError.input_invalid(
+            f"unknown semantic backend {backend!r}; expected one of {SEMANTIC_BACKENDS}"
+        )
+    index: VectorIndex | None = None
+    if backend == "lancedb":
+        # Resolve the index FIRST: the guard must fire before any corpus work.
+        if vector_index is not None:
+            index = vector_index  # injected seam (tests): used as-is, no guard
+        else:
+            require_vectors_extra()  # fail fast BEFORE constructing the backend
+            index = LanceDbVectorIndex(root, session_id)
+    chunks = _load_session_chunks(conn, session_id)
+    chunks_by_id = {chunk.chunk_id: chunk for chunk in chunks}
+    sentences = derive_sentences(chunks)
+    if backend == "tfidf":
+        scored = tfidf_scores(query, sentences)
+        return SemanticSearchResult(
+            backend="tfidf", query=query, hits=_group_by_chunk(scored, chunks_by_id, limit)
+        )
+    assert index is not None  # resolved above for the lancedb backend
+    index.sync(session_id=session_id, sentences=sentences)
+    raw_hits = index.search(
+        session_id=session_id, query=query, limit=limit * SENTENCE_POOL_MULTIPLIER
+    )
+    by_sentence_id = {sentence.sentence_id: sentence for sentence in sentences}
+    scored_lancedb: list[tuple[SentenceRecord, float]] = []
+    for hit in raw_hits:
+        sentence = by_sentence_id.get(hit.sentence_id)
+        if sentence is None:
+            continue  # stale index row for a since-reindexed sentence
+        score = round(hit.score, SEMANTIC_SCORE_DECIMALS)
+        if score > 0:
+            scored_lancedb.append((sentence, score))
+    scored_lancedb.sort(key=lambda pair: (-pair[1], pair[0].sentence_id))
+    return SemanticSearchResult(
+        backend="lancedb",
+        query=query,
+        hits=_group_by_chunk(scored_lancedb, chunks_by_id, limit),
+    )
+
+
 __all__ = [
+    "DEFAULT_EMBED_MODEL",
     "DEFAULT_SEARCH_LIMIT",
     "KEYWORD_SCORE_DECIMALS",
     "MAX_SEARCH_LIMIT",
     "PARENT_CHUNK_TOKENS",
     "SEMANTIC_BACKENDS",
     "SEMANTIC_SCORE_DECIMALS",
+    "SENTENCE_POOL_MULTIPLIER",
     "Chunk",
     "ChunkHit",
+    "LanceDbVectorIndex",
+    "SemanticChunkHit",
+    "SemanticSearchResult",
+    "SentenceClue",
+    "SentenceRecord",
+    "VectorHit",
+    "VectorIndex",
     "chunk_id_for",
     "chunk_source_text",
     "chunk_text",
     "count_tokens",
+    "derive_sentences",
     "index_source_text",
     "keyword_search",
+    "require_vectors_extra",
+    "semantic_search",
+    "sentence_id_for",
     "split_sentences",
+    "tfidf_scores",
 ]

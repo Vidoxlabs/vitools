@@ -104,3 +104,37 @@ def test_m2_remediations_present_and_key_sets_equal() -> None:
     ):
         assert DEFAULT_REMEDIATIONS[code], code
     assert set(DEFAULT_REMEDIATIONS) == set(ERROR_EXIT_CODES)
+
+
+# --- M3 codes (A-RAG corpus, [vectors] guard) ---
+
+
+def test_vectors_remediation_names_the_exact_install_command() -> None:
+    """M3: the remediation names the uvx [vectors] direct-reference form."""
+    from crucible.errors import VECTORS_EXTRA_INSTALL_COMMAND
+
+    remediation = DEFAULT_REMEDIATIONS["CRUCIBLE_VECTORS_NOT_INSTALLED"]
+    assert VECTORS_EXTRA_INSTALL_COMMAND in remediation
+    assert 'uvx --from "vitools-crucible[vectors] @ git+' in VECTORS_EXTRA_INSTALL_COMMAND
+    assert "#subdirectory=packages/crucible" in VECTORS_EXTRA_INSTALL_COMMAND
+
+
+def test_vectors_install_command_stays_in_sync_with_vitool_manifest() -> None:
+    """The remediation's package/ref/subdirectory/binary must match vitool.toml."""
+    import tomllib
+    from pathlib import Path
+
+    from crucible.errors import VECTORS_EXTRA_INSTALL_COMMAND
+
+    repo_root = Path(__file__).resolve().parents[3]
+    manifest = tomllib.loads(
+        (repo_root / "packages" / "crucible" / "vitool.toml").read_text(encoding="utf-8")
+    )
+    runtime = manifest["runtime"]
+    command = VECTORS_EXTRA_INSTALL_COMMAND
+    assert runtime["package_name"] in command
+    assert runtime["git_ref"] in command
+    assert runtime["package_dir"] in command
+    assert manifest["entrypoints"]["mcp"]["binary"] in command
+    assert "vectors" in runtime["extras"]
+    assert f"{runtime['package_name']}[vectors]" in command

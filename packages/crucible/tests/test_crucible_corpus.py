@@ -11,12 +11,15 @@ the [vectors] guard, and the fetch -> index -> search integration.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 from crucible import db
 from crucible.corpus import (
     PARENT_CHUNK_TOKENS,
+    SentenceRecord,
+    VectorHit,
     chunk_id_for,
     chunk_source_text,
     chunk_text,
@@ -402,3 +405,344 @@ def test_keyword_search_session_scoping_in_shared_db(tmp_path: Path) -> None:
         assert [hit.source_id for hit in hits_b] == [src_b]
     finally:
         conn.close()
+
+
+# --- sentence derivation + TF-IDF (pure, hand-computed) -----------------------
+
+
+def _sentence(chunk_id: str, source_id: str, index: int, text: str) -> SentenceRecord:
+    from crucible.corpus import SentenceRecord, sentence_id_for
+
+    return SentenceRecord(
+        sentence_id=sentence_id_for(chunk_id, index),
+        chunk_id=chunk_id,
+        source_id=source_id,
+        chunk_index=0,
+        sentence_index=index,
+        text=text,
+    )
+
+
+def test_sentence_id_for_deterministic() -> None:
+    from crucible.corpus import sentence_id_for
+
+    first = sentence_id_for("chk-abc", 0)
+    assert first == sentence_id_for("chk-abc", 0)
+    assert first.startswith("snt-")
+    assert first != sentence_id_for("chk-abc", 1)
+    assert first != sentence_id_for("chk-other", 0)
+
+
+def test_derive_sentences_from_chunks_deterministic() -> None:
+    """Sentences are derived from stored chunk text, in stable order."""
+    from crucible.corpus import derive_sentences
+
+    chunks = chunk_source_text("src-abc", "Hello world. How are you?\nFine!")
+    sentences = derive_sentences(chunks)
+    assert [s.text for s in sentences] == ["Hello world.", "How are you?", "Fine!"]
+    assert [s.sentence_index for s in sentences] == [0, 1, 2]
+    assert all(s.chunk_id == chunks[0].chunk_id for s in sentences)
+    assert derive_sentences(chunks) == sentences
+
+
+def test_tfidf_hand_computed_cosine() -> None:
+    """TF-IDF matches a hand-computed cosine (stdlib math, deterministic)."""
+    import math
+
+    from crucible.corpus import tfidf_scores
+
+    s1 = _sentence("chk-1", "src-1", 0, "cat cat dog")
+    s2 = _sentence("chk-2", "src-2", 0, "dog bird")
+    sentences = [s1, s2]
+    # Corpus: N=2; df(cat)=1, df(dog)=2, df(bird)=1.
+    idf_cat = math.log(3 / 2) + 1.0
+    # Query "cat": single term -> normalized query vector {cat: 1.0}.
+    # s1: tf(cat)=2/3, tf(dog)=1/3; idf(dog)=ln(3/3)+1=1.
+    w_cat = (2 / 3) * idf_cat
+    w_dog = 1 / 3
+    norm_s1 = math.sqrt(w_cat * w_cat + w_dog * w_dog)
+    expected_s1 = round(w_cat / norm_s1, 6)
+    scored = tfidf_scores("cat", sentences)
+    assert [s.sentence_id for s, _ in scored] == [s1.sentence_id]
+    assert scored[0][1] == expected_s1
+    # Query "dog" scores BOTH sentences; ordering matches hand computation.
+    idf_bird = math.log(3 / 2) + 1.0
+    norm_s2 = math.sqrt((0.5**2) + ((0.5 * idf_bird) ** 2))
+    expected_s1_dog = round((1 / 3) / norm_s1, 6)
+    expected_s2_dog = round(0.5 / norm_s2, 6)
+    scored_dog = tfidf_scores("dog", sentences)
+    assert {s.sentence_id for s, _ in scored_dog} == {s1.sentence_id, s2.sentence_id}
+    by_id = {s.sentence_id: score for s, score in scored_dog}
+    assert by_id[s1.sentence_id] == expected_s1_dog
+    assert by_id[s2.sentence_id] == expected_s2_dog
+    expected_order = sorted(
+        [s1.sentence_id, s2.sentence_id],
+        key=lambda sid: (-by_id[sid], sid),
+    )
+    assert [s.sentence_id for s, _ in scored_dog] == expected_order
+
+
+def test_tfidf_unknown_query_terms_and_empty_inputs() -> None:
+    from crucible.corpus import tfidf_scores
+
+    s1 = _sentence("chk-1", "src-1", 0, "cat dog")
+    assert tfidf_scores("zebra", [s1]) == []  # no corpus terms -> no hits
+    assert tfidf_scores("cat", []) == []
+    assert tfidf_scores("", [s1]) == []
+
+
+def test_tfidf_deterministic_exact_repeat() -> None:
+    from crucible.corpus import tfidf_scores
+
+    sentences = [
+        _sentence("chk-1", "src-1", 0, "the cat sat on the mat"),
+        _sentence("chk-2", "src-2", 0, "the dog sat on the log"),
+        _sentence("chk-3", "src-3", 0, "quantum chromodynamics"),
+    ]
+    assert tfidf_scores("sat", sentences) == tfidf_scores("sat", sentences)
+
+
+# --- semantic_search: TF-IDF backend -------------------------------------------
+
+
+def _two_topics(tmp_path: Path) -> tuple[sqlite3.Connection, str, str]:
+    conn = _conn(tmp_path)
+    src_cats = _register(conn, tmp_path, "s1", "https://a.example/cats")
+    src_quantum = _register(conn, tmp_path, "s1", "https://b.example/quantum")
+    index_source_text(conn, "s1", src_cats, "the cat sat on the mat. the cat slept.")
+    index_source_text(conn, "s1", src_quantum, "quantum chromodynamics lattice theory.")
+    return conn, src_cats, src_quantum
+
+
+def test_semantic_search_tfidf_ranks_topical_chunk_first(tmp_path: Path) -> None:
+    from crucible.corpus import semantic_search
+
+    conn, src_cats, src_quantum = _two_topics(tmp_path)
+    try:
+        result = semantic_search(conn, tmp_path, "s1", "cat sat mat")
+        assert result.backend == "tfidf"
+        assert result.query == "cat sat mat"
+        assert result.hits
+        assert result.hits[0].source_id == src_cats
+        assert all(hit.source_id != src_quantum for hit in result.hits)
+        top = result.hits[0]
+        assert 0 < top.score <= 1
+        assert top.score == round(top.score, 6)
+        assert top.clues
+        for clue in top.clues:
+            assert 0 < clue.score <= 1
+            assert clue.score == round(clue.score, 6)
+    finally:
+        conn.close()
+
+
+def test_semantic_search_tfidf_groups_clues_by_parent_chunk(tmp_path: Path) -> None:
+    """One chunk with two matching sentences -> ONE hit with TWO clues."""
+    from crucible.corpus import semantic_search
+
+    conn = _conn(tmp_path)
+    try:
+        src = _register(conn, tmp_path, "s1", "https://a.example/x")
+        index_source_text(conn, "s1", src, "cats are great animals. cats are lovely pets.")
+        result = semantic_search(conn, tmp_path, "s1", "cats")
+        assert len(result.hits) == 1
+        hit = result.hits[0]
+        assert len(hit.clues) == 2
+        assert hit.score == max(clue.score for clue in hit.clues)
+        # Clues are ordered deterministically: score desc, sentence_id asc.
+        assert hit.clues == sorted(hit.clues, key=lambda c: (-c.score, c.sentence_id))
+    finally:
+        conn.close()
+
+
+def test_semantic_search_tfidf_deterministic_across_reconnects(tmp_path: Path) -> None:
+    from crucible.corpus import semantic_search
+
+    conn, _, _ = _two_topics(tmp_path)
+    try:
+        first = semantic_search(conn, tmp_path, "s1", "cat")
+        second = semantic_search(conn, tmp_path, "s1", "cat")
+        assert first == second
+    finally:
+        conn.close()
+    again = _conn(tmp_path)
+    try:
+        assert semantic_search(again, tmp_path, "s1", "cat") == first
+    finally:
+        again.close()
+
+
+def test_semantic_search_tfidf_no_match_and_empty_corpus(tmp_path: Path) -> None:
+    from crucible.corpus import semantic_search
+
+    conn, _, _ = _two_topics(tmp_path)
+    try:
+        assert semantic_search(conn, tmp_path, "s1", "zebra unicorn").hits == []
+    finally:
+        conn.close()
+    empty = _conn(tmp_path / "other", "s2")
+    try:
+        assert semantic_search(empty, tmp_path / "other", "s2", "cat").hits == []
+    finally:
+        empty.close()
+
+
+def test_semantic_search_input_validation(tmp_path: Path) -> None:
+    from crucible.corpus import semantic_search
+
+    conn, _, _ = _two_topics(tmp_path)
+    try:
+        with pytest.raises(CrucibleError) as excinfo:
+            semantic_search(conn, tmp_path, "s1", "  ")
+        assert excinfo.value.code == "CRUCIBLE_INPUT_INVALID"
+        with pytest.raises(CrucibleError) as excinfo:
+            semantic_search(conn, tmp_path, "s1", "cat", limit=0)
+        assert excinfo.value.code == "CRUCIBLE_INPUT_INVALID"
+        with pytest.raises(CrucibleError) as excinfo:
+            semantic_search(conn, tmp_path, "s1", "cat", backend="bogus")
+        assert excinfo.value.code == "CRUCIBLE_INPUT_INVALID"
+        with pytest.raises(CrucibleError) as excinfo:
+            semantic_search(conn, tmp_path, "../escape", "cat")
+        assert excinfo.value.code == "CRUCIBLE_SESSION_INVALID"
+    finally:
+        conn.close()
+
+
+# --- semantic_search: VectorIndex Protocol seam (fake lancedb path) -----------
+
+
+class FakeVectorIndex:
+    """Deterministic VectorIndex fake: word-overlap scoring, no network/models."""
+
+    def __init__(self) -> None:
+        self.synced: dict[str, list[SentenceRecord]] = {}
+        self.search_calls: list[tuple[str, str, int]] = []
+
+    def sync(self, *, session_id: str, sentences: Sequence[SentenceRecord]) -> None:
+        self.synced[session_id] = list(sentences)
+
+    def search(self, *, session_id: str, query: str, limit: int) -> list[VectorHit]:
+        self.search_calls.append((session_id, query, limit))
+        query_words = set(query.casefold().split())
+        scored: list[tuple[SentenceRecord, float]] = []
+        for sentence in self.synced.get(session_id, []):
+            words = set(sentence.text.casefold().split())
+            overlap = len(query_words & words)
+            if overlap and query_words:
+                scored.append((sentence, overlap / len(query_words)))
+        scored.sort(key=lambda pair: (-pair[1], pair[0].sentence_id))
+        return [
+            VectorHit(
+                sentence_id=s.sentence_id,
+                chunk_id=s.chunk_id,
+                source_id=s.source_id,
+                score=round(score, 6),
+            )
+            for s, score in scored[:limit]
+        ]
+
+
+def test_fake_vector_index_satisfies_the_protocol() -> None:
+    from crucible.corpus import VectorIndex
+
+    assert isinstance(FakeVectorIndex(), VectorIndex)
+
+
+def test_semantic_search_lancedb_with_fake_index(tmp_path: Path) -> None:
+    """backend='lancedb' over the Protocol seam: sync + search + grouping."""
+    from crucible.corpus import SENTENCE_POOL_MULTIPLIER, semantic_search
+
+    conn, src_cats, _ = _two_topics(tmp_path)
+    try:
+        fake = FakeVectorIndex()
+        result = semantic_search(
+            conn, tmp_path, "s1", "cat sat", backend="lancedb", vector_index=fake
+        )
+        assert result.backend == "lancedb"
+        assert result.hits
+        assert result.hits[0].source_id == src_cats
+        # The index was synced with every derived sentence of the session.
+        synced_ids = [s.sentence_id for s in fake.synced["s1"]]
+        assert len(synced_ids) >= 3
+        assert len(synced_ids) == len(set(synced_ids))
+        # Search was asked for a sentence pool (limit * multiplier).
+        assert fake.search_calls == [("s1", "cat sat", 10 * SENTENCE_POOL_MULTIPLIER)]
+        # Grouping: chunk score = max clue score; clues sorted deterministically.
+        for hit in result.hits:
+            assert hit.score == max(clue.score for clue in hit.clues)
+    finally:
+        conn.close()
+
+
+def test_semantic_search_lancedb_limit_passed_through(tmp_path: Path) -> None:
+    from crucible.corpus import SENTENCE_POOL_MULTIPLIER, semantic_search
+
+    conn, _, _ = _two_topics(tmp_path)
+    try:
+        fake = FakeVectorIndex()
+        result = semantic_search(
+            conn, tmp_path, "s1", "cat", backend="lancedb", vector_index=fake, limit=1
+        )
+        assert len(result.hits) <= 1
+        assert fake.search_calls == [("s1", "cat", 1 * SENTENCE_POOL_MULTIPLIER)]
+    finally:
+        conn.close()
+
+
+def test_lancedb_guard_fires_before_any_indexing_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Missing [vectors] extra -> exit 6 BEFORE the backend is constructed."""
+    from crucible import corpus
+    from crucible.corpus import semantic_search
+    from crucible.errors import VECTORS_EXTRA_INSTALL_COMMAND, MissingPrerequisiteError
+
+    conn, _, _ = _two_topics(tmp_path)
+    constructed: list[bool] = []
+
+    class SpyIndex:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            constructed.append(True)
+
+    monkeypatch.setattr(corpus, "LanceDbVectorIndex", SpyIndex)
+    monkeypatch.setattr(corpus, "find_spec", lambda name: None)
+    try:
+        with pytest.raises(CrucibleError) as excinfo:
+            semantic_search(conn, tmp_path, "s1", "cat", backend="lancedb")
+        assert excinfo.value.code == "CRUCIBLE_VECTORS_NOT_INSTALLED"
+        assert excinfo.value.exit_code == 6
+        assert isinstance(excinfo.value, MissingPrerequisiteError)
+        assert VECTORS_EXTRA_INSTALL_COMMAND in excinfo.value.remediation
+        assert constructed == []  # fail-fast: the backend was never constructed
+    finally:
+        conn.close()
+
+
+def test_lancedb_injected_fake_bypasses_the_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An injected VectorIndex is used as-is even when deps look missing."""
+    from crucible import corpus
+    from crucible.corpus import semantic_search
+
+    conn, src_cats, _ = _two_topics(tmp_path)
+    monkeypatch.setattr(corpus, "find_spec", lambda name: None)
+    try:
+        result = semantic_search(
+            conn, tmp_path, "s1", "cat", backend="lancedb", vector_index=FakeVectorIndex()
+        )
+        assert result.backend == "lancedb"
+        assert result.hits
+        assert result.hits[0].source_id == src_cats
+    finally:
+        conn.close()
+
+
+def test_require_vectors_extra_passes_when_importable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from crucible import corpus
+    from crucible.corpus import require_vectors_extra
+
+    monkeypatch.setattr(corpus, "find_spec", lambda name: object())
+    require_vectors_extra()  # must not raise

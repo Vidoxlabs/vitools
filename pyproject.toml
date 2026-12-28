@@ -51,3 +51,11 @@ strict = true
 [[tool.mypy.overrides]]
 module = ["mlx_whisper", "mlx_whisper.*", "faster_whisper", "faster_whisper.*"]
 ignore_missing_imports = true
+
+# Crucible [vectors] extra: lancedb/fastembed are imported lazily inside
+# crucible.corpus.LanceDbVectorIndex and are absent from base installs
+# (the find_spec guard raises CRUCIBLE_VECTORS_NOT_INSTALLED exit 6), so
+# mypy must not require their stubs — same pattern as the ASR backends.
+[[tool.mypy.overrides]]
+module = ["lancedb", "lancedb.*", "fastembed", "fastembed.*"]
+ignore_missing_imports = true

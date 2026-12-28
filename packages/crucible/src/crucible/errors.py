@@ -26,6 +26,16 @@ EXIT_CODE_INTERNAL = 1
 #: Exit code shared by every missing-optional-prerequisite failure.
 EXIT_CODE_MISSING_PREREQUISITE = 6
 
+#: The exact uvx install command for the [vectors] extra (M3). Keep the
+#: package name, git ref, subdirectory, and MCP binary in sync with
+#: packages/crucible/vitool.toml (a test in tests/test_crucible_errors.py
+#: enforces this, mirroring yt-md's [asr] command test).
+VECTORS_EXTRA_INSTALL_COMMAND = (
+    'uvx --from "vitools-crucible[vectors] @ '
+    "git+https://github.com/Vioxniv/vitools.git@crucible-v0.1.0"
+    '#subdirectory=packages/crucible" crucible-mcp'
+)
+
 #: Deterministic mapping of every error code to its CLI exit code.
 ERROR_EXIT_CODES: dict[str, int] = {
     "CRUCIBLE_PATH_UNSAFE": 2,
@@ -77,9 +87,8 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
         "and pydantic importable)."
     ),
     "CRUCIBLE_VECTORS_NOT_INSTALLED": (
-        "Install the vectors extra (vitools-crucible[vectors]: lancedb + "
-        "fastembed) to use corpus vector search; the base install stays "
-        "keyword-only."
+        "Install the [vectors] extra (lancedb + ONNX-based fastembed, NO "
+        "torch) and re-run: " + VECTORS_EXTRA_INSTALL_COMMAND
     ),
     "CRUCIBLE_SANDBOX_NOT_INSTALLED": (
         "Install the sandbox extra (vitools-crucible[sandbox]: e2b or modal) "

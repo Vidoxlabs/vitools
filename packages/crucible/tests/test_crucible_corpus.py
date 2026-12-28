@@ -746,3 +746,169 @@ def test_require_vectors_extra_passes_when_importable(
 
     monkeypatch.setattr(corpus, "find_spec", lambda name: object())
     require_vectors_extra()  # must not raise
+
+
+# --- chunk_read + the per-agent read_chunks Context Tracker -------------------
+
+
+def _three_chunk_source(tmp_path: Path) -> tuple[sqlite3.Connection, str]:
+    """One source whose text chunks into exactly three parent chunks."""
+    conn = _conn(tmp_path)
+    src = _register(conn, tmp_path, "s1", "https://a.example/three")
+    text = f"{_sent(600)} {_sent(600)} {_sent(600)}"
+    chunks = index_source_text(conn, "s1", src, text)
+    assert len(chunks) == 3
+    return conn, src
+
+
+def test_chunk_read_returns_chunk_and_neighbors(tmp_path: Path) -> None:
+    from crucible.corpus import chunk_read
+
+    conn, src = _three_chunk_source(tmp_path)
+    try:
+        middle = chunk_id_for(src, 1)
+        result = chunk_read(conn, "s1", middle, agent_id="agent-1")
+        assert result.chunk.chunk_id == middle
+        assert result.chunk.already_read is False
+        assert [n.chunk_index for n in result.neighbors] == [0, 2]
+        assert all(n.source_id == src for n in result.neighbors)
+        assert all(n.already_read is False for n in result.neighbors)
+        # Every returned chunk was recorded with its tokens.
+        assert result.agent_tokens_read == sum(
+            [result.chunk.token_count, *[n.token_count for n in result.neighbors]]
+        )
+    finally:
+        conn.close()
+
+
+def test_chunk_read_neighbors_respect_source_boundaries(tmp_path: Path) -> None:
+    """No neighbor across different sources, even at adjacent chunk indexes."""
+    from crucible.corpus import chunk_read
+
+    conn = _conn(tmp_path)
+    try:
+        src_a = _register(conn, tmp_path, "s1", "https://a.example/a")
+        src_b = _register(conn, tmp_path, "s1", "https://b.example/b")
+        index_source_text(conn, "s1", src_a, f"{_sent(600)} {_sent(600)}")
+        index_source_text(conn, "s1", src_b, f"{_sent(600)} {_sent(600)}")
+        # Last chunk of source A: the +1 neighbor must NOT be source B's chunk 0.
+        result = chunk_read(conn, "s1", chunk_id_for(src_a, 1), agent_id="agent-1")
+        assert [n.chunk_index for n in result.neighbors] == [0]
+        assert all(n.source_id == src_a for n in result.neighbors)
+        # First chunk of source B: only its own +1 neighbor.
+        result_b = chunk_read(conn, "s1", chunk_id_for(src_b, 0), agent_id="agent-1")
+        assert [n.chunk_index for n in result_b.neighbors] == [1]
+        assert all(n.source_id == src_b for n in result_b.neighbors)
+    finally:
+        conn.close()
+
+
+def test_chunk_read_single_chunk_has_no_neighbors(tmp_path: Path) -> None:
+    from crucible.corpus import chunk_read
+
+    conn = _conn(tmp_path)
+    try:
+        src = _register(conn, tmp_path, "s1", "https://a.example/one")
+        index_source_text(conn, "s1", src, "only one chunk here.")
+        result = chunk_read(conn, "s1", chunk_id_for(src, 0), agent_id="agent-1")
+        assert result.neighbors == []
+        assert result.agent_tokens_read == result.chunk.token_count
+    finally:
+        conn.close()
+
+
+def test_chunk_read_duplicate_policy_never_double_counts(tmp_path: Path) -> None:
+    """Re-reading returns content with already_read=True and adds NO tokens."""
+    from crucible.corpus import agent_tokens_read, chunk_read
+
+    conn, src = _three_chunk_source(tmp_path)
+    try:
+        chunk_id = chunk_id_for(src, 1)
+        first = chunk_read(conn, "s1", chunk_id, agent_id="agent-1")
+        assert first.chunk.already_read is False
+        rows_after_first = int(conn.execute("SELECT COUNT(*) FROM read_chunks").fetchone()[0])
+        assert rows_after_first == 3  # requested + 2 neighbors recorded
+        tokens_after_first = agent_tokens_read(conn, "s1", "agent-1")
+        assert tokens_after_first == first.agent_tokens_read
+
+        second = chunk_read(conn, "s1", chunk_id, agent_id="agent-1")
+        assert second.chunk.already_read is True
+        assert all(n.already_read for n in second.neighbors)
+        assert second.chunk.text == first.chunk.text  # content still returned
+        rows_after_second = int(conn.execute("SELECT COUNT(*) FROM read_chunks").fetchone()[0])
+        assert rows_after_second == rows_after_first  # NO new rows
+        assert agent_tokens_read(conn, "s1", "agent-1") == tokens_after_first  # NO double count
+        assert second.agent_tokens_read == tokens_after_first
+    finally:
+        conn.close()
+
+
+def test_chunk_read_tracker_is_per_agent(tmp_path: Path) -> None:
+    """The same chunk read by a DIFFERENT agent is a fresh read for them."""
+    from crucible.corpus import agent_tokens_read, chunk_read
+
+    conn, src = _three_chunk_source(tmp_path)
+    try:
+        chunk_id = chunk_id_for(src, 0)
+        chunk_read(conn, "s1", chunk_id, agent_id="agent-1")
+        tokens_a = agent_tokens_read(conn, "s1", "agent-1")
+        other = chunk_read(conn, "s1", chunk_id, agent_id="agent-2")
+        assert other.chunk.already_read is False  # fresh for agent-2
+        assert agent_tokens_read(conn, "s1", "agent-2") == other.agent_tokens_read
+        assert agent_tokens_read(conn, "s1", "agent-1") == tokens_a  # agent-1 unchanged
+        assert agent_tokens_read(conn, "s1", "agent-2") > 0
+    finally:
+        conn.close()
+
+
+def test_chunk_read_partial_reread_marks_only_seen_chunks(tmp_path: Path) -> None:
+    """Reading an edge chunk after the middle: only unseen chunks are recorded."""
+    from crucible.corpus import chunk_read
+
+    conn, src = _three_chunk_source(tmp_path)
+    try:
+        chunk_read(conn, "s1", chunk_id_for(src, 1), agent_id="agent-1")  # records 0,1,2
+        edge = chunk_read(conn, "s1", chunk_id_for(src, 0), agent_id="agent-1")
+        assert edge.chunk.already_read is True
+        assert all(n.already_read for n in edge.neighbors)
+        # A fresh agent reading the edge records only what it returns.
+        fresh = chunk_read(conn, "s1", chunk_id_for(src, 0), agent_id="agent-9")
+        assert fresh.chunk.already_read is False
+        assert [n.chunk_index for n in fresh.neighbors] == [1]
+        assert fresh.neighbors[0].already_read is False
+    finally:
+        conn.close()
+
+
+def test_chunk_read_unknown_chunk_and_blank_agent_raise(tmp_path: Path) -> None:
+    from crucible.corpus import chunk_read
+
+    conn, src = _three_chunk_source(tmp_path)
+    try:
+        with pytest.raises(CrucibleError) as excinfo:
+            chunk_read(conn, "s1", "chk-nonexistent", agent_id="agent-1")
+        assert excinfo.value.code == "CRUCIBLE_INPUT_INVALID"
+        with pytest.raises(CrucibleError) as excinfo:
+            chunk_read(conn, "s1", chunk_id_for(src, 0), agent_id="  ")
+        assert excinfo.value.code == "CRUCIBLE_INPUT_INVALID"
+        with pytest.raises(CrucibleError) as excinfo:
+            chunk_read(conn, "../escape", chunk_id_for(src, 0), agent_id="agent-1")
+        assert excinfo.value.code == "CRUCIBLE_SESSION_INVALID"
+    finally:
+        conn.close()
+
+
+def test_chunk_read_deterministic_across_identical_sessions(tmp_path: Path) -> None:
+    """Same content in two fresh roots -> byte-identical read results."""
+    from crucible.corpus import chunk_read
+
+    results = []
+    for root in (tmp_path / "r1", tmp_path / "r2"):
+        conn = _conn(root)
+        try:
+            src = _register(conn, root, "s1", "https://a.example/three")
+            index_source_text(conn, "s1", src, f"{_sent(600)} {_sent(600)} {_sent(600)}")
+            results.append(chunk_read(conn, "s1", chunk_id_for(src, 1), agent_id="agent-1"))
+        finally:
+            conn.close()
+    assert results[0] == results[1]

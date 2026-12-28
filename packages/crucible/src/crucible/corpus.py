@@ -779,6 +779,154 @@ def semantic_search(
     )
 
 
+# ---------------------------------------------------------------------------
+# chunk_read + the per-agent read_chunks Context Tracker
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ChunkRead:
+    """One chunk returned by :func:`chunk_read` (raw text; see module notes).
+
+    ``text`` is the RAW stored chunk text. Tool/CLI outputs that surface it
+    must wrap it with :func:`crucible.security.wrap_untrusted` (the MCP
+    layer does); storage in ``corpus_chunks`` stays raw by design.
+    """
+
+    chunk_id: str
+    source_id: str
+    chunk_index: int
+    token_count: int
+    text: str
+    already_read: bool
+
+
+@dataclass(frozen=True)
+class ChunkReadResult:
+    """The chunk_read return: requested chunk + same-source neighbors + totals."""
+
+    chunk: ChunkRead
+    neighbors: list[ChunkRead]
+    agent_tokens_read: int
+
+
+def read_record_id_for(session_id: str, agent_id: str, source_id: str, chunk_index: int) -> str:
+    """Deterministic read-record id: ``rc-<sha256(session\\nagent\\nsrc\\nidx)[:16]>``."""
+    material = chr(10).join([session_id, agent_id, source_id, str(chunk_index)])
+    return f"rc-{sha256_hex(material)[:16]}"
+
+
+def agent_tokens_read(conn: sqlite3.Connection, session_id: str, agent_id: str) -> int:
+    """The agent's total recorded read tokens in the session (read-only SUM)."""
+    row = conn.execute(
+        "SELECT COALESCE(SUM(token_count), 0) FROM read_chunks "
+        "WHERE session_id = ? AND agent_id = ?",
+        (session_id, agent_id),
+    ).fetchone()
+    return int(row[0])
+
+
+def _load_chunk_row(conn: sqlite3.Connection, session_id: str, chunk_id: str) -> Chunk | None:
+    """One chunk row of a session (read-only); None when unknown."""
+    row = conn.execute(
+        "SELECT chunk_id, source_id, chunk_index, token_count, text, sha256 "
+        "FROM corpus_chunks WHERE session_id = ? AND chunk_id = ?",
+        (session_id, chunk_id),
+    ).fetchone()
+    if row is None:
+        return None
+    return Chunk(
+        chunk_id=str(row[0]),
+        source_id=str(row[1]),
+        chunk_index=int(row[2]),
+        token_count=int(row[3]),
+        text=str(row[4]),
+        sha256=str(row[5]),
+    )
+
+
+def chunk_read(
+    conn: sqlite3.Connection,
+    session_id: str,
+    chunk_id: str,
+    *,
+    agent_id: str,
+    now: Callable[[], str] = utcnow_iso,
+) -> ChunkReadResult:
+    """Read one chunk plus its +/- 1 same-source neighbors, with tracking.
+
+    Every RETURNED chunk (the requested one and each existing neighbor) is
+    recorded in the per-agent ``read_chunks`` Context Tracker inside ONE
+    ``BEGIN IMMEDIATE`` transaction. Duplicate policy (deterministic): a
+    chunk this agent already read is returned with ``already_read=True``
+    and inserts NO new row (``INSERT OR IGNORE`` on the
+    ``UNIQUE(session_id, agent_id, source_id, chunk_index)`` constraint,
+    so concurrent re-reads are race-safe), which means the agent's summed
+    ``token_count`` never double-counts re-reads. Neighbors never cross
+    source boundaries. Unknown chunk ids and blank agent ids raise
+    ``CRUCIBLE_INPUT_INVALID``.
+    """
+    validate_session_id(session_id)
+    if not agent_id.strip():
+        raise CrucibleError.input_invalid("agent_id must not be blank")
+    with write_transaction(conn):
+        chunk = _load_chunk_row(conn, session_id, chunk_id)
+        if chunk is None:
+            raise CrucibleError.input_invalid(
+                f"unknown chunk id {chunk_id!r} in session {session_id!r}; "
+                "index a source first (crucible_corpus action='index')"
+            )
+        neighbor_rows = conn.execute(
+            "SELECT chunk_id, source_id, chunk_index, token_count, text, sha256 "
+            "FROM corpus_chunks WHERE session_id = ? AND source_id = ? "
+            "AND chunk_index IN (?, ?) ORDER BY chunk_index ASC",
+            (session_id, chunk.source_id, chunk.chunk_index - 1, chunk.chunk_index + 1),
+        ).fetchall()
+        stamp = now()
+
+        def record(row: Chunk) -> ChunkRead:
+            cursor = conn.execute(
+                "INSERT OR IGNORE INTO read_chunks (chunk_id, session_id, agent_id, "
+                "source_id, chunk_index, sha256, read_at, token_count) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    read_record_id_for(session_id, agent_id, row.source_id, row.chunk_index),
+                    session_id,
+                    agent_id,
+                    row.source_id,
+                    row.chunk_index,
+                    row.sha256,
+                    stamp,
+                    row.token_count,
+                ),
+            )
+            return ChunkRead(
+                chunk_id=row.chunk_id,
+                source_id=row.source_id,
+                chunk_index=row.chunk_index,
+                token_count=row.token_count,
+                text=row.text,
+                already_read=cursor.rowcount == 0,
+            )
+
+        requested = record(chunk)
+        neighbors = [
+            record(
+                Chunk(
+                    chunk_id=str(row[0]),
+                    source_id=str(row[1]),
+                    chunk_index=int(row[2]),
+                    token_count=int(row[3]),
+                    text=str(row[4]),
+                    sha256=str(row[5]),
+                )
+            )
+            for row in neighbor_rows
+        ]
+        total = agent_tokens_read(conn, session_id, agent_id)
+    return ChunkReadResult(chunk=requested, neighbors=neighbors, agent_tokens_read=total)
+
+
 __all__ = [
     "DEFAULT_EMBED_MODEL",
     "DEFAULT_SEARCH_LIMIT",
@@ -790,6 +938,8 @@ __all__ = [
     "SENTENCE_POOL_MULTIPLIER",
     "Chunk",
     "ChunkHit",
+    "ChunkRead",
+    "ChunkReadResult",
     "LanceDbVectorIndex",
     "SemanticChunkHit",
     "SemanticSearchResult",
@@ -797,13 +947,16 @@ __all__ = [
     "SentenceRecord",
     "VectorHit",
     "VectorIndex",
+    "agent_tokens_read",
     "chunk_id_for",
+    "chunk_read",
     "chunk_source_text",
     "chunk_text",
     "count_tokens",
     "derive_sentences",
     "index_source_text",
     "keyword_search",
+    "read_record_id_for",
     "require_vectors_extra",
     "semantic_search",
     "sentence_id_for",

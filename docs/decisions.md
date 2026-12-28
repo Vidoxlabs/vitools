@@ -3151,3 +3151,40 @@ evidence chain. No package behavior changes.
   `site/guides/crucible.md`, `test_crucible_visuals.py`, restore the
   scaffold PNGs and `brand_color = "#B45309"`, remove the
   `[tools.visceral]` opt-out, and re-run `uv run vitools sync`.
+
+## 2026-12-28 (Crucible final integration: draft PR #7, clients re-run, CI still blocked)
+
+- **Integration:** all milestone branches (`crucible/m1`..`m6`, `m5b`)
+  merged ff-only into `feat/crucible` @ `1cd3ac5` and pushed; **draft
+  PR #7** opened (`feat/crucible` → `main`, MERGEABLE):
+  https://github.com/Vidoxlabs/vitools/pull/7. No review comments at
+  open. Milestone worktrees/branches cleaned up (m1–m6, m5b); the
+  integration worktree `/Users/viotic/Development/vitools-crucible`
+  remains on `feat/crucible`.
+- **`vitools clients` re-run on the integrated head: exit 0.**
+  claude-code 2.1.358 pass (validate --strict ok root + 4 plugins;
+  marketplace added; 4 installed; 3 MCP servers; 12 skills), codex
+  0.180.0 pass (4 plugins, 3 servers via uvx), opencode 1.19.6 pass
+  (opencode.jsonc V2 accepted, 3 servers connected), mistral-vibe 3.2.9
+  not verified (credential-free run; generated config VALID per
+  `vibe config schema`; plugin loading needs sign-in — same limitation
+  as every prior round). "OK: no available client failed."
+- **CI final state: still account-blocked.** Push run `52239939122`
+  and PR run `52240138007` on `1cd3ac5` both failed pre-runner (all
+  jobs steps=0, 3–8 s, no logs); rerun of M3 run `52226725431`
+  (attempt=2) failed identically. Byte-identical workflow files passed
+  34 min before the block began (~04:07 UTC); Dependabot runs queued on
+  main 24 h+. Owner action: Settings → Billing → Actions usage /
+  status.github.com. All milestone CI states recorded honestly in
+  docs/STATUS.md; no gate claim rests on CI.
+- **Owed follow-ups (owner decisions):** (1) visceral site guide —
+  `[tools.visceral] site = false` opt-out is in place meanwhile;
+  (2) PR #5 (`feat/yt-md-proxy-rrt`) still an open draft needing a
+  rebase onto post-#6 main (STATUS.md/decisions.md conflicts);
+  (3) after PR #7 merges: tag `crucible-v0.1.0` to trigger the release
+  dry-run → draft release path; (4) post-PR-#5 follow-up to move
+  crucible's network/secret declarations into `[runtime.extras.*]`
+  tables once that schema extension lands.
+- Reverse: close PR #7, delete `feat/crucible`, and revert the
+  integration merge; per-milestone reverse paths are in the M1–M6
+  entries above.

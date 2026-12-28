@@ -315,12 +315,25 @@ DoD gate checklist (all LOCAL, 2026-12-28):
 | Concurrency suites 10× | PASS | 4 suites × 10/10 |
 | Base install size | PASS | **29.3 MiB** fresh venv (target ~65 MiB; M1 was 29.4) |
 
-**CI status (orchestrator, appended after push):** PENDING — GitHub Actions
-remains account-blocked (see M2 note); the orchestrator pushes this
-milestone and retries CI. All gates above are LOCAL evidence only.
+**CI status (orchestrator, final):** PENDING — GitHub Actions remains
+account-blocked (see M2 note). Push runs `52239939122` and PR run
+`52240138007` on head `1cd3ac5` both failed pre-runner (every job
+steps=0, 3–8 s, no logs); a rerun of the M3 run also failed identically
+(attempt=2). All gates above are LOCAL evidence only; the block is
+account-level (likely private-repo Actions minutes quota) — owner action:
+check Settings → Billing → Actions usage.
 
-NOT pushed (orchestrator integrates and pushes). See docs/decisions.md
-"2026-12-28 (Crucible M6...)" for every decision + reverse path.
+**Integration state (orchestrator, 2026-12-28):** milestone branches
+merged ff-only into `feat/crucible` @ `1cd3ac5`, pushed; **draft PR #7**
+(`feat/crucible` → `main`, MERGEABLE, no review comments yet):
+https://github.com/Vidoxlabs/vitools/pull/7. `vitools clients` re-run on
+the integrated head: **exit 0** — claude-code 2.1.358 pass (4 plugins,
+3 MCP servers, 12 skills), codex 0.180.0 pass, opencode 1.19.6 pass
+(3 servers connected), mistral-vibe 3.2.9 not verified (config VALID per
+`vibe config schema`; plugin loading needs sign-in — consistent with
+prior rounds). M6 worktree + `crucible/m6` branch cleaned up. See
+docs/decisions.md "2026-12-28 (Crucible M6...)" for every decision +
+reverse path.
 
 ## Visceral tool (WO-V0..WO-V3c, branch `feat/visceral` — draft PR #6)
 

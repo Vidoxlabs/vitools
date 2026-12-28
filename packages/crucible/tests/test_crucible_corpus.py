@@ -21,10 +21,14 @@ from crucible.corpus import (
     chunk_source_text,
     chunk_text,
     count_tokens,
+    index_source_text,
+    keyword_search,
     split_sentences,
 )
+from crucible.errors import CrucibleError
 from crucible.search import count_tokens as m2_count_tokens
 from crucible.security import sha256_hex
+from crucible.sources import SourceInput, register_sources
 
 # --- helpers ---------------------------------------------------------------
 
@@ -42,6 +46,11 @@ def _sent(tokens: int) -> str:
 
 def _conn(tmp_path: Path, session_id: str = "s1") -> sqlite3.Connection:
     return db.connect_session(tmp_path, session_id)
+
+
+def _register(conn: sqlite3.Connection, tmp_path: Path, session_id: str, key: str) -> str:
+    """Register one source and return its deterministic source id."""
+    return register_sources(conn, tmp_path, session_id, [SourceInput(key=key, url=key)])[0]
 
 
 # --- token definition consistency with M2 -----------------------------------
@@ -189,3 +198,207 @@ def test_chunk_source_text_deterministic_bytes() -> None:
     first = chunk_source_text("src-abc", text)
     second = chunk_source_text("src-abc", text)
     assert first == second
+
+
+# --- index_source_text -------------------------------------------------------
+
+
+def test_index_source_text_stores_chunks(tmp_path: Path) -> None:
+    conn = _conn(tmp_path)
+    try:
+        source_id = _register(conn, tmp_path, "s1", "https://a.example/x")
+        text = f"{_sent(600)} {_sent(600)}"
+        chunks = index_source_text(conn, "s1", source_id, text)
+        assert len(chunks) == 2
+        rows = conn.execute(
+            "SELECT chunk_id, source_id, chunk_index, token_count, text, sha256 "
+            "FROM corpus_chunks ORDER BY chunk_index"
+        ).fetchall()
+        assert len(rows) == 2
+        for index, row in enumerate(rows):
+            assert str(row[0]) == chunk_id_for(source_id, index)
+            assert str(row[1]) == source_id
+            assert int(row[2]) == index
+            assert int(row[3]) == 600
+            assert str(row[5]) == sha256_hex(str(row[4]))
+    finally:
+        conn.close()
+
+
+def test_index_source_text_reindex_replaces_and_fts_stays_consistent(tmp_path: Path) -> None:
+    """Re-indexing deletes old chunks (triggers clean FTS) and inserts new."""
+    conn = _conn(tmp_path)
+    try:
+        source_id = _register(conn, tmp_path, "s1", "https://a.example/x")
+        index_source_text(conn, "s1", source_id, "alpha beta gamma. old uniqueword.")
+        index_source_text(conn, "s1", source_id, "delta epsilon zeta. new uniqueword.")
+        rows = conn.execute("SELECT text FROM corpus_chunks").fetchall()
+        assert len(rows) == 1
+        assert "new uniqueword" in str(rows[0][0])
+        assert "old uniqueword" not in str(rows[0][0])
+        # FTS reflects the replacement in both directions.
+        assert keyword_search(conn, "s1", "uniqueword")  # new text found
+        hits_old = keyword_search(conn, "s1", "alpha")
+        assert hits_old == []
+    finally:
+        conn.close()
+
+
+def test_index_source_text_unknown_source_raises(tmp_path: Path) -> None:
+    conn = _conn(tmp_path)
+    try:
+        with pytest.raises(CrucibleError) as excinfo:
+            index_source_text(conn, "s1", "src-missing", "text")
+        assert excinfo.value.code == "CRUCIBLE_INPUT_INVALID"
+    finally:
+        conn.close()
+
+
+def test_index_source_text_empty_text_clears_chunks(tmp_path: Path) -> None:
+    conn = _conn(tmp_path)
+    try:
+        source_id = _register(conn, tmp_path, "s1", "https://a.example/x")
+        index_source_text(conn, "s1", source_id, "some content here.")
+        assert index_source_text(conn, "s1", source_id, "") == []
+        assert int(conn.execute("SELECT COUNT(*) FROM corpus_chunks").fetchone()[0]) == 0
+    finally:
+        conn.close()
+
+
+def test_index_source_text_bad_session_id_raises(tmp_path: Path) -> None:
+    conn = _conn(tmp_path)
+    try:
+        with pytest.raises(CrucibleError) as excinfo:
+            index_source_text(conn, "../escape", "src-x", "text")
+        assert excinfo.value.code == "CRUCIBLE_SESSION_INVALID"
+    finally:
+        conn.close()
+
+
+# --- keyword_search ----------------------------------------------------------
+
+
+def _indexed_pair(tmp_path: Path) -> tuple[sqlite3.Connection, str, str]:
+    """Two sources: one with foo_bar()/HTTP 429, one with the words foo bar.
+
+    Both share the token "returns" so multi-hit ordering can be tested.
+    """
+    conn = _conn(tmp_path)
+    src_symbols = _register(conn, tmp_path, "s1", "https://a.example/symbols")
+    src_words = _register(conn, tmp_path, "s1", "https://b.example/words")
+    index_source_text(conn, "s1", src_symbols, "def foo_bar() returns HTTP 429 errors.")
+    index_source_text(conn, "s1", src_words, "the foo bar pattern returns here.")
+    return conn, src_symbols, src_words
+
+
+def test_keyword_search_exact_symbol_match(tmp_path: Path) -> None:
+    """foo_bar() matches the identifier doc, NOT the 'foo bar' words doc."""
+    conn, src_symbols, src_words = _indexed_pair(tmp_path)
+    try:
+        hits = keyword_search(conn, "s1", "foo_bar()")
+        assert [hit.source_id for hit in hits] == [src_symbols]
+        assert hits[0].score > 0
+        # The reverse direction: the separate words "foo bar" do not match
+        # the identifier doc (tokenchars '_' keeps foo_bar one token).
+        hits_words = keyword_search(conn, "s1", "foo bar")
+        assert [hit.source_id for hit in hits_words] == [src_words]
+    finally:
+        conn.close()
+
+
+def test_keyword_search_case_folded_http_429(tmp_path: Path) -> None:
+    conn, src_symbols, _ = _indexed_pair(tmp_path)
+    try:
+        hits = keyword_search(conn, "s1", "http 429")
+        assert [hit.source_id for hit in hits] == [src_symbols]
+        hits_upper = keyword_search(conn, "s1", "HTTP 429")
+        assert [hit.chunk_id for hit in hits_upper] == [hit.chunk_id for hit in hits]
+    finally:
+        conn.close()
+
+
+def test_keyword_search_and_semantics(tmp_path: Path) -> None:
+    """Multi-word queries AND: every query word must be present as a token."""
+    conn, src_symbols, src_words = _indexed_pair(tmp_path)
+    try:
+        # "foo" alone is not a token of the foo_bar doc (foo_bar is one token).
+        assert keyword_search(conn, "s1", "foo errors") == []
+        hits = keyword_search(conn, "s1", "errors http")
+        assert [hit.source_id for hit in hits] == [src_symbols]
+        assert keyword_search(conn, "s1", "foo zebra") == []
+        hits_both = keyword_search(conn, "s1", "returns")
+        assert {hit.source_id for hit in hits_both} == {src_symbols, src_words}
+    finally:
+        conn.close()
+
+
+def test_keyword_search_blank_and_symbol_only_queries_rejected(tmp_path: Path) -> None:
+    conn, _, _ = _indexed_pair(tmp_path)
+    try:
+        with pytest.raises(CrucibleError) as excinfo:
+            keyword_search(conn, "s1", "   ")
+        assert excinfo.value.code == "CRUCIBLE_INPUT_INVALID"
+        with pytest.raises(CrucibleError) as excinfo:
+            keyword_search(conn, "s1", "!!! ???")
+        assert excinfo.value.code == "CRUCIBLE_INPUT_INVALID"
+    finally:
+        conn.close()
+
+
+def test_keyword_search_limit_bounds(tmp_path: Path) -> None:
+    conn, _, _ = _indexed_pair(tmp_path)
+    try:
+        with pytest.raises(CrucibleError) as excinfo:
+            keyword_search(conn, "s1", "foo", limit=0)
+        assert excinfo.value.code == "CRUCIBLE_INPUT_INVALID"
+        with pytest.raises(CrucibleError) as excinfo:
+            keyword_search(conn, "s1", "foo", limit=51)
+        assert excinfo.value.code == "CRUCIBLE_INPUT_INVALID"
+        assert len(keyword_search(conn, "s1", "foo", limit=1)) == 1
+    finally:
+        conn.close()
+
+
+def test_keyword_search_deterministic_ordering_and_scores(tmp_path: Path) -> None:
+    """Same query twice -> identical hits; scores positive, rounded to 9dp."""
+    conn, _, _ = _indexed_pair(tmp_path)
+    try:
+        first = keyword_search(conn, "s1", "returns")
+        second = keyword_search(conn, "s1", "returns")
+        assert first == second
+        assert len(first) == 2
+        for hit in first:
+            assert hit.score > 0
+            assert hit.score == round(hit.score, 9)
+        # Ordering is stable across reconnects (read from a fresh connection).
+    finally:
+        conn.close()
+    again = _conn(tmp_path)
+    try:
+        assert keyword_search(again, "s1", "returns") == first
+    finally:
+        again.close()
+
+
+def test_keyword_search_empty_corpus_returns_no_hits(tmp_path: Path) -> None:
+    conn = _conn(tmp_path)
+    try:
+        assert keyword_search(conn, "s1", "anything") == []
+    finally:
+        conn.close()
+
+
+def test_keyword_search_session_scoping_in_shared_db(tmp_path: Path) -> None:
+    """One database holding two sessions: hits never leak across sessions."""
+    conn = db.connect_at(tmp_path / "state.db")
+    try:
+        src_a = _register(conn, tmp_path, "sA", "https://a.example/x")
+        src_b = _register(conn, tmp_path, "sB", "https://b.example/y")
+        index_source_text(conn, "sA", src_a, "sharedword alpha content.")
+        index_source_text(conn, "sB", src_b, "sharedword beta content.")
+        hits_a = keyword_search(conn, "sA", "sharedword")
+        hits_b = keyword_search(conn, "sB", "sharedword")
+        assert [hit.source_id for hit in hits_a] == [src_a]
+        assert [hit.source_id for hit in hits_b] == [src_b]
+    finally:
+        conn.close()

@@ -90,8 +90,13 @@ that must not index.
 from __future__ import annotations
 
 import re
+import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 
+from crucible.db import utcnow_iso, write_transaction
+from crucible.errors import CrucibleError
+from crucible.paths import validate_session_id
 from crucible.search import TOKEN_RE, count_tokens
 from crucible.security import sha256_hex
 
@@ -220,6 +225,142 @@ def chunk_source_text(
     ]
 
 
+# ---------------------------------------------------------------------------
+# Indexing + keyword search (FTS5 BM25)
+# ---------------------------------------------------------------------------
+
+
+def index_source_text(
+    conn: sqlite3.Connection,
+    session_id: str,
+    source_id: str,
+    text: str,
+    *,
+    now: Callable[[], str] = utcnow_iso,
+) -> list[Chunk]:
+    """Replace one source's chunks with the chunking of ``text``.
+
+    The source must already be registered in the session (fail-closed:
+    ``CRUCIBLE_INPUT_INVALID`` otherwise). All writes run inside ONE
+    ``BEGIN IMMEDIATE`` transaction: the old chunks are deleted first (the
+    schema-v3 triggers remove them from the FTS index atomically), then the
+    new chunks are inserted. Empty text clears the source's chunks. Returns
+    the new chunks in deterministic order.
+    """
+    validate_session_id(session_id)
+    row = conn.execute(
+        "SELECT 1 FROM sources WHERE source_id = ? AND session_id = ?",
+        (source_id, session_id),
+    ).fetchone()
+    if row is None:
+        raise CrucibleError.input_invalid(
+            f"unknown source id {source_id!r} in session {session_id!r}; "
+            "register the source before indexing it"
+        )
+    chunks = chunk_source_text(source_id, text)
+    stamp = now()
+    with write_transaction(conn):
+        conn.execute(
+            "DELETE FROM corpus_chunks WHERE session_id = ? AND source_id = ?",
+            (session_id, source_id),
+        )
+        for chunk in chunks:
+            conn.execute(
+                "INSERT INTO corpus_chunks (chunk_id, session_id, source_id, "
+                "chunk_index, token_count, text, sha256, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    chunk.chunk_id,
+                    session_id,
+                    chunk.source_id,
+                    chunk.chunk_index,
+                    chunk.token_count,
+                    chunk.text,
+                    chunk.sha256,
+                    stamp,
+                ),
+            )
+    return chunks
+
+
+@dataclass(frozen=True)
+class ChunkHit:
+    """One keyword-search hit: chunk identity + negated-BM25 score."""
+
+    chunk_id: str
+    source_id: str
+    chunk_index: int
+    token_count: int
+    score: float
+
+
+def _match_expression(query: str) -> str:
+    """Build the deterministic FTS5 MATCH expression for a raw query.
+
+    Each whitespace-separated word containing at least one word character is
+    double-quoted (embedded quotes doubled, which also neutralizes FTS5
+    operators like AND/OR/NOT inside the word) and the words are joined with
+    explicit ``AND`` — every query word must be present. Words with no word
+    character (``!!!``) tokenize to nothing under unicode61 and are dropped;
+    when none remain the query is rejected upstream.
+    """
+    words = [word for word in query.split() if re.search(r"\w", word)]
+    if not words:
+        raise CrucibleError.input_invalid(
+            "query must contain at least one word character (letters, digits, _)"
+        )
+    return " AND ".join('"' + word.replace('"', '""') + '"' for word in words)
+
+
+def _validate_search_input(session_id: str, query: str, limit: int) -> None:
+    """Shared fail-closed validation for the search operations."""
+    validate_session_id(session_id)
+    if not query.strip():
+        raise CrucibleError.input_invalid("query must not be blank")
+    if not 1 <= limit <= MAX_SEARCH_LIMIT:
+        raise CrucibleError.input_invalid(f"limit must be within 1..{MAX_SEARCH_LIMIT}")
+
+
+def keyword_search(
+    conn: sqlite3.Connection,
+    session_id: str,
+    query: str,
+    *,
+    limit: int = DEFAULT_SEARCH_LIMIT,
+) -> list[ChunkHit]:
+    """FTS5 BM25 keyword search over the session's chunk text.
+
+    Exact lexical/symbol semantics: the FTS5 tokenizer is
+    ``unicode61 tokenchars '_'``, so identifiers like ``foo_bar`` are single
+    tokens and match exactly (``foo_bar()`` does not match "foo bar"), and
+    matching is case-folded. Ranking is negated ``bm25()`` (higher = better),
+    ties broken by ``chunk_id`` ascending; scores are rounded to
+    :data:`KEYWORD_SCORE_DECIMALS` decimals for deterministic output bytes.
+    Read-only: no writes, no transactions.
+    """
+    _validate_search_input(session_id, query, limit)
+    expression = _match_expression(query)
+    rows = conn.execute(
+        "SELECT c.chunk_id, c.source_id, c.chunk_index, c.token_count, "
+        "bm25(corpus_chunks_fts) AS rank "
+        "FROM corpus_chunks_fts "
+        "JOIN corpus_chunks c ON c.rowid = corpus_chunks_fts.rowid "
+        "WHERE corpus_chunks_fts MATCH ? AND c.session_id = ? "
+        "ORDER BY rank ASC, c.chunk_id ASC LIMIT ?",
+        (expression, session_id, limit),
+    ).fetchall()
+    return [
+        ChunkHit(
+            chunk_id=str(row[0]),
+            source_id=str(row[1]),
+            chunk_index=int(row[2]),
+            token_count=int(row[3]),
+            score=round(-float(row[4]), KEYWORD_SCORE_DECIMALS),
+        )
+        for row in rows
+    ]
+
+
 __all__ = [
     "DEFAULT_SEARCH_LIMIT",
     "KEYWORD_SCORE_DECIMALS",
@@ -228,9 +369,12 @@ __all__ = [
     "SEMANTIC_BACKENDS",
     "SEMANTIC_SCORE_DECIMALS",
     "Chunk",
+    "ChunkHit",
     "chunk_id_for",
     "chunk_source_text",
     "chunk_text",
     "count_tokens",
+    "index_source_text",
+    "keyword_search",
     "split_sentences",
 ]

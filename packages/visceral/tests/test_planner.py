@@ -621,8 +621,7 @@ def test_resolve_critique_with_note_stores_resolution_note(tmp_path: Path) -> No
         assert loaded.resolution_note == "fixed pattern scope in revision 2"
         # The critique_resolved event payload carries the note.
         event = conn.execute(
-            "SELECT payload_json FROM events WHERE run_id = 'run-1'"
-            " AND kind = 'critique_resolved'"
+            "SELECT payload_json FROM events WHERE run_id = 'run-1' AND kind = 'critique_resolved'"
         ).fetchone()
         assert event is not None
         payload = json.loads(event["payload_json"])
@@ -650,8 +649,7 @@ def test_resolve_critique_without_note_keeps_empty_resolution_note(tmp_path: Pat
         parsed = json.loads(row["detail_json"])
         assert "resolution_note" not in parsed
         event = conn.execute(
-            "SELECT payload_json FROM events WHERE run_id = 'run-1'"
-            " AND kind = 'critique_resolved'"
+            "SELECT payload_json FROM events WHERE run_id = 'run-1' AND kind = 'critique_resolved'"
         ).fetchone()
         payload = json.loads(event["payload_json"])
         assert payload["note"] == ""
@@ -734,8 +732,12 @@ def test_resolve_critiques_cross_run_critique_id_raises(tmp_path: Path) -> None:
     from visceral.orchestrator import resolve_critiques
 
     root = tmp_path / "repo"
-    create_plan(root, _spec("run-1", [_task("a")], mode="full_swarm"), critic=_blocker_critic, now=T0)
-    create_plan(root, _spec("run-2", [_task("b")], mode="full_swarm"), critic=_blocker_critic, now=T0)
+    create_plan(
+        root, _spec("run-1", [_task("a")], mode="full_swarm"), critic=_blocker_critic, now=T0
+    )
+    create_plan(
+        root, _spec("run-2", [_task("b")], mode="full_swarm"), critic=_blocker_critic, now=T0
+    )
     conn = _conn(root)
     try:
         run2_critique_id = list_critiques(conn, run_id="run-2")[0].critique_id

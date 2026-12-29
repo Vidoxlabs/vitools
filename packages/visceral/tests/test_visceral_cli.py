@@ -483,9 +483,7 @@ def test_plan_from_handoff_records_provenance(
     capsys.readouterr()
     conn = db.connect(root)
     try:
-        row = conn.execute(
-            "SELECT meta_json FROM runs WHERE run_id = 'run-h'"
-        ).fetchone()
+        row = conn.execute("SELECT meta_json FROM runs WHERE run_id = 'run-h'").fetchone()
         assert row is not None
         meta = json.loads(row["meta_json"])
         assert "handoff" in meta
@@ -576,9 +574,7 @@ def _full_swarm_plan_with_blocker(root: Path) -> str:
     from visceral.planner import Critique, PlanSpec, TaskSpec, create_plan, list_critiques
     from visceral.triage import assess_complexity
 
-    triage = assess_complexity(
-        estimated_files=21, cross_module=3, ambiguity_level=3, risk_level=0
-    )
+    triage = assess_complexity(estimated_files=21, cross_module=3, ambiguity_level=3, risk_level=0)
 
     def critic(request: object) -> list[Critique]:
         return [Critique(critic="red-team", verdict="blocker", detail="too broad")]

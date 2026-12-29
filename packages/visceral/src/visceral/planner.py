@@ -826,8 +826,7 @@ def resolve_critique(
                     parsed = existing
             parsed["resolution_note"] = note
             conn.execute(
-                "UPDATE plan_critiques SET resolved_at = ?, detail_json = ?"
-                " WHERE critique_id = ?",
+                "UPDATE plan_critiques SET resolved_at = ?, detail_json = ? WHERE critique_id = ?",
                 (now_iso, json.dumps(parsed, sort_keys=True), critique_id),
             )
         else:

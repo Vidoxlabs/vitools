@@ -288,8 +288,7 @@ def _parse_tasks(
         meta_extra = {"handoff": provenance.model_dump(mode="json")}
     if not tasks:
         raise VisceralError.plan_invalid(
-            "no tasks given: pass --task '<json>', --tasks-file <path>,"
-            " or --from-handoff <path>"
+            "no tasks given: pass --task '<json>', --tasks-file <path>, or --from-handoff <path>"
         )
     return tasks, meta_extra
 

@@ -85,8 +85,8 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
         "pydantic importable, git on PATH, resolvable coordination root)."
     ),
     "VISCERAL_INVALID_HANDOFF": (
-        "Fix the crucible handoff.json: schema_version must be \"1.0\", "
-        "visceral_plan.target must be \"visceral\", tasks must be non-empty, "
+        'Fix the crucible handoff.json: schema_version must be "1.0", '
+        'visceral_plan.target must be "visceral", tasks must be non-empty, '
         "and every file pattern must be a safe relative POSIX path inside "
         "the coordination root (no traversal, absolute paths, or symlink "
         "escapes)."

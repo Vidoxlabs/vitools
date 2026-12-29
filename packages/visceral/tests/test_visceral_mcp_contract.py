@@ -215,9 +215,7 @@ def test_domain_error_maps_to_tool_error_with_code_contained(
     assert "Remediation:" in text
 
 
-def test_visceral_plan_resolve_critique_ids_dispatch(
-    mcp_client: McpClient, tmp_path: Path
-) -> None:
+def test_visceral_plan_resolve_critique_ids_dispatch(mcp_client: McpClient, tmp_path: Path) -> None:
     """R4-M2: visceral_plan with resolve_critique_ids (no tasks) resolves + finalizes."""
     import sqlite3
 
@@ -231,9 +229,7 @@ def test_visceral_plan_resolve_critique_ids_dispatch(
     from visceral.planner import Critique, PlanSpec, TaskSpec, create_plan, list_critiques
     from visceral.triage import assess_complexity
 
-    triage = assess_complexity(
-        estimated_files=21, cross_module=3, ambiguity_level=3, risk_level=0
-    )
+    triage = assess_complexity(estimated_files=21, cross_module=3, ambiguity_level=3, risk_level=0)
 
     def critic(request: object) -> list[Critique]:
         return [Critique(critic="red-team", verdict="blocker", detail="too broad")]

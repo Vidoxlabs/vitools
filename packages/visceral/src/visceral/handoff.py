@@ -149,8 +149,7 @@ def read_handoff_manifest(path: Path, root: Path) -> HandoffManifest:
         ) from exc
     if manifest.schema_version != HANDOFF_SCHEMA_VERSION:
         raise VisceralError.invalid_handoff(
-            f"handoff schema_version {manifest.schema_version!r} is not "
-            f"{HANDOFF_SCHEMA_VERSION!r}"
+            f"handoff schema_version {manifest.schema_version!r} is not {HANDOFF_SCHEMA_VERSION!r}"
         )
     if manifest.visceral_plan.target != HANDOFF_TARGET:
         raise VisceralError.invalid_handoff(

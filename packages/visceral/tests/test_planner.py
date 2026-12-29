@@ -590,6 +590,75 @@ def test_finalize_unknown_run_raises(tmp_path: Path) -> None:
         conn.close()
 
 
+def test_resolve_critique_with_note_stores_resolution_note(tmp_path: Path) -> None:
+    """R4-M2: resolve_critique(note=...) stores the note in detail_json."""
+    root = tmp_path / "repo"
+    spec = _spec("run-1", [_task("a")], mode="full_swarm")
+    create_plan(root, spec, critic=_blocker_critic, now=T0)
+    conn = _conn(root)
+    try:
+        critique = list_critiques(conn, run_id="run-1")[0]
+        assert (
+            resolve_critique(
+                conn,
+                critique_id=critique.critique_id,
+                note="fixed pattern scope in revision 2",
+                now=T0,
+            )
+            is True
+        )
+        # The note is stored inside detail_json alongside the original detail.
+        row = conn.execute(
+            "SELECT detail_json FROM plan_critiques WHERE critique_id = ?",
+            (critique.critique_id,),
+        ).fetchone()
+        assert row is not None
+        parsed = json.loads(row["detail_json"])
+        assert parsed["resolution_note"] == "fixed pattern scope in revision 2"
+        assert parsed["detail"] == "pattern src/** is too broad"
+        # The loaded CritiqueRecord exposes resolution_note.
+        loaded = list_critiques(conn, run_id="run-1")[0]
+        assert loaded.resolution_note == "fixed pattern scope in revision 2"
+        # The critique_resolved event payload carries the note.
+        event = conn.execute(
+            "SELECT payload_json FROM events WHERE run_id = 'run-1'"
+            " AND kind = 'critique_resolved'"
+        ).fetchone()
+        assert event is not None
+        payload = json.loads(event["payload_json"])
+        assert payload["note"] == "fixed pattern scope in revision 2"
+        assert payload["critique_id"] == critique.critique_id
+    finally:
+        conn.close()
+
+
+def test_resolve_critique_without_note_keeps_empty_resolution_note(tmp_path: Path) -> None:
+    """R4-M2: backward compat — no note means empty resolution_note everywhere."""
+    root = tmp_path / "repo"
+    spec = _spec("run-1", [_task("a")], mode="full_swarm")
+    create_plan(root, spec, critic=_blocker_critic, now=T0)
+    conn = _conn(root)
+    try:
+        critique = list_critiques(conn, run_id="run-1")[0]
+        assert resolve_critique(conn, critique_id=critique.critique_id, now=T0) is True
+        loaded = list_critiques(conn, run_id="run-1")[0]
+        assert loaded.resolution_note == ""
+        row = conn.execute(
+            "SELECT detail_json FROM plan_critiques WHERE critique_id = ?",
+            (critique.critique_id,),
+        ).fetchone()
+        parsed = json.loads(row["detail_json"])
+        assert "resolution_note" not in parsed
+        event = conn.execute(
+            "SELECT payload_json FROM events WHERE run_id = 'run-1'"
+            " AND kind = 'critique_resolved'"
+        ).fetchone()
+        payload = json.loads(event["payload_json"])
+        assert payload["note"] == ""
+    finally:
+        conn.close()
+
+
 def test_create_plan_existing_run_ok_clears_leases_and_verifications(
     tmp_path: Path,
 ) -> None:

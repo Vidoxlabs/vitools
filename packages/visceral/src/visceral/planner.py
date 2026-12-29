@@ -208,6 +208,7 @@ class CritiqueRecord(BaseModel):
     detail: str
     created_at: str
     resolved_at: str | None
+    resolution_note: str = ""
 
     @property
     def resolved(self) -> bool:
@@ -682,12 +683,16 @@ def list_critiques(conn: sqlite3.Connection, *, run_id: str) -> list[CritiqueRec
     for row in rows:
         detail_json = cast(str, row["detail_json"])
         detail = ""
+        resolution_note = ""
         if detail_json:
             parsed = json.loads(detail_json)
             if isinstance(parsed, dict):
                 raw_detail = parsed.get("detail", "")
                 if isinstance(raw_detail, str):
                     detail = raw_detail
+                raw_note = parsed.get("resolution_note", "")
+                if isinstance(raw_note, str):
+                    resolution_note = raw_note
         records.append(
             CritiqueRecord(
                 critique_id=cast(str, row["critique_id"]),
@@ -698,6 +703,7 @@ def list_critiques(conn: sqlite3.Connection, *, run_id: str) -> list[CritiqueRec
                 detail=detail,
                 created_at=cast(str, row["created_at"]),
                 resolved_at=cast(str | None, row["resolved_at"]),
+                resolution_note=resolution_note,
             )
         )
     return records
@@ -758,31 +764,53 @@ def load_plan(conn: sqlite3.Connection, *, run_id: str) -> PlanResult:
 
 
 def resolve_critique(
-    conn: sqlite3.Connection, *, critique_id: str, now: datetime | None = None
+    conn: sqlite3.Connection,
+    *,
+    critique_id: str,
+    note: str = "",
+    now: datetime | None = None,
 ) -> bool:
     """Record resolution of a critique; True when a row was newly resolved.
 
     Idempotent: resolving an already-resolved (or unknown) critique
-    returns False and writes nothing.
+    returns False and writes nothing. When ``note`` is non-empty it is
+    stored as ``resolution_note`` inside ``plan_critiques.detail_json``
+    (merged with the existing ``detail`` key) and included in the
+    ``critique_resolved`` event payload for the audit trail.
     """
     now_iso = _now_iso(now)
     with db.write_transaction(conn):
         row = conn.execute(
-            "SELECT run_id FROM plan_critiques WHERE critique_id = ? AND resolved_at IS NULL",
+            "SELECT run_id, detail_json FROM plan_critiques"
+            " WHERE critique_id = ? AND resolved_at IS NULL",
             (critique_id,),
         ).fetchone()
         if row is None:
             return False
-        conn.execute(
-            "UPDATE plan_critiques SET resolved_at = ? WHERE critique_id = ?",
-            (now_iso, critique_id),
-        )
+        if note:
+            detail_json = cast(str, row["detail_json"])
+            parsed: dict[str, object] = {}
+            if detail_json:
+                existing = json.loads(detail_json)
+                if isinstance(existing, dict):
+                    parsed = existing
+            parsed["resolution_note"] = note
+            conn.execute(
+                "UPDATE plan_critiques SET resolved_at = ?, detail_json = ?"
+                " WHERE critique_id = ?",
+                (now_iso, json.dumps(parsed, sort_keys=True), critique_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE plan_critiques SET resolved_at = ? WHERE critique_id = ?",
+                (now_iso, critique_id),
+            )
         _insert_event(
             conn,
             cast(str, row["run_id"]),
             now_iso,
             "critique_resolved",
-            {"critique_id": critique_id},
+            {"critique_id": critique_id, "note": note},
         )
         return True
 

@@ -116,7 +116,7 @@ class FetchToolOutput(BaseModel):
 
 
 class EnrichToolOutput(BaseModel):
-    """Compact enrich return (snowball rounds or yt-md ingest pointers)."""
+    """Compact enrich return (snowball rounds, yt-md ingest, or repo ingest pointers)."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -127,6 +127,11 @@ class EnrichToolOutput(BaseModel):
     video_id: str = ""
     note_path: str = ""
     chapter_locators: list[str] = []
+    repo_path: str = ""
+    stored_path: str = ""
+    line_count: int = 0
+    indexed_chunks: int = 0
+    sample_locator: str = ""
 
 
 class CorpusClueModel(BaseModel):
@@ -769,9 +774,11 @@ def crucible_fetch(
     description=(
         "Enrich via scholarly snowballing (OpenAlex/Semantic Scholar: "
         "backward references, forward citations, bibliographic coupling; "
-        "bounded rounds) from a seed DOI/id or a stored source_id, or ingest "
+        "bounded rounds) from a seed DOI/id or a stored source_id, ingest "
         "a yt-md note (mode=ingest-yt, note_path) as a youtube source with "
-        "second-accurate chapter locators. Returns ids + pointers only."
+        "second-accurate chapter locators, or ingest a local repo file "
+        "(mode=ingest-repo, repo_path) as a repo source with line-anchored "
+        "locators. Returns ids + pointers only."
     ),
     annotations=ToolAnnotations(
         title="Crucible Enrich",
@@ -784,7 +791,7 @@ def crucible_fetch(
 def crucible_enrich(
     session_id: Annotated[str, Field(min_length=1, description="Session id slug.")],
     mode: Annotated[
-        Literal["snowball", "ingest-yt"],
+        Literal["snowball", "ingest-yt", "ingest-repo"],
         Field(description="Enrichment mode."),
     ] = "snowball",
     source_id: Annotated[
@@ -803,8 +810,11 @@ def crucible_enrich(
     note_path: Annotated[
         str, Field(description="Session-relative yt-md note path (ingest-yt mode).")
     ] = "",
+    repo_path: Annotated[
+        str, Field(description="Repo-root-relative file path (ingest-repo mode).")
+    ] = "",
 ) -> EnrichToolOutput:
-    """Run snowball or yt-md ingest; raise ToolError on domain failures."""
+    """Run snowball, yt-md ingest, or repo ingest; raise ToolError on domain failures."""
     try:
         root, conn = _connect(session_id)
         try:
@@ -820,6 +830,21 @@ def crucible_enrich(
                     video_id=ingest_result.video_id,
                     note_path=ingest_result.note_path,
                     chapter_locators=[chapter.locator for chapter in ingest_result.chapters],
+                )
+            if mode == "ingest-repo":
+                if not repo_path.strip():
+                    raise CrucibleError.input_invalid("repo_path is required for ingest-repo mode")
+                repo_result = enrich.ingest_repo_file(conn, root, session_id, repo_path)
+                return EnrichToolOutput(
+                    mode="ingest-repo",
+                    source_ids=[repo_result.source_id],
+                    rounds_run=0,
+                    converged=True,
+                    repo_path=repo_result.repo_path,
+                    stored_path=repo_result.stored_path,
+                    line_count=repo_result.line_count,
+                    indexed_chunks=repo_result.indexed_chunks,
+                    sample_locator=repo_result.sample_locator,
                 )
             effective_seed = seed.strip()
             if not effective_seed and source_id.strip():

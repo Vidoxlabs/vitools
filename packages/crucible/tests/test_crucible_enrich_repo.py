@@ -412,3 +412,125 @@ def test_cli_enrich_ingest_repo_path_traversal_rejected(
     )
     assert code == 2
     assert "CRUCIBLE_PATH_UNSAFE" in err
+
+
+# --- MCP integration ---
+
+
+def test_mcp_enrich_ingest_repo_mode(tmp_path: Path) -> None:
+    """crucible_enrich with mode=ingest-repo ingests a repo file over stdio."""
+    import os
+
+    from test_crucible_mcp_contract import McpClient, init_session, initialize
+
+    env = dict(os.environ)
+    env["CRUCIBLE_ROOT"] = str(tmp_path)
+    client = McpClient.launch(cwd=tmp_path, env=env)
+    try:
+        initialize(client)
+        init_session(client, 10, "s1")
+        _write(tmp_path, "src/main.py", "def hello():\n    pass\n")
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "tools/call",
+                "params": {
+                    "name": "crucible_enrich",
+                    "arguments": {
+                        "session_id": "s1",
+                        "mode": "ingest-repo",
+                        "repo_path": "src/main.py",
+                    },
+                },
+            }
+        )
+        response = client.recv(11, timeout=120)
+        result = response["result"]
+        assert result.get("isError") is not True, result
+        structured = result.get("structuredContent")
+        assert structured is not None
+        assert structured["mode"] == "ingest-repo"
+        assert structured["repo_path"] == "src/main.py"
+        assert structured["line_count"] == 2
+        assert structured["indexed_chunks"] >= 1
+        assert REPO_LOCATOR_RE.match(structured["sample_locator"])
+        assert len(structured["source_ids"]) == 1
+    finally:
+        if client.process.poll() is None:
+            client.process.kill()
+
+
+def test_mcp_enrich_ingest_repo_requires_repo_path(tmp_path: Path) -> None:
+    """crucible_enrich with mode=ingest-repo but no repo_path is a clean error."""
+    import os
+
+    from test_crucible_mcp_contract import McpClient, init_session, initialize
+
+    env = dict(os.environ)
+    env["CRUCIBLE_ROOT"] = str(tmp_path)
+    client = McpClient.launch(cwd=tmp_path, env=env)
+    try:
+        initialize(client)
+        init_session(client, 20, "s1")
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 21,
+                "method": "tools/call",
+                "params": {
+                    "name": "crucible_enrich",
+                    "arguments": {"session_id": "s1", "mode": "ingest-repo"},
+                },
+            }
+        )
+        response = client.recv(21, timeout=120)
+        result = response["result"]
+        assert result["isError"] is True
+        text = "".join(
+            block.get("text", "") for block in result.get("content", []) if isinstance(block, dict)
+        )
+        assert "CRUCIBLE_INPUT_INVALID" in text
+        assert "repo_path" in text
+    finally:
+        if client.process.poll() is None:
+            client.process.kill()
+
+
+def test_mcp_enrich_ingest_repo_path_traversal_rejected(tmp_path: Path) -> None:
+    """crucible_enrich with mode=ingest-repo rejects path traversal."""
+    import os
+
+    from test_crucible_mcp_contract import McpClient, init_session, initialize
+
+    env = dict(os.environ)
+    env["CRUCIBLE_ROOT"] = str(tmp_path)
+    client = McpClient.launch(cwd=tmp_path, env=env)
+    try:
+        initialize(client)
+        init_session(client, 30, "s1")
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 31,
+                "method": "tools/call",
+                "params": {
+                    "name": "crucible_enrich",
+                    "arguments": {
+                        "session_id": "s1",
+                        "mode": "ingest-repo",
+                        "repo_path": "../etc/passwd",
+                    },
+                },
+            }
+        )
+        response = client.recv(31, timeout=120)
+        result = response["result"]
+        assert result["isError"] is True
+        text = "".join(
+            block.get("text", "") for block in result.get("content", []) if isinstance(block, dict)
+        )
+        assert "CRUCIBLE_PATH_UNSAFE" in text
+    finally:
+        if client.process.poll() is None:
+            client.process.kill()

@@ -163,3 +163,45 @@ def test_sidecar_quality_status_reflects_the_gate(workspace: Path) -> None:
     assert result.quality_status == "warning"
     data = read_sidecar(Path(result.output_path))
     assert data["quality_status"] == "warning"
+
+
+# --- Round-4 M1 surface tests: MCP params, doctor probe, manifest -------------
+# (test_mcp_contract.py and test_doctor.py are outside this change's file
+# allowlist, so the new-surface assertions live here.)
+
+
+def test_yt_transcribe_mcp_tool_exposes_quality_and_timeline_params() -> None:
+    import inspect
+
+    from yt_md import mcp_server
+
+    signature = inspect.signature(mcp_server.yt_transcribe)
+    assert signature.parameters["allow_low_quality"].default is False
+    assert signature.parameters["emit_timeline"].default is True
+
+
+def test_doctor_reports_tesseract_availability(monkeypatch: pytest.MonkeyPatch) -> None:
+    from yt_md.doctor import run_doctor
+
+    monkeypatch.setattr(
+        "shutil.which", lambda name: "/usr/bin/tesseract" if name == "tesseract" else None
+    )
+    assert run_doctor(env={}).tesseract_available is True
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    assert run_doctor(env={}).tesseract_available is False
+
+
+def test_vitool_manifest_declares_tesseract_optional_binary() -> None:
+    import tomllib
+
+    from ytmd_testkit import REPO_ROOT
+
+    manifest = tomllib.loads(
+        (REPO_ROOT / "packages" / "yt-md" / "vitool.toml").read_text(encoding="utf-8")
+    )
+    binaries = manifest["runtime"]["system_dependencies"]["optional_binaries"]
+    by_name = {entry["name"]: entry for entry in binaries}
+    assert "tesseract" in by_name
+    assert by_name["tesseract"]["check_cmd"] == ["tesseract", "--version"]
+    # The pre-existing binaries are untouched.
+    assert "ffmpeg" in by_name and "deno" in by_name

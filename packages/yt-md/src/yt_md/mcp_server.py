@@ -84,6 +84,19 @@ def yt_transcribe(
     force_refresh: Annotated[
         bool, Field(description="Re-extract and overwrite the cached Markdown note.")
     ] = False,
+    allow_low_quality: Annotated[
+        bool,
+        Field(
+            description=(
+                "Write the note even when the transcript quality gate fails; "
+                "the quality status is recorded in the frontmatter and sidecar."
+            )
+        ),
+    ] = False,
+    emit_timeline: Annotated[
+        bool,
+        Field(description="Write the <note-stem>.timeline.json sidecar next to the note."),
+    ] = True,
 ) -> TranscribeResult:
     """Transcribe one video; raise ToolError on any domain failure."""
     try:
@@ -95,6 +108,8 @@ def yt_transcribe(
             allow_translation=allow_translation,
             whisper_model=whisper_model,
             force_refresh=force_refresh,
+            allow_low_quality=allow_low_quality,
+            emit_timeline=emit_timeline,
         )
         return Transcriber().transcribe(options)
     except YtMdError as exc:

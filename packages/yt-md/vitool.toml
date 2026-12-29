@@ -68,7 +68,8 @@ network_outbound = true
 [runtime.system_dependencies]
 optional_binaries = [
   { name = "ffmpeg", purpose = "Required for Tier 2 yt-dlp audio extraction and WAV post-processing", check_cmd = ["ffmpeg", "-version"] },
-  { name = "deno", purpose = "Default JS runtime for yt-dlp-ejs YouTube challenge solving (node, quickjs, or bun also accepted)", check_cmd = ["deno", "--version"] }
+  { name = "deno", purpose = "Default JS runtime for yt-dlp-ejs YouTube challenge solving (node, quickjs, or bun also accepted)", check_cmd = ["deno", "--version"] },
+  { name = "tesseract", purpose = "Optional OCR engine for keyframe text extraction (yt-md transcribe --ocr); without it OCR keyframes are unavailable", check_cmd = ["tesseract", "--version"] }
 ]
 
 [runtime.platforms.macos_arm64]

@@ -136,6 +136,12 @@ class EnvironmentReport(BaseModel):
     machine: str
     python_version: str
     ffmpeg: BinaryStatus
+    tesseract_available: bool = Field(
+        description=(
+            "Whether the tesseract OCR binary is on PATH (round-4 M1; needed "
+            "only for --ocr keyframe text extraction)"
+        )
+    )
     js_runtimes: list[BinaryStatus]
     asr: AsrStatus
     captions: CaptionStatus
@@ -343,6 +349,7 @@ def run_doctor(env: dict[str, str] | None = None, probe_proxy: bool = False) -> 
         machine=machine,
         python_version=platform.python_version(),
         ffmpeg=ffmpeg,
+        tesseract_available=shutil.which("tesseract") is not None,
         js_runtimes=js_runtimes,
         asr=asr,
         captions=CaptionStatus(
@@ -361,6 +368,7 @@ def report_summary(report: EnvironmentReport) -> str:
         f"yt-md {report.version} doctor",
         f"platform: {report.platform} ({report.machine}), python {report.python_version}",
         f"ffmpeg: {'present' if report.ffmpeg.present else 'MISSING'}",
+        f"tesseract: {'present' if report.tesseract_available else 'MISSING'}",
         "js runtimes: "
         + ", ".join(
             f"{runtime.name}={'yes' if runtime.present else 'no'}" for runtime in report.js_runtimes

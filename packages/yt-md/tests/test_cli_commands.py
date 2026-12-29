@@ -322,6 +322,12 @@ def test_non_numeric_scene_threshold_is_a_usage_error(capsys: pytest.CaptureFixt
     assert excinfo.value.code == 2
 
 
+def test_doctor_json_includes_tesseract_available(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["doctor", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert isinstance(payload["tesseract_available"], bool)
+
+
 def test_batch_allow_low_quality_flag_passes_through(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

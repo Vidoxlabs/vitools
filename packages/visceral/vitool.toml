@@ -9,8 +9,8 @@ description = "Zero-daemon multi-harness subagent swarm orchestrator with sqlite
 license = "MIT"
 category = "Developer Tools"
 keywords = ["orchestrator", "subagent", "swarm", "sqlite", "multi-harness", "visceral"]
-homepage = "https://github.com/Vioxniv/vitools/tree/main/packages/visceral"
-repository = "https://github.com/Vioxniv/vitools"
+homepage = "https://github.com/Vidoxlabs/vitools/tree/main/packages/visceral"
+repository = "https://github.com/Vidoxlabs/vitools"
 logo = "assets/logo.png"
 antigravity_logo = "assets/logo-antigravity.png"
 brand_color = "#7F49EC"
@@ -30,7 +30,7 @@ requires_python = ">=3.12"
 package_name = "vitools-visceral"
 package_dir = "packages/visceral"
 launch_strategy = "uvx-git"
-git_repo = "https://github.com/Vioxniv/vitools.git"
+git_repo = "https://github.com/Vidoxlabs/vitools.git"
 git_ref = "visceral-v0.1.0" # correction 20: per-tool tag <name>-v<version>
 
 [entrypoints.cli]

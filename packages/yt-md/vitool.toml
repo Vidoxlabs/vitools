@@ -9,8 +9,8 @@ description = "Tiered YouTube-to-Markdown transcription and Roblox research mini
 license = "MIT"
 category = "Developer Tools"
 keywords = ["youtube", "transcription", "markdown", "whisper", "mlx", "roblox", "luau"]
-homepage = "https://github.com/Vioxniv/vitools/tree/main/packages/yt-md"
-repository = "https://github.com/Vioxniv/vitools"
+homepage = "https://github.com/Vidoxlabs/vitools/tree/main/packages/yt-md"
+repository = "https://github.com/Vidoxlabs/vitools"
 logo = "assets/logo.png"
 antigravity_logo = "assets/logo-antigravity.png"
 brand_color = "#7F49EC"
@@ -30,7 +30,7 @@ requires_python = ">=3.12"
 package_name = "vitools-yt-md"
 package_dir = "packages/yt-md"
 launch_strategy = "uvx-git" # "uvx-git" | "uvx-pypi" | "npx" | "local-uv" | "none"
-git_repo = "https://github.com/Vioxniv/vitools.git"
+git_repo = "https://github.com/Vidoxlabs/vitools.git"
 git_ref = "yt-md-v0.1.0" # correction 20: per-tool tag <name>-v<version>
 
 # Round-2 M2: the speech packages live in the [asr] optional-dependency extra

@@ -33,7 +33,7 @@ EXIT_CODE_MISSING_PREREQUISITE = 6
 #: enforces this, mirroring yt-md's [asr] command test).
 VECTORS_EXTRA_INSTALL_COMMAND = (
     'uvx --from "vitools-crucible[vectors] @ '
-    "git+https://github.com/Vioxniv/vitools.git@crucible-v0.1.0"
+    "git+https://github.com/Vidoxlabs/vitools.git@crucible-v0.1.0"
     '#subdirectory=packages/crucible" crucible-mcp'
 )
 
@@ -43,7 +43,7 @@ VECTORS_EXTRA_INSTALL_COMMAND = (
 #: enforces this, mirroring the [vectors] command test).
 SANDBOX_EXTRA_INSTALL_COMMAND = (
     'uvx --from "vitools-crucible[sandbox] @ '
-    "git+https://github.com/Vioxniv/vitools.git@crucible-v0.1.0"
+    "git+https://github.com/Vidoxlabs/vitools.git@crucible-v0.1.0"
     '#subdirectory=packages/crucible" crucible-mcp'
 )
 

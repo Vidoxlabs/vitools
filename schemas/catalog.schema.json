@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/Vioxniv/vitools/main/schemas/catalog.schema.json",
+  "$id": "https://raw.githubusercontent.com/Vidoxlabs/vitools/main/schemas/catalog.schema.json",
   "title": "ViTools Marketplace Catalog (catalog.toml)",
   "description": "Authored root catalog. The generator (vitools sync) reads these values and never hardcodes them.",
   "type": "object",

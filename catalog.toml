@@ -8,7 +8,7 @@ name = "vitools"
 display_name = "ViTools"
 description = "Multi-harness agent plugins, MCP servers, and portable Agent Skills built from one authored core."
 version = "0.1.0"
-repository = "https://github.com/Vioxniv/vitools"
+repository = "https://github.com/Vidoxlabs/vitools"
 enabled_harnesses = [
   "claude-code",
   "codex",

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/Vioxniv/vitools/schemas/site_index.schema.json",
+  "$id": "https://github.com/Vidoxlabs/vitools/schemas/site_index.schema.json",
   "title": "ViTools Site Export Index",
   "description": "Schema for index.json produced by `vitools site export`.",
   "type": "object",

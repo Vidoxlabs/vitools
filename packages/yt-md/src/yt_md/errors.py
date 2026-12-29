@@ -40,7 +40,7 @@ ERROR_EXIT_CODES: dict[str, int] = {
 #: (a test in tests/test_errors.py enforces this).
 ASR_EXTRA_INSTALL_COMMAND = (
     'uvx --from "vitools-yt-md[asr] @ '
-    "git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0"
+    "git+https://github.com/Vidoxlabs/vitools.git@yt-md-v0.1.0"
     '#subdirectory=packages/yt-md" yt-md-mcp'
 )
 
@@ -50,7 +50,7 @@ ASR_EXTRA_INSTALL_COMMAND = (
 #: tests/test_errors.py, same pattern as the asr constant above).
 SHEETS_EXTRA_INSTALL_COMMAND = (
     'uvx --from "vitools-yt-md[sheets] @ '
-    "git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0"
+    "git+https://github.com/Vidoxlabs/vitools.git@yt-md-v0.1.0"
     '#subdirectory=packages/yt-md" yt-md'
 )
 

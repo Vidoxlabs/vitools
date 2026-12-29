@@ -9,8 +9,8 @@ description = "Zero-daemon deep-research blackboard, multi-provider evidence ret
 license = "MIT"
 category = "Developer Tools"
 keywords = ["deep-research", "blackboard", "rag", "citations", "evidence", "sqlite", "trials"]
-homepage = "https://github.com/Vioxniv/vitools/tree/main/packages/crucible"
-repository = "https://github.com/Vioxniv/vitools"
+homepage = "https://github.com/Vidoxlabs/vitools/tree/main/packages/crucible"
+repository = "https://github.com/Vidoxlabs/vitools"
 logo = "assets/logo.png"
 antigravity_logo = "assets/logo-antigravity.png"
 brand_color = "#7F49EC"
@@ -30,7 +30,7 @@ requires_python = ">=3.12"
 package_name = "vitools-crucible"
 package_dir = "packages/crucible"
 launch_strategy = "uvx-git"
-git_repo = "https://github.com/Vioxniv/vitools.git"
+git_repo = "https://github.com/Vidoxlabs/vitools.git"
 git_ref = "crucible-v0.1.0" # correction 20: per-tool tag <name>-v<version>
 
 # M1: optional extras are DECLARED now (pyproject [project.optional-dependencies]);

@@ -1,6 +1,6 @@
 # ViTools build status
 
-Last updated: 2026-12-28 (Part A2 visceral Option 3 site presence on branch `feat/site-export-b`; Part A1 public site-export readiness on branch `feat/site-export-a`; Crucible M6 Option 3 visuals + site guide + full DoD evidence on branch `crucible/m6`; M5b stale-docstring audit + explicit-init-only session creation on `crucible/m5b`; M5 full CLI + real session/claim MCP tools + four canonical skills on `crucible/m5`; M4 sandboxed trial runner + otel tracing + Hake-gain evaluator on `crucible/m4`; M3 A-RAG corpus + [vectors] guard on `crucible/m3`; M2 retrieval/enrichment on `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
+Last updated: 2026-12-28 (reconciliation merge of `feat/yt-md-proxy-rrt` round 3 (24 commits: sticky Webshare proxy, resumable batch, RRT index, [sheets] sync, extras schema) into `feat/crucible`; Part A2 visceral Option 3 site presence on branch `feat/site-export-b`; Part A1 public site-export readiness on branch `feat/site-export-a`; Crucible M6 Option 3 visuals + site guide + full DoD evidence on branch `crucible/m6`; M5b stale-docstring audit + explicit-init-only session creation on `crucible/m5b`; M5 full CLI + real session/claim MCP tools + four canonical skills on `crucible/m5`; M4 sandboxed trial runner + otel tracing + Hake-gain evaluator on `crucible/m4`; M3 A-RAG corpus + [vectors] guard on `crucible/m3`; M2 retrieval/enrichment on `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
 Current branch: `crucible/m6` (M6 worktree on top of M5b head `c1506c3`; other milestone work lands on worktree branches merged and pushed by the orchestrator)
 Repository: https://github.com/Vioxniv/vitools (private)
 
@@ -726,6 +726,164 @@ docs/decisions.md (2026-12-27 R2-M6 entry). Commits are local on
 `r2/m6-review`; the orchestrator merges, pushes, and observes CI per the
 round-2 done-rule.
 
+## Round 3 M1: yt-md proxy correctness (branch `fp/m1`, worktree `vitools-fp-m1`)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| R3-M1 proxy correctness (yt-md IP-block fix) | done (local gate green; CI run [52188185443](https://github.com/Vioxniv/vitools/actions/runs/52188185443) all 7 jobs success) | `f0b89a1` (branch head at handoff per `git log`) | none — recorded done per orchestrator |
+
+Delivered on branch `fp/m1` (cut from `feat/yt-md-proxy-rrt` at origin/main
+`d1eaf34`, includes merged PR #3): (1) `StickyWebshareProxyConfig` replaces
+the stock rotating `WebshareProxyConfig` (hardcoded `-rotate` +
+`Connection: close` + same-session `retries_when_blocked=10` — all three
+owner claims verified against the installed youtube-transcript-api 1.2.6
+source, quoted in docs/decisions.md): strips `-rotate`, appends a per-video
+`-{session_id}` sticky suffix, keeps connections alive, disables
+library-side retries; the caption provider retries IP blocks with FRESH
+sessions, bounded at 3 total attempts, only in webshare_sticky mode.
+(2) Stage 1 (`fetch_metadata`) and Stage 3 (`_extract_audio`) now pass
+yt-dlp's `proxy` option from the same shared per-video session resolver as
+Stage 2 captions (Stage 1 previously leaked the direct IP on every cache
+miss); one fresh session is minted per video; yt-dlp 429 / bot-wall errors
+map to YT_IP_BLOCKED (exit 5) before the unavailability words. (3) `yt-md
+doctor` reports proxy mode + offline syntax validation + a REDACTED
+endpoint with zero network I/O by default (proven by a booby-trapped
+socket/urllib test); the active connectivity probe is the CLI-only
+`--probe-proxy` flag against https://example.com (never exposed over MCP).
+Everything proven offline via Protocol seams, seeded session factories, and
+recording fakes — zero YouTube calls from the build machine. 67 new
+regression tests (612 total vs 545 baseline), each shown failing before its
+fix (captures in docs/decisions.md and the M1 report). Commits are local on
+`fp/m1`; never pushed. Full evidence: docs/decisions.md 2026-12-27 Round 3
+M1 entry.
+
+## Round 3 M2: yt-md resumable batch mode (branch `fp/m2`, worktree `vitools-fp-m2`)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| R3-M2 resumable batch mode (`yt-md batch`) | done (local gate green; CI run [52190673144](https://github.com/Vioxniv/vitools/actions/runs/52190673144) all 7 jobs success on head `222173d`; the intermediate windows-only failure on `872b838`, run 52190058395, was fixed by `222173d` and is recorded in decisions.md) | `222173d` (branch head per `git log`) | none — recorded done per orchestrator |
+
+Delivered on branch `fp/m2` (cut from `feat/yt-md-proxy-rrt` at `f0b89a1`,
+includes the completed M1 proxy-correctness work): `yt-md batch <source>` —
+CLI-only in M2 (no MCP tool; the MCP contract test still asserts exactly
+`yt_transcribe`/`yt_metadata`/`yt_doctor`). (1) Manifests: plain text (one URL
+or video ID per line, `#` comments/blank lines ignored), JSON (array of rows or
+object with a `videos`-style array), CSV (header with `url`/`video_id`);
+optional `ref_id`/`title`/`url`/`video_id`/`date_added` per row (RRT export
+shape), unknown extra columns ignored, malformed rows abort with the new
+`YT_BATCH_MANIFEST_INVALID` (exit 2) naming the row. (2) State file
+`.yt-md-batch-state.json` in the output dir (per-video pending/done+note/
+ip_blocked/failed+error, keyed by video ID, atomic mkstemp+`os.replace` writes
+after each video); re-running skips done videos whose note still exists and
+resumes the rest. (3) Stop on IP block: records `ip_blocked`, stops
+immediately, prints the exact resume command + per-IP/temporary reminder,
+exits 5; other domain errors record `failed` and processing continues.
+(4) Each processed video gets a fresh M1 sticky session (one shared
+Transcriber/resolver; M1 mints per transcribe() call); `--delay-seconds`
+default 1.0 slept between processed videos only. (5) Exit codes: 0 all
+done/skipped, 5 block stop, 2 usage/manifest/state, otherwise the first
+failed video's code; progress + summary on stderr. Everything proven offline
+(scripted transcriber seam, injected sleep, seeded session factory,
+`os.replace` spy) — zero YouTube calls. 37 new tests (649 total vs 612
+baseline), each shown failing before its fix. Full evidence: docs/decisions.md
+2026-12-27 Round 3 M2 entry. Commits are local on `fp/m2`; never pushed.
+
+## Round 3 M4: yt-md index RRT generator (branch `fp/m4`, worktree `vitools-fp-m4`)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| R3-M4 Research Reference Table generator (`yt-md index`) | done (local gate green; CI run [52192456051](https://github.com/Vioxniv/vitools/actions/runs/52192456051) all 7 jobs success) | `b87d547` (branch head at handoff per `git log`) | none — recorded done per orchestrator |
+
+Delivered on branch `fp/m4` (cut from `feat/yt-md-proxy-rrt` at `222173d`,
+includes the completed M1 proxy-correctness and M2 batch-mode work):
+`yt-md index <source>` — CLI-only in M4 (no MCP tool; the MCP contract test
+still asserts exactly `yt_transcribe`/`yt_metadata`/`yt_doctor`), FULLY
+OFFLINE (booby-trapped socket/urllib test proves zero network I/O). (1) The
+manifest uses the SAME formats and the SAME parser as `yt-md batch`
+(`batch.load_manifest`: text/JSON/CSV with optional
+`ref_id`/`title`/`url`/`video_id`/`date_added`), joined with
+`--output-dir`/*.md notes by frontmatter `video_id` (read via
+`formatter.split_note`). (2) Rows: every manifest row in manifest order
+(duplicates kept), pending rows included; Ref ID from the manifest else
+position-based `RRT-001`…; status precedence note-on-disk →
+`Transcript Ready`, batch-state `ip_blocked` → `IP Blocked`, else `Pending`;
+Date Added: manifest `date_added` → note `extracted_at_utc` → `upload_date`
+→ empty. (3) Transcript File Link: local RELATIVE POSIX path from the output
+file's directory (cwd on stdout), empty for pending rows. (4) Output: static
+HTML (heading + subtitle + five RRT columns, hyperlinked titles, all
+untrusted text HTML-escaped, hrefs always the canonical https watch URL),
+Markdown (`[title](url)`), or CSV (six plain columns: title and URL split);
+`--format` or extension inference, `--output` (atomic write) or stdout
+(default HTML); deterministic output (no timestamp). (5) Orphan notes warn
+to stderr and are excluded (manifest is the source of truth). (6) Errors:
+shared `YT_BATCH_MANIFEST_INVALID` / `YT_OUTPUT_PATH_UNSAFE` (exit 2), clean
+messages, never a traceback. 52 new tests (701 total vs 649 baseline), each
+shown failing before its fix. Full evidence: docs/decisions.md 2026-12-27
+Round 3 M4 entry. Commits are local on `fp/m4`; never pushed.
+
+## Round 3 M5: yt-md sheets sync — Google Sheets/Drive RRT sync (branch `fp/m5`, worktree `vitools-fp-m5`)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| R3-M5 Google Sheets/Drive RRT sync (`yt-md sheets sync`, `[sheets]` extra) | done (local gate green; CI run [52194784126](https://github.com/Vioxniv/vitools/actions/runs/52194784126) all 7 jobs success) | `dcde6ba` (merged into `feat/yt-md-proxy-rrt`) | none — recorded done per orchestrator |
+
+Delivered on branch `fp/m5` (cut from `feat/yt-md-proxy-rrt` at `b87d547`,
+includes the completed M1 proxy-correctness, M2 batch-mode, and M4 index
+work): `yt-md sheets sync --manifest <file>` — CLI-only in M5 (no MCP tool),
+requires the optional `[sheets]` extra (`google-auth` + `requests` only; no
+google-api-python-client/gspread). (1) Computes the RRT rows through the
+SHARED M4 join (`index.collect_rrt_rows`, extracted behavior-preservingly —
+all 52 M4 tests green). (2) Uploads each `Transcript Ready` note to the
+configured Drive folder (v3 multipart upload; existing files reused by name
+via `files.list`) and uses the `webViewLink` (or the
+`https://drive.google.com/file/d/<id>/view` fallback) for the Transcript
+File Link column; pending/IP-blocked rows sync with empty links and their
+Status. (3) Writes rows to columns A-E of the first sheet (Sheets v4
+`values.get`/`batchUpdate`/`append`, `USER_ENTERED`) with
+`=HYPERLINK("<url>","<label>")` formulas preserving cell hyperlinks.
+(4) Idempotent on re-run: updates existing rows by Ref ID, appends new rows,
+reuses Drive files by name — proven across two runs against a stateful fake
+backend. (5) Missing extra → `YT_SHEETS_NOT_INSTALLED` exit 6 BEFORE any
+network (find_spec probe); missing config → `YT_SHEETS_CONFIG_INVALID`
+exit 2; Google HTTP 403/429/5xx, network, malformed responses →
+`YT_SHEETS_SYNC_FAILED` exit 7; messages name exception types only.
+(6) Config: `--spreadsheet-id`/`--drive-folder-id`/`--credentials` fall back
+to `YT_MD_SHEETS_SPREADSHEET_ID`/`YT_MD_DRIVE_FOLDER_ID`/
+`YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON` (arg wins). (7) `[runtime.extras.sheets]`
+declared with measured `approximate_installed_size_mb = 2.7` plus the
+owner-mandated `permissions.network_outbound = true`, `secrets_optional`,
+`env_optional` (schema + ExtraSpec extended, `extra="forbid"` kept).
+Measured 2026-12-27 macOS arm64: base fresh venv 58364 KB (57.0 MiB) vs
++[sheets] 61084 KB (59.7 MiB) = 2720 KB ≈ 2.7 MiB installed delta
+(google-auth + pyasn1 + pyasn1-modules; requests already transitive);
+~0.55 MB download delta (wheel Content-Lengths). Truly-absent-env proof:
+fresh base venv — `find_spec("google")` None / `find_spec("google.auth")`
+raises ModuleNotFoundError, `yt-md --version` exit 0, `yt-md sheets sync`
+exits 6 with the exact uvx remediation despite a nonexistent credentials
+path and a dead proxy (probe fires before credentials/network); with-extra
+venv runs the full suite green. 29 new sheets tests + schema/configs/
+taxonomy tests, each shown failing first. All HTTP through an injectable
+transport seam — zero real network in tests. Full evidence: docs/decisions.md
+2026-12-27 Round 3 M5 entry. NOT verified (impossible offline): real Google
+API behavior, real auth, live sync. Commits are local on `fp/m5`; never
+pushed.
+
+## Round 3 M6: integration, final report (orchestrator, branch `feat/yt-md-proxy-rrt`)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| R3-M6 final docs + report (`docs/reports/VITOOLS-03.md`) | done (local gate green; CI runs [52195459522](https://github.com/Vioxniv/vitools/actions/runs/52195459522) push + [52195477774](https://github.com/Vioxniv/vitools/actions/runs/52195477774) pull_request, all 7 jobs success each) | `7df5bef` (draft PR #5) | none — recorded done per orchestrator; this row-flip commit is docs-only |
+
+Integration facts: all round-3 milestone branches (`fp/m1` `fp/m2` `fp/m4`
+`fp/m5`) were merged `--ff-only` into `feat/yt-md-proxy-rrt`, pushed, and
+observed green on all 7 CI jobs per milestone (runs 52188185443, 52190673144,
+52192456051, 52194784126; the single intermediate failure — run 52190058395
+on `872b838`, windows-latest path-quoting assertion — was fixed in `222173d`
+and is recorded in decisions.md and docs/reports/VITOOLS-03.md). The
+milestone sections above retain their original handoff wording ("commits are
+local, never pushed"); this section is the authoritative integration record.
+`main` was never pushed to or committed on directly. Final report:
+`docs/reports/VITOOLS-03.md`.
 ## Part A1: public site-export readiness (branch `feat/site-export-a`, 2026-12-28)
 
 Public-release prep part A1 on top of the `feat/crucible` integration head

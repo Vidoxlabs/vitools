@@ -164,3 +164,34 @@ def test_metadata_json_output(
 def workspace(tmp_path: Path) -> Path:
     """A temporary workspace directory (never the home folder or a root)."""
     return make_workspace(tmp_path)
+
+
+def test_doctor_probe_proxy_flag_runs_the_probe(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--probe-proxy is the explicit opt-in; the default doctor never probes."""
+    monkeypatch.setattr("yt_md.doctor._open_probe_request", lambda url, proxy_url, timeout: 200)
+    monkeypatch.setenv("YT_MD_WEBSHARE_USER", "test-user")
+    monkeypatch.setenv("YT_MD_WEBSHARE_PASS", "test-pass")
+
+    assert cli.main(["doctor", "--probe-proxy"]) == 0
+    out = capsys.readouterr().out
+    assert "probe" in out.lower()
+    assert "test-pass" not in out  # credentials are never printed
+    assert "test-user" not in out
+
+    # The default run performs no probe even with a proxy configured.
+    assert cli.main(["doctor"]) == 0
+    default_out = capsys.readouterr().out
+    assert "reachable" not in default_out.lower()
+
+
+def test_doctor_json_includes_proxy_mode(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("YT_MD_PROXY_URL", "http://proxy.example.com:8080")
+    assert cli.main(["doctor", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["proxy"]["mode"] == "generic"
+    assert "proxy.example.com" in payload["proxy"]["endpoint"]
+    assert payload["proxy"]["probe"] is None

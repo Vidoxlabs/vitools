@@ -109,12 +109,27 @@ class BundleInfo(BaseModel):
     brand_color: str | None = None
 
 
+class ExtraPermissions(BaseModel):
+    """Extra-scoped permission metadata (round-3 M5).
+
+    Declares what installing the extra changes about the tool's runtime
+    behavior, beyond the base install's ``[permissions]`` table.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    network_outbound: bool = False
+
+
 class ExtraSpec(BaseModel):
-    """One ``[runtime.extras.<name>]`` table (round-2 M2).
+    """One ``[runtime.extras.<name>]`` table (round-2 M2, extended round-3 M5).
 
     Declares an optional install extra (a PEP 508 optional-dependency group in
     the package's pyproject.toml) with a human-readable name, its purpose, and
     the approximate INSTALLED size it adds (not the compressed download size).
+    Round-3 M5 added the owner-mandated metadata fields: extra-scoped
+    ``permissions`` (e.g. ``network_outbound``), ``secrets_optional`` and
+    ``env_optional`` (optional env-var NAMES the extra reads, never values).
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -122,6 +137,9 @@ class ExtraSpec(BaseModel):
     name: str | None = None
     purpose: str
     approximate_installed_size_mb: float
+    permissions: ExtraPermissions | None = None
+    secrets_optional: list[str] = []
+    env_optional: list[str] = []
 
 
 class Runtime(BaseModel):

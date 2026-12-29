@@ -4,6 +4,13 @@ The library is imported lazily inside the methods that need it (correction
 16) so ``initialize``/``tools/list``/``--version``/``doctor`` stay fast and
 work even when the dependency is absent. Browser cookies are never used.
 
+Proxy handling (round-3 M1): the provider shares a per-video sticky proxy
+session with the other stages via ``yt_md.proxy.ProxySessionResolver``. In
+webshare_sticky mode an IP block is retried with a FRESHLY minted session
+(bounded, MAX_BLOCKED_ATTEMPTS total attempts) — never on the same blocked
+session, and never when no sticky session exists (direct IP / generic proxy:
+one attempt, retrying only adds load).
+
 Exception mapping (blocked-IP handling BEFORE the general error):
 ``RequestBlocked``/``IpBlocked`` -> YT_IP_BLOCKED, ``VideoUnavailable`` and
 friends -> YT_VIDEO_UNAVAILABLE, ``TranscriptsDisabled``/``NoTranscriptFound``
@@ -15,7 +22,7 @@ exception class name is recorded.
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING, NoReturn, Protocol
+from typing import TYPE_CHECKING, NoReturn, Protocol, TypeVar
 
 from yt_md.errors import YtMdError
 from yt_md.models import (
@@ -25,15 +32,17 @@ from yt_md.models import (
     ExtractionTier,
     Segment,
 )
+from yt_md.proxy import MAX_BLOCKED_ATTEMPTS, ProxySessionResolver
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from youtube_transcript_api import YouTubeTranscriptApi
     from youtube_transcript_api._transcripts import Transcript, TranscriptList
-    from youtube_transcript_api.proxies import ProxyConfig
 
 #: Tiers resolve in order: manual -> generated -> (optional) translated.
+
+T = TypeVar("T")
 
 
 class CaptionProvider(Protocol):
@@ -58,28 +67,26 @@ def _blocked_message(exc: Exception) -> str:
 class YouTubeCaptionProvider:
     """CaptionProvider backed by the youtube-transcript-api v1.x instance API."""
 
-    def __init__(self, env: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        env: Mapping[str, str] | None = None,
+        proxy_resolver: ProxySessionResolver | None = None,
+    ) -> None:
         self._env: Mapping[str, str] = env if env is not None else os.environ
+        # Shared with the media extractor so all stages of one video use the
+        # same sticky session id (round-3 M1).
+        self._proxy: ProxySessionResolver = (
+            proxy_resolver if proxy_resolver is not None else ProxySessionResolver(self._env)
+        )
 
     def _build_api(self) -> YouTubeTranscriptApi:
         # Lazy import (correction 16): kept inside the function that needs it.
         from youtube_transcript_api import YouTubeTranscriptApi
-        from youtube_transcript_api.proxies import GenericProxyConfig, WebshareProxyConfig
 
-        proxy_config: ProxyConfig | None = None
-        webshare_user = self._env.get("YT_MD_WEBSHARE_USER", "")
-        webshare_pass = self._env.get("YT_MD_WEBSHARE_PASS", "")
-        generic_url = self._env.get("YT_MD_PROXY_URL", "")
-        if webshare_user and webshare_pass:
-            proxy_config = WebshareProxyConfig(
-                proxy_username=webshare_user,
-                proxy_password=webshare_pass,
-                retries_when_blocked=10,
-            )
-        elif generic_url:
-            proxy_config = GenericProxyConfig(http_url=generic_url, https_url=generic_url)
+        # The resolver builds the config for the CURRENT sticky session
+        # (sticky Webshare / generic / none); its library import is lazy too.
         # Browser cookies are deliberately never configured.
-        return YouTubeTranscriptApi(proxy_config=proxy_config)
+        return YouTubeTranscriptApi(proxy_config=self._proxy.build_transcript_proxy_config())
 
     @staticmethod
     def _raise_mapped(exc: Exception) -> NoReturn:
@@ -116,11 +123,15 @@ class YouTubeCaptionProvider:
         ) from exc
 
     def _list(self, video_id: str) -> TranscriptList:
-        from youtube_transcript_api._errors import CouldNotRetrieveTranscript
+        from youtube_transcript_api._errors import CouldNotRetrieveTranscript, RequestBlocked
 
         api = self._build_api()
         try:
             return api.list(video_id)
+        except RequestBlocked:
+            # Raw on purpose: the fresh-session retry loop decides whether to
+            # retry (webshare_sticky) or map to YT_IP_BLOCKED.
+            raise
         except CouldNotRetrieveTranscript as exc:
             self._raise_mapped(exc)
         except Exception as exc:  # network-level failures (no library type)
@@ -128,13 +139,48 @@ class YouTubeCaptionProvider:
                 f"caption list request failed ({type(exc).__name__})"
             ) from exc
 
+    def _run_with_fresh_session_retries(self, operation: Callable[[], T]) -> T:
+        """Run one per-video operation, retrying IP blocks on FRESH sessions.
+
+        Bounded: at most MAX_BLOCKED_ATTEMPTS total attempts, and only in
+        webshare_sticky mode — a blocked direct IP or a fixed generic proxy
+        gains nothing from an immediate retry (it only adds load, which can
+        extend the block). A blocked session is never retried: every retry
+        mints a new session id first. Attempt 1 mints only when no session
+        exists yet (the pipeline mints one per video up front; standalone
+        use lazy-mints here).
+        """
+        from youtube_transcript_api._errors import RequestBlocked
+
+        attempts = MAX_BLOCKED_ATTEMPTS if self._proxy.mode == "webshare_sticky" else 1
+        last_blocked: RequestBlocked | None = None
+        for attempt in range(attempts):
+            if attempt > 0 or self._proxy.session_id is None:
+                self._proxy.new_session()
+            try:
+                return operation()
+            except RequestBlocked as exc:  # IpBlocked subclasses RequestBlocked
+                last_blocked = exc
+        # The loop only exhausts after catching a block every attempt.
+        assert last_blocked is not None
+        raise YtMdError.ip_blocked(_blocked_message(last_blocked)) from last_blocked
+
     def fetch_captions(
         self, video_id: str, languages: list[str], allow_translation: bool
     ) -> CaptionResult:
-        """Resolve manual -> generated -> (optional) translated, then fetch."""
+        """Resolve and fetch the best track; IP blocks retry on fresh sessions."""
+        return self._run_with_fresh_session_retries(
+            lambda: self._fetch_captions_once(video_id, languages, allow_translation)
+        )
+
+    def _fetch_captions_once(
+        self, video_id: str, languages: list[str], allow_translation: bool
+    ) -> CaptionResult:
+        """One attempt: resolve manual -> generated -> (optional) translated, fetch."""
         from youtube_transcript_api._errors import (
             CouldNotRetrieveTranscript,
             NoTranscriptFound,
+            RequestBlocked,
         )
 
         langs = list(languages) if languages else list(DEFAULT_LANGUAGES)
@@ -171,6 +217,10 @@ class YouTubeCaptionProvider:
 
         try:
             fetched = track.fetch()
+        except RequestBlocked:
+            # Raw on purpose: the fresh-session retry loop decides (the signed
+            # caption baseUrl request can be blocked too, not just the list).
+            raise
         except CouldNotRetrieveTranscript as exc:
             self._raise_mapped(exc)
         except Exception as exc:
@@ -204,6 +254,10 @@ class YouTubeCaptionProvider:
 
     def list_languages(self, video_id: str) -> CaptionLanguages:
         """List manual and generated caption language codes for a video."""
+        return self._run_with_fresh_session_retries(lambda: self._list_languages_once(video_id))
+
+    def _list_languages_once(self, video_id: str) -> CaptionLanguages:
+        """One attempt at listing the available caption language codes."""
         transcript_list = self._list(video_id)
         manual: list[str] = []
         generated: list[str] = []

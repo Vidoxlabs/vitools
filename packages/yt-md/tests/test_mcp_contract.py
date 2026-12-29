@@ -212,3 +212,13 @@ def test_zero_stray_stdout_bytes_and_clean_exit(mcp_client: McpClient) -> None:
     for line in lines:
         message = json.loads(line.decode("utf-8"))  # raises on any stray byte
         assert message.get("jsonrpc") == "2.0"
+
+
+def test_yt_doctor_schema_exposes_no_probe_parameter(mcp_client: McpClient) -> None:
+    """The connectivity probe is CLI-only; yt_doctor must not offer it over MCP."""
+    initialize(mcp_client)
+    mcp_client.send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+    response = mcp_client.recv(2)
+    tools = {tool["name"]: tool for tool in response["result"]["tools"]}
+    schema_text = json.dumps(tools["yt_doctor"].get("inputSchema", {}))
+    assert "probe" not in schema_text.lower()

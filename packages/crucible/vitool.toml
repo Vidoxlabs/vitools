@@ -33,30 +33,37 @@ launch_strategy = "uvx-git"
 git_repo = "https://github.com/Vidoxlabs/vitools.git"
 git_ref = "crucible-v0.1.0" # correction 20: per-tool tag <name>-v<version>
 
-# M1: optional extras are DECLARED now (pyproject [project.optional-dependencies]);
-# the find_spec guards that raise the exit-6 errors land in M3 (vectors) and
-# M4 (sandbox, otel). Size basis: INSTALLED size the extra adds, measured
+# Optional extras are declared in pyproject [project.optional-dependencies];
+# the find_spec guards raise the exit-6 errors when an extra is missing.
+# Size basis: INSTALLED size the extra adds, measured
 # 2026-12-28 on macOS arm64 as the du -sk delta between a fresh with-extra
 # venv and a fresh base venv (base delta vs an empty venv: 29.4 MiB, under
 # the ~65 MiB target). See docs/decisions.md (2026-12-28, Crucible M1).
-# NOTE: the schema's ExtraSpec accepts only name/purpose/
-# approximate_installed_size_mb (additionalProperties: false) — extras-level
-# permissions fields do not exist in schemas/vitool.schema.json, so every
-# network/secret/env declaration lives in the top-level [permissions] below.
+# Extra-scoped permissions/secrets/env fields (post-merge schema) live on
+# each extra below; the tool-wide declarations stay in [permissions].
 [runtime.extras.vectors]
 name = "Vector corpus (LanceDB + FastEmbed)"
-purpose = "Local A-RAG vector search over the session corpus (lancedb + ONNX-based fastembed, NO torch); without the extra, vector queries fail fast with CRUCIBLE_VECTORS_NOT_INSTALLED (exit 6) before any model download. Lands in M3."
+purpose = "Local A-RAG vector search over the session corpus (lancedb + ONNX-based fastembed, NO torch); without the extra, vector queries fail fast with CRUCIBLE_VECTORS_NOT_INSTALLED (exit 6) before any model download."
 approximate_installed_size_mb = 462.9
 
 [runtime.extras.sandbox]
 name = "Sandboxed trial runners (E2B + Modal)"
-purpose = "Sandboxed technique trial execution against the corpus (e2b and modal providers); without the extra, trial requests fail fast with CRUCIBLE_SANDBOX_NOT_INSTALLED (exit 6). Lands in M4; requires network outbound to the provider APIs."
+purpose = "Sandboxed technique trial execution against the corpus (e2b and modal providers); without the extra, trial requests fail fast with CRUCIBLE_SANDBOX_NOT_INSTALLED (exit 6). Requires network outbound to the provider APIs."
 approximate_installed_size_mb = 22.7
+secrets_optional = ["E2B_API_KEY", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"]
+
+[runtime.extras.sandbox.permissions]
+network_outbound = true
 
 [runtime.extras.otel]
 name = "OpenTelemetry tracing (OTLP)"
-purpose = "OpenTelemetry traces exported over OTLP HTTP to a user-configured OTEL_EXPORTER_OTLP_ENDPOINT; without the extra, tracing is a no-op. Lands in M4; requires network outbound to the configured collector."
+purpose = "OpenTelemetry tracing: the base install always writes typed spans as JSON lines to the session's traces.jsonl; this extra adds OTLP HTTP export to a user-configured OTEL_EXPORTER_OTLP_ENDPOINT, and when the endpoint or export is absent or unserviceable it warns on stderr and continues jsonl-only (never fails). Requires network outbound to the configured collector."
 approximate_installed_size_mb = 7.4
+env_optional = ["OTEL_EXPORTER_OTLP_ENDPOINT"]
+secrets_optional = ["OTEL_EXPORTER_OTLP_HEADERS"]
+
+[runtime.extras.otel.permissions]
+network_outbound = true
 
 [entrypoints.cli]
 binary = "crucible"
@@ -81,9 +88,12 @@ tools = [
 ]
 
 [permissions]
-# Provider/collector hosts are declared here (top-level) because the
-# schema's extras carry no permissions fields. CRUCIBLE_SEARXNG_URL and
-# OTEL_EXPORTER_OTLP_ENDPOINT are user-configured hosts (env_optional below).
+# Top-level [permissions] declares the tool-wide union (every host, secret,
+# and env var any install configuration may use); the post-merge schema also
+# lets each [runtime.extras.*] table declare the delta that installing that
+# extra adds (extra-scoped permissions/secrets_optional/env_optional above).
+# CRUCIBLE_SEARXNG_URL and OTEL_EXPORTER_OTLP_ENDPOINT are user-configured
+# hosts (env_optional below).
 network_outbound = [
   "api.parallel.ai",
   "api.exa.ai",
@@ -97,7 +107,7 @@ network_outbound = [
 ]
 filesystem_read = ["workspace", "tempdir"]
 filesystem_write = ["workspace", "tempdir"]
-executes_subprocesses = [] # M4 adds the sandbox provider CLIs
+executes_subprocesses = ["python", "bash", "git"] # LocalCleanEnvSandbox runs sys.executable -I and sh/bash reproduce.sh; doctor probes git
 secrets_required = []
 secrets_optional = [
   "PARALLEL_API_KEY",

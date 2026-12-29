@@ -3951,3 +3951,65 @@ integration head `f29f022`, NOT from main). Commits: `f351e2e` (finding 1),
   vioxniv.com sync workflow was audited for the same secrets-in-`if`
   anti-pattern: it checks the token inside `run:` (fails loudly by design),
   so it is unaffected.
+
+## 2026-12-28 (Reconciliation R1b: canonical Vidoxlabs repository URLs + yt-md guide round-3 coverage)
+
+- **Canonical repository URL alignment.** The repository moved from the Vioxniv
+  org to the Vidoxlabs org, so every functional/current-state reference now uses
+  `https://github.com/Vidoxlabs/vitools` (repository/homepage/marketplace-add
+  URLs), `https://github.com/Vidoxlabs/vitools.git` (`git_repo` fields), and
+  `git+https://github.com/Vidoxlabs/vitools.git@<ref>#subdirectory=...`
+  (install commands). Author identity is deliberately NOT aligned: every
+  `name = "Vioxniv"` / `url = "https://github.com/Vioxniv"` under
+  `[author]`/`[owner]` (catalog.toml, each vitool.toml, bundle.toml, and the
+  generated marketplace/plugin owner blocks) stays Vioxniv. Authored files
+  changed: catalog.toml `[marketplace]` repository; packages/{yt-md,visceral,
+  crucible}/vitool.toml homepage/repository/git_repo; bundles/vitools-meta/
+  bundle.toml homepage/repository; README.md; docs/install.md;
+  packages/yt-md/README.md (two install commands also normalized to the
+  canonical `.git` form); site/guides/{yt-md,visceral,crucible}.md;
+  packages/yt-md/src/yt_md/errors.py (ASR/SHEETS install constants);
+  packages/crucible/src/crucible/errors.py (VECTORS/SANDBOX install constants);
+  schemas/*.schema.json `$id` values; packages/vitools-core/src/vitools_core/
+  site_index.schema.json `$id`; docs/STATUS.md head Repository line. Reverse:
+  sed the org segment back in those authored files and re-run
+  `uv run vitools sync`.
+- **Generated files regenerated, never hand-edited.** `uv run vitools sync`
+  wrote 40 files on the first run and 0 on the second (idempotent);
+  adapters/configs/*, plugins/**, and the bundled schema copies under
+  packages/vitools-core/src/vitools_core/schemas/** now carry Vidoxlabs URLs.
+  Reverse: re-run sync after reverting the authored sources.
+- **Test pins updated deliberately (intent preserved).**
+  packages/vitools-core/tests/test_site_export.py `_make_site_repo` fixture
+  repository/git_repo strings (the fixture `[owner]` author block stays
+  Vioxniv); packages/vitools-core/tests/test_plugin_icon_readme.py
+  `test_readme_install_line_uses_real_catalog_values` (the generated-README
+  marketplace slug pin, now `Vidoxlabs/vitools`) and the three
+  `marketplace_repo_slug` parse-logic tests (org-agnostic; example org updated
+  for grep cleanliness). test_configs_extras.py pins no repo URL (example.com
+  fixtures) and the yt-md/crucible install-command tests rebuild the expected
+  string from vitool.toml, so both are unchanged. Reverse: revert the pin
+  edits together with the authored URL edits.
+- **Historical records left untouched.** Dated entries in docs/decisions.md
+  (including the quoted install commands and the `gh api` example), the
+  docs/STATUS.md CI-run links, docs/reports/**, and docs/vitools-rfc.md keep
+  their Vioxniv/vitools URLs as historical record; the R1b report lists the
+  remaining occurrences by file for the orchestrator to decide. Reverse: none
+  (no edit was made).
+- **yt-md guide round-3 coverage (site/guides/yt-md.md).** Documents the sticky
+  Webshare proxy sessions (one per-video session shared across captions and
+  yt-dlp, `-rotate` stripping, connection keep-alive, bounded fresh-session
+  retries: 3 attempts total in `webshare_sticky` mode, exactly 1 otherwise),
+  `yt-md doctor --probe-proxy` (CLI-only, one request to https://example.com/,
+  default doctor strictly offline), resumable `yt-md batch` (atomic state file,
+  stop-on-first-IP-block with printed resume command), the offline RRT
+  `yt-md index`, and `yt-md sheets sync` with the `[sheets]` extra
+  (service-account auth, idempotent Ref-ID-keyed updates, fail-fast without the
+  extra). Real offline CLI captures dated 2026-12-29 are quoted; live paths
+  (proxy probe, batch transcription, sheets sync) are marked not-run. The
+  doctor JSON capture was refreshed to the post-round-3 shape (new `proxy`
+  block) and the error table gained the four round-3 codes. Zero em-dashes and
+  zero banned cliches, proven by `vitools site export` (`_check_guide_copy_bar`).
+  Frontmatter left intact per task instruction (reading_time still reads
+  6 min despite the added content; the orchestrator may bump it). Reverse:
+  revert the guide commit.

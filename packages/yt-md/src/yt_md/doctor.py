@@ -195,7 +195,7 @@ def _validate_proxy_config(
             valid = False
             notes.append(
                 f"YT_MD_PROXY_URL ({redact_proxy_url(raw_url)}) has no parseable "
-                "scheme://host — expected e.g. http://user:pass@proxy.example.com:8080"
+                "scheme://host — expected e.g. http://<user>:<pass>@proxy.example.com:8080"
             )
         elif scheme not in KNOWN_PROXY_SCHEMES:
             valid = False

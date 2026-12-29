@@ -87,15 +87,19 @@ from typing import Any, Protocol
 import httpx
 import yaml
 
-from crucible.db import utcnow_iso
+from crucible.corpus import SqliteCorpusIndexer
+from crucible.db import utcnow_iso, write_file_atomic
 from crucible.errors import CrucibleError
+from crucible.fetch import CorpusIndexer
 from crucible.paths import (
+    BLOCKED_FOLDER_NAMES,
+    fold_folder_name,
     resolve_within_root,
     session_dir,
     validate_relative_path,
     validate_session_id,
 )
-from crucible.security import clean_field, clean_heading, sha256_hex
+from crucible.security import clean_field, clean_heading, sha256_hex, wrap_untrusted
 from crucible.sources import (
     SourceInput,
     domain_tier,
@@ -828,16 +832,173 @@ def ingest_yt_note(
     )
 
 
+# ---------------------------------------------------------------------------
+# Repo file ingestion (R4-M3): local repo/docs enrichment with modality="repo"
+# ---------------------------------------------------------------------------
+
+#: Maximum size of a single repo file accepted for ingestion (1 MiB).
+MAX_REPO_FILE_BYTES = 1_048_576
+
+#: Blocked folder names for repo ingestion: the standard set PLUS the
+#: tool-state directories (.crucible, .visceral) that paths.py deliberately
+#: omits from its write-target blocklist but that must never be read as
+#: evidence sources.
+REPO_BLOCKED_FOLDER_NAMES: frozenset[str] = BLOCKED_FOLDER_NAMES | frozenset(
+    {".crucible", ".visceral"}
+)
+
+_REPO_BLOCKED_FOLDED: frozenset[str] = frozenset(
+    fold_folder_name(name) for name in REPO_BLOCKED_FOLDER_NAMES
+)
+
+
+@dataclass(frozen=True)
+class RepoIngestResult:
+    """The repo-file ingest return (disk pointers + ids only)."""
+
+    source_id: str
+    repo_path: str
+    stored_path: str
+    sha256: str
+    line_count: int
+    indexed_chunks: int
+    sample_locator: str
+
+
+def _check_repo_segment_not_blocked(segment: str, context: str) -> None:
+    """Raise CRUCIBLE_PATH_UNSAFE when a segment folds to a repo-blocked name."""
+    if fold_folder_name(segment) in _REPO_BLOCKED_FOLDED:
+        raise CrucibleError.path_unsafe(
+            f"{context} targets the blocked folder {segment!r} (VCS, agent "
+            "configuration, and tool-state directories are never valid "
+            "evidence sources)"
+        )
+
+
+def _resolve_repo_file(root: Path, repo_path: str) -> Path:
+    """Validate and resolve a repo-relative file path fail-closed.
+
+    Extends :func:`crucible.paths.resolve_within_root` with the repo-specific
+    blocked-folder set (which adds ``.crucible`` and ``.visceral`` to the
+    standard list). Both the input segments and the RESOLVED (symlink-
+    collapsed) root-relative segments are checked, so a symlink into a
+    blocked folder is refused just like a direct reference.
+    """
+    validate_relative_path(repo_path)
+    for segment in repo_path.split("/"):
+        _check_repo_segment_not_blocked(segment, f"repo path {repo_path!r}")
+    resolved = resolve_within_root(root, repo_path)
+    resolved_root = root.expanduser().resolve()
+    inner = resolved.relative_to(resolved_root)
+    for part in inner.parts:
+        _check_repo_segment_not_blocked(part, f"repo path {repo_path!r}")
+    return resolved
+
+
+def _render_line_anchored(text: str) -> str:
+    """Render text with ``#L<n>: `` line anchors (1-based) for repo locators."""
+    return "\n".join(f"#L{index + 1}: {line}" for index, line in enumerate(text.splitlines()))
+
+
+def ingest_repo_file(
+    conn: sqlite3.Connection,
+    root: Path,
+    session_id: str,
+    repo_path: str,
+    *,
+    indexer: CorpusIndexer | None = None,
+) -> RepoIngestResult:
+    """Ingest one repo file as a ``repo``-modality source; return disk pointers.
+
+    ``repo_path`` is a repo-root-relative POSIX path (fail-closed containment:
+    no ``..``, no absolute paths, no symlink escapes, no blocked folders
+    including ``.crucible``/``.visceral``). Binary/non-UTF-8 files and files
+    over :data:`MAX_REPO_FILE_BYTES` raise ``CRUCIBLE_INPUT_INVALID``; unsafe
+    paths raise ``CRUCIBLE_PATH_UNSAFE``.
+
+    The file's text is rendered line-anchored (``#L1: ...``, ``#L2: ...``),
+    wrapped in untrusted-content markers, and written atomically to
+    ``corpus/repo-<source_id>.md`` inside the session directory. The source
+    registers with ``modality="repo"``, ``key=url="repo:<path>"``, tier ``A``,
+    and the raw content sha256. The default indexer
+    (:class:`crucible.corpus.SqliteCorpusIndexer`) chunks the line-anchored
+    text into the FTS5 corpus; pass ``indexer`` to override the seam.
+    """
+    validate_session_id(session_id)
+    require_session(conn, session_id)
+    resolved = _resolve_repo_file(root, repo_path)
+    if not resolved.is_file():
+        raise CrucibleError.input_invalid(f"{repo_path}: not a regular file")
+    size = resolved.stat().st_size
+    if size > MAX_REPO_FILE_BYTES:
+        raise CrucibleError.input_invalid(
+            f"{repo_path}: file is {size} bytes, over the {MAX_REPO_FILE_BYTES}-byte limit"
+        )
+    try:
+        raw = resolved.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CrucibleError.input_invalid(f"{repo_path}: unreadable as UTF-8 text") from exc
+    digest = sha256_hex(raw)
+    key = f"repo:{repo_path}"
+    source_id = source_id_for(session_id, key)
+    anchored = _render_line_anchored(raw)
+    body = wrap_untrusted(anchored)
+    corpus_dir = session_dir(root, session_id) / "corpus"
+    corpus_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"repo-{source_id}.md"
+    write_file_atomic(corpus_dir / filename, body)
+    stored_rel = f"corpus/{filename}"
+    register_sources(
+        conn,
+        root,
+        session_id,
+        [
+            SourceInput(
+                key=key,
+                url=key,
+                modality="repo",
+                domain_authority_tier="A",
+                local_path=stored_rel,
+                sha256=digest,
+            )
+        ],
+        update_content=True,
+    )
+    active_indexer = indexer if indexer is not None else SqliteCorpusIndexer(conn, root)
+    active_indexer.index_source(
+        session_id=session_id,
+        source_id=source_id,
+        local_path=stored_rel,
+        sha256=digest,
+    )
+    row = conn.execute(
+        "SELECT COUNT(*) FROM corpus_chunks WHERE session_id = ? AND source_id = ?",
+        (session_id, source_id),
+    ).fetchone()
+    indexed_chunks = int(row[0]) if row is not None else 0
+    return RepoIngestResult(
+        source_id=source_id,
+        repo_path=repo_path,
+        stored_path=stored_rel,
+        sha256=digest,
+        line_count=len(raw.splitlines()),
+        indexed_chunks=indexed_chunks,
+        sample_locator=f"{repo_path}#L1",
+    )
+
+
 __all__ = [
     "DEFAULT_MAX_ROUNDS",
     "DEFAULT_RELATION_LIMIT",
     "DEFAULT_TIMEOUT_SECONDS",
     "MAX_MAX_ROUNDS",
     "MAX_RELATION_LIMIT",
+    "MAX_REPO_FILE_BYTES",
     "OPENALEX_BASE",
     "OPENALEX_COUPLING_REFS",
     "OPENALEX_ENV_KEY",
     "OPENALEX_SELECT",
+    "REPO_BLOCKED_FOLDER_NAMES",
     "S2_COUPLING_REFS",
     "S2_FIELDS",
     "SCHOLAR_PROVIDER_ORDER",
@@ -846,6 +1007,7 @@ __all__ = [
     "TIMELINE_SCHEMA_VERSION",
     "TIMELINE_SUFFIX",
     "OpenAlexProvider",
+    "RepoIngestResult",
     "RoundResult",
     "ScholarProvider",
     "ScholarWork",
@@ -853,6 +1015,7 @@ __all__ = [
     "SnowballResult",
     "YtChapter",
     "YtIngestResult",
+    "ingest_repo_file",
     "ingest_yt_note",
     "resolve_scholar_provider",
     "snowball",

@@ -70,3 +70,18 @@ def test_input_and_output_schemas_within_16kib_budget() -> None:
 def test_server_name_and_version() -> None:
     """The server is named visceral with the package version."""
     assert server.name == "visceral"
+
+
+def test_visceral_plan_schema_has_r4m2_params() -> None:
+    """R4-M2: visceral_plan input schema exposes handoff_path,
+    resolve_critique_ids, and resolution_note; tasks is now optional."""
+    tools = {tool.name: tool for tool in _tools()}  # type: ignore[attr-defined]
+    plan_schema = tools["visceral_plan"].input_schema  # type: ignore[attr-defined]
+    properties = plan_schema.get("properties", {})
+    assert "handoff_path" in properties
+    assert "resolve_critique_ids" in properties
+    assert "resolution_note" in properties
+    # tasks is now optional (not in required)
+    required = plan_schema.get("required", [])
+    assert "tasks" not in required
+    assert "run_id" in required

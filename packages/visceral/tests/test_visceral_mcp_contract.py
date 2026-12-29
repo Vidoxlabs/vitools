@@ -215,6 +215,75 @@ def test_domain_error_maps_to_tool_error_with_code_contained(
     assert "Remediation:" in text
 
 
+def test_visceral_plan_resolve_critique_ids_dispatch(
+    mcp_client: McpClient, tmp_path: Path
+) -> None:
+    """R4-M2: visceral_plan with resolve_critique_ids (no tasks) resolves + finalizes."""
+    import sqlite3
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / ".git").mkdir()
+    (root / "src").mkdir()
+    (root / "src" / "a.py").write_text("print('a')\n", encoding="utf-8")
+
+    # Create a full_swarm plan with a blocker critique directly via the Python API.
+    from visceral.planner import Critique, PlanSpec, TaskSpec, create_plan, list_critiques
+    from visceral.triage import assess_complexity
+
+    triage = assess_complexity(
+        estimated_files=21, cross_module=3, ambiguity_level=3, risk_level=0
+    )
+
+    def critic(request: object) -> list[Critique]:
+        return [Critique(critic="red-team", verdict="blocker", detail="too broad")]
+
+    spec = PlanSpec(
+        run_id="run-mcp",
+        triage=triage,
+        tasks=[TaskSpec(task_id="task-a", title="A", patterns=["src/**"])],
+    )
+    create_plan(root, spec, critic=critic)  # type: ignore[arg-type]
+    conn = sqlite3.connect(str(root / ".visceral" / "state.db"))
+    conn.row_factory = sqlite3.Row
+    try:
+        from visceral import db as visceral_db
+
+        vconn = visceral_db.connect(root)
+        try:
+            critique_id = list_critiques(vconn, run_id="run-mcp")[0].critique_id
+        finally:
+            vconn.close()
+    finally:
+        conn.close()
+
+    initialize(mcp_client)
+    mcp_client.send(
+        {
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "visceral_plan",
+                "arguments": {
+                    "run_id": "run-mcp",
+                    "resolve_critique_ids": [critique_id],
+                    "resolution_note": "fixed via MCP",
+                    "root": str(root),
+                },
+            },
+        }
+    )
+    response = mcp_client.recv(6, timeout=120)
+    result = response["result"]
+    assert result.get("isError") is not True
+    structured = result.get("structuredContent")
+    assert structured is not None
+    assert structured["run_id"] == "run-mcp"
+    assert structured["critiques"][0]["resolved_at"] is not None
+    assert structured["critiques"][0]["resolution_note"] == "fixed via MCP"
+
+
 def test_zero_stray_stdout_bytes_and_clean_exit(mcp_client: McpClient) -> None:
     """Every stdout byte belongs to a JSON-RPC frame; the server exits on EOF."""
     initialize(mcp_client)

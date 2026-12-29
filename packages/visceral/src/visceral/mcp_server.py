@@ -52,6 +52,7 @@ from visceral.orchestrator import (
     noop_worker,
     plan,
     recon,
+    resolve_critiques,
     run,
     verify,
 )
@@ -164,7 +165,10 @@ def visceral_recon(
         "Stage 2 plan: triage the four complexity inputs, create the wave "
         "plan (tasks with patterns/depends_on/acceptance), and finalize it. "
         "Fails closed with VISCERAL_UNRESOLVED_BLOCKERS while full_swarm "
-        "blocker critiques are unresolved. Upgrades a recon-created run."
+        "blocker critiques are unresolved. Upgrades a recon-created run. "
+        "R4-M2: pass resolve_critique_ids (without tasks/handoff_path) to "
+        "resolve blocker critiques and finalize an existing plan; pass "
+        "handoff_path to load task specs from a crucible handoff.json."
     ),
     annotations=ToolAnnotations(
         title="Visceral Plan",
@@ -177,9 +181,9 @@ def visceral_recon(
 def visceral_plan(
     run_id: Annotated[str, Field(min_length=1, description="Run identifier (slug).")],
     tasks: Annotated[
-        list[TaskSpec],
+        list[TaskSpec] | None,
         Field(description="Task specs: task_id, title, patterns, depends_on, acceptance."),
-    ],
+    ] = None,
     estimated_files: Annotated[
         int, Field(description="Triage input: estimated file count (>= 0).")
     ] = 5,
@@ -190,17 +194,63 @@ def visceral_plan(
         str | None,
         Field(description="Coordination root path (default: resolved from the server cwd)."),
     ] = None,
+    handoff_path: Annotated[
+        str | None,
+        Field(description="Path to a crucible handoff.json to load task specs from."),
+    ] = None,
+    resolve_critique_ids: Annotated[
+        list[str] | None,
+        Field(
+            description=(
+                "Critique IDs to resolve before finalizing. When given without "
+                "tasks/handoff_path, resolves critiques on the existing plan."
+            )
+        ),
+    ] = None,
+    resolution_note: Annotated[
+        str,
+        Field(description="Audit note recorded with critique resolutions."),
+    ] = "",
 ) -> PlanResult:
-    """Triage, plan, and finalize a run; raise ToolError on failure."""
+    """Triage, plan, and finalize a run; raise ToolError on failure.
+
+    R4-M2 dispatch: when ``resolve_critique_ids`` is given without
+    ``tasks`` or ``handoff_path``, resolves those critiques on the
+    existing plan via :func:`visceral.orchestrator.resolve_critiques`.
+    Otherwise builds the task list (from ``tasks`` and/or
+    ``handoff_path``) and calls :func:`visceral.orchestrator.plan`.
+    """
     try:
+        resolved_root = _resolve_root(root)
+        if resolve_critique_ids and not tasks and not handoff_path:
+            return resolve_critiques(
+                resolved_root,
+                run_id=run_id,
+                critique_ids=resolve_critique_ids,
+                note=resolution_note,
+            )
+        all_tasks: list[TaskSpec] = list(tasks) if tasks else []
+        meta_extra: dict[str, object] | None = None
+        if handoff_path is not None:
+            from visceral.handoff import load_handoff, load_handoff_provenance
+
+            hp = Path(handoff_path)
+            all_tasks.extend(load_handoff(hp, resolved_root))
+            provenance = load_handoff_provenance(hp, resolved_root)
+            meta_extra = {"handoff": provenance.model_dump(mode="json")}
+        if not all_tasks:
+            raise VisceralError.plan_invalid(
+                "no tasks given: pass tasks, handoff_path, or resolve_critique_ids"
+            )
         return plan(
-            _resolve_root(root),
+            resolved_root,
             run_id=run_id,
-            tasks=tasks,
+            tasks=all_tasks,
             estimated_files=estimated_files,
             cross_module=cross_module,
             ambiguity_level=ambiguity_level,
             risk_level=risk_level,
+            meta_extra=meta_extra,
         )
     except (VisceralError, VisceralPathError) as exc:
         log.info("visceral_plan failed: %s", exc.code)

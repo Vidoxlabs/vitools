@@ -659,6 +659,105 @@ def test_resolve_critique_without_note_keeps_empty_resolution_note(tmp_path: Pat
         conn.close()
 
 
+def test_resolve_critiques_orchestrator_resolves_and_finalizes(tmp_path: Path) -> None:
+    """R4-M2: orchestrator.resolve_critiques resolves blockers + finalizes."""
+    from visceral.orchestrator import resolve_critiques
+
+    root = tmp_path / "repo"
+    spec = _spec("run-1", [_task("a")], mode="full_swarm")
+    create_plan(root, spec, critic=_blocker_critic, now=T0)
+    conn = _conn(root)
+    try:
+        critique = list_critiques(conn, run_id="run-1")[0]
+        critique_id = critique.critique_id
+    finally:
+        conn.close()
+    # finalize=True (default): resolves then finalizes the plan.
+    result = resolve_critiques(
+        root,
+        run_id="run-1",
+        critique_ids=[critique_id],
+        note="pattern scope fixed",
+        now=T0,
+    )
+    assert result.run_id == "run-1"
+    assert result.critiques[0].resolved is True
+    assert result.critiques[0].resolution_note == "pattern scope fixed"
+    conn = _conn(root)
+    try:
+        run = conn.execute("SELECT status FROM runs WHERE run_id = 'run-1'").fetchone()
+        assert run is not None and run["status"] == "ready"
+        # The plan document was re-rendered with resolved status.
+        plan_text = (root / ".visceral" / "plans" / "run-1.md").read_text(encoding="utf-8")
+        assert "status: resolved" in plan_text
+    finally:
+        conn.close()
+
+
+def test_resolve_critiques_no_finalize_leaves_run_planning(tmp_path: Path) -> None:
+    """R4-M2: finalize=False resolves critiques but does not finalize."""
+    from visceral.orchestrator import resolve_critiques
+
+    root = tmp_path / "repo"
+    spec = _spec("run-1", [_task("a")], mode="full_swarm")
+    create_plan(root, spec, critic=_blocker_critic, now=T0)
+    conn = _conn(root)
+    try:
+        critique_id = list_critiques(conn, run_id="run-1")[0].critique_id
+    finally:
+        conn.close()
+    result = resolve_critiques(
+        root, run_id="run-1", critique_ids=[critique_id], finalize=False, now=T0
+    )
+    assert result.critiques[0].resolved is True
+    conn = _conn(root)
+    try:
+        run = conn.execute("SELECT status FROM runs WHERE run_id = 'run-1'").fetchone()
+        assert run is not None and run["status"] == "planning"
+    finally:
+        conn.close()
+
+
+def test_resolve_critiques_unknown_run_raises(tmp_path: Path) -> None:
+    """R4-M2: unknown run_id raises VISCERAL_PLAN_INVALID."""
+    from visceral.orchestrator import resolve_critiques
+
+    root = tmp_path / "repo"
+    create_plan(root, _spec("run-1", [_task("a")]), now=T0)
+    with pytest.raises(VisceralError) as excinfo:
+        resolve_critiques(root, run_id="nope", critique_ids=["x"], now=T0)
+    assert excinfo.value.code == "VISCERAL_PLAN_INVALID"
+
+
+def test_resolve_critiques_cross_run_critique_id_raises(tmp_path: Path) -> None:
+    """R4-M2: a critique_id from another run raises VISCERAL_PLAN_INVALID."""
+    from visceral.orchestrator import resolve_critiques
+
+    root = tmp_path / "repo"
+    create_plan(root, _spec("run-1", [_task("a")], mode="full_swarm"), critic=_blocker_critic, now=T0)
+    create_plan(root, _spec("run-2", [_task("b")], mode="full_swarm"), critic=_blocker_critic, now=T0)
+    conn = _conn(root)
+    try:
+        run2_critique_id = list_critiques(conn, run_id="run-2")[0].critique_id
+    finally:
+        conn.close()
+    with pytest.raises(VisceralError) as excinfo:
+        resolve_critiques(root, run_id="run-1", critique_ids=[run2_critique_id], now=T0)
+    assert excinfo.value.code == "VISCERAL_PLAN_INVALID"
+    assert run2_critique_id in excinfo.value.message
+
+
+def test_resolve_critiques_unknown_critique_id_raises(tmp_path: Path) -> None:
+    """R4-M2: an unknown critique_id raises VISCERAL_PLAN_INVALID."""
+    from visceral.orchestrator import resolve_critiques
+
+    root = tmp_path / "repo"
+    create_plan(root, _spec("run-1", [_task("a")]), now=T0)
+    with pytest.raises(VisceralError) as excinfo:
+        resolve_critiques(root, run_id="run-1", critique_ids=["no-such-critique"], now=T0)
+    assert excinfo.value.code == "VISCERAL_PLAN_INVALID"
+
+
 def test_create_plan_existing_run_ok_clears_leases_and_verifications(
     tmp_path: Path,
 ) -> None:

@@ -108,6 +108,9 @@ from visceral.planner import (
     create_plan,
     finalize_plan,
     load_handoff_packets,
+    load_plan,
+    rerender_plan_document,
+    resolve_critique,
 )
 from visceral.triage import assess_complexity
 
@@ -619,6 +622,56 @@ def plan(
     conn = db.connect(resolved_root)
     try:
         return finalize_plan(conn, run_id=run_id, now=now)
+    finally:
+        conn.close()
+
+
+def resolve_critiques(
+    root: Path,
+    *,
+    run_id: str,
+    critique_ids: list[str],
+    note: str = "",
+    finalize: bool = True,
+    now: datetime | None = None,
+) -> PlanResult:
+    """Resolve one or more plan critiques, re-render the plan doc, finalize.
+
+    Validates that ``run_id`` exists and that every ``critique_id``
+    belongs to that run (unknown or cross-run ids raise
+    ``VISCERAL_PLAN_INVALID``). Each critique is resolved via
+    :func:`visceral.planner.resolve_critique` (with the audit ``note``),
+    the plan document at ``.visceral/plans/<run_id>.md`` is re-rendered
+    from the updated database state, and — when ``finalize`` is true —
+    :func:`visceral.planner.finalize_plan` runs (failing closed with
+    ``VISCERAL_UNRESOLVED_BLOCKERS`` if any blocker remains unresolved).
+    Returns the loaded plan.
+    """
+    resolved_root = root.expanduser().resolve()
+    conn = db.connect(resolved_root)
+    try:
+        row = conn.execute("SELECT run_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        if row is None:
+            raise VisceralError.plan_invalid(f"unknown run_id {run_id!r}")
+        for critique_id in critique_ids:
+            owned = conn.execute(
+                "SELECT run_id FROM plan_critiques WHERE critique_id = ?", (critique_id,)
+            ).fetchone()
+            if owned is None:
+                raise VisceralError.plan_invalid(
+                    f"unknown critique_id {critique_id!r} for run {run_id!r}"
+                )
+            if cast(str, owned["run_id"]) != run_id:
+                raise VisceralError.plan_invalid(
+                    f"critique_id {critique_id!r} belongs to run "
+                    f"{cast(str, owned['run_id'])!r}, not {run_id!r}"
+                )
+        for critique_id in critique_ids:
+            resolve_critique(conn, critique_id=critique_id, note=note, now=now)
+        rerender_plan_document(resolved_root, conn, run_id=run_id)
+        if finalize:
+            return finalize_plan(conn, run_id=run_id, now=now)
+        return load_plan(conn, run_id=run_id)
     finally:
         conn.close()
 

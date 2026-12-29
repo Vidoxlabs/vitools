@@ -410,15 +410,24 @@ def _plan_file_relative(run_id: str) -> str:
 
 
 def _render_plan_markdown(
-    spec: PlanSpec, planned: list[PlannedTask], critiques: list[Critique]
+    run_id: str,
+    triage: TriageResult,
+    planned: list[PlannedTask],
+    critiques: list[Critique],
+    critique_resolved: list[bool] | None = None,
 ) -> str:
-    """Render the deterministic plan document (no wall-clock timestamps)."""
+    """Render the deterministic plan document (no wall-clock timestamps).
+
+    ``critique_resolved`` optionally carries the per-critique resolved
+    flag (parallel to ``critiques``); when omitted every critique renders
+    as ``unresolved`` (the creation-time default).
+    """
     lines: list[str] = []
-    lines.append(f"# Visceral plan: {spec.run_id}")
+    lines.append(f"# Visceral plan: {run_id}")
     lines.append("")
-    lines.append(f"- mode: `{spec.triage.mode}`")
-    lines.append(f"- complexity_score: {spec.triage.score}/12")
-    lines.append(f"- isolation_mode: `{spec.triage.isolation_mode}`")
+    lines.append(f"- mode: `{triage.mode}`")
+    lines.append(f"- complexity_score: {triage.score}/12")
+    lines.append(f"- isolation_mode: `{triage.isolation_mode}`")
     lines.append(f"- task_count: {len(planned)}")
     wave_count = max((task.wave for task in planned), default=-1) + 1
     lines.append(f"- wave_count: {wave_count}")
@@ -448,24 +457,33 @@ def _render_plan_markdown(
     lines.append("")
     if not critiques:
         lines.append("(none)")
-    for critique in critiques:
+    for index, critique in enumerate(critiques):
         target = f"`{critique.task_id}`" if critique.task_id else "-"
+        resolved = critique_resolved[index] if critique_resolved is not None else False
+        status = "resolved" if resolved else "unresolved"
         lines.append(
             f"- `{critique.verdict}` (critic: {critique.critic}, task: {target}, "
-            f"status: unresolved): {critique.detail}"
+            f"status: {status}): {critique.detail}"
         )
     lines.append("")
     return "\n".join(lines)
 
 
 def _write_plan_document(
-    root: Path, spec: PlanSpec, planned: list[PlannedTask], critiques: list[Critique]
+    root: Path,
+    run_id: str,
+    triage: TriageResult,
+    planned: list[PlannedTask],
+    critiques: list[Critique],
+    critique_resolved: list[bool] | None = None,
 ) -> Path:
     """Write .visceral/plans/<run_id>.md atomically; return its path."""
     plans_dir = db.state_dir(root) / "plans"
     plans_dir.mkdir(parents=True, exist_ok=True)
-    path = plans_dir / f"{spec.run_id}.md"
-    db.write_file_atomic(path, _render_plan_markdown(spec, planned, critiques))
+    path = plans_dir / f"{run_id}.md"
+    db.write_file_atomic(
+        path, _render_plan_markdown(run_id, triage, planned, critiques, critique_resolved)
+    )
     return path
 
 
@@ -665,7 +683,7 @@ def create_plan(
                     "wave_count": max((t.wave for t in planned), default=-1) + 1,
                 },
             )
-        _write_plan_document(root, spec, planned, critiques)
+        _write_plan_document(root, spec.run_id, spec.triage, planned, critiques)
         return load_plan(conn, run_id=spec.run_id)
     finally:
         conn.close()
@@ -813,6 +831,49 @@ def resolve_critique(
             {"critique_id": critique_id, "note": note},
         )
         return True
+
+
+def rerender_plan_document(root: Path, conn: sqlite3.Connection, *, run_id: str) -> Path:
+    """Re-render .visceral/plans/<run_id>.md from the current database state.
+
+    Rebuilds the plan document so critique rows reflect their actual
+    resolved/unresolved status (the creation-time render marks every
+    critique unresolved). Raises ``VISCERAL_PLAN_INVALID`` on an unknown
+    run_id or a run without plan metadata.
+    """
+    row = conn.execute("SELECT meta_json FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    if row is None:
+        raise VisceralError.plan_invalid(f"unknown run_id {run_id!r}")
+    meta = json.loads(cast(str, row["meta_json"]))
+    try:
+        triage = TriageResult.model_validate(meta["triage"])
+    except (KeyError, TypeError, ValidationError) as exc:
+        raise VisceralError.plan_invalid(
+            f"run {run_id!r} has no valid plan metadata (triage); plan it first"
+        ) from exc
+    task_rows = conn.execute(
+        "SELECT meta_json FROM tasks WHERE run_id = ? ORDER BY wave, task_id", (run_id,)
+    ).fetchall()
+    planned = [
+        PlannedTask(
+            task_id=packet.task_id,
+            title=packet.title,
+            patterns=list(packet.patterns),
+            wave=packet.wave,
+            depends_on=list(packet.depends_on),
+            acceptance=list(packet.acceptance),
+        )
+        for packet in (
+            HandoffPacket.model_validate_json(cast(str, r["meta_json"])) for r in task_rows
+        )
+    ]
+    records = list_critiques(conn, run_id=run_id)
+    critiques = [
+        Critique(task_id=r.task_id, critic=r.critic, verdict=r.verdict, detail=r.detail)
+        for r in records
+    ]
+    resolved_flags = [r.resolved for r in records]
+    return _write_plan_document(root, run_id, triage, planned, critiques, resolved_flags)
 
 
 def finalize_plan(

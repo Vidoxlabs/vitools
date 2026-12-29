@@ -33,6 +33,8 @@ ERROR_EXIT_CODES: dict[str, int] = {
     "VISCERAL_TASK_STATE": 3,
     "VISCERAL_LEASE_CONFLICT": 4,
     "VISCERAL_DOCTOR_FAILED": 5,
+    # R4-M2 additions:
+    "VISCERAL_INVALID_HANDOFF": 2,
 }
 
 #: Default remediation guidance per error code.
@@ -52,10 +54,11 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
         "confidence/failure_rate as floats in [0, 1]."
     ),
     "VISCERAL_UNRESOLVED_BLOCKERS": (
-        "Resolve every blocker-severity plan critique via the Python API "
-        "(visceral.planner.resolve_critique; v0.1.0 exposes no CLI/MCP "
-        "command for resolution) and re-run finalize; the gate fails closed "
-        "until no blocker critique is left unresolved."
+        "Resolve every blocker-severity plan critique with "
+        "'visceral resolve-critique --run-id <id> --critique-id <cid>' "
+        "(CLI) or visceral_plan(resolve_critique_ids=[...]) (MCP), then "
+        "re-run finalize; the gate fails closed until no blocker critique "
+        "is left unresolved."
     ),
     "VISCERAL_BOOTSTRAP_INVALID": (
         "Pass a known --target (auto, claude-code, codex, cursor, mistral-vibe, "
@@ -80,6 +83,13 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
         "Read the failing check(s) in the doctor report and fix the environment "
         "(python >= 3.12, sqlite3 WAL, writable .visceral state dir, mcp and "
         "pydantic importable, git on PATH, resolvable coordination root)."
+    ),
+    "VISCERAL_INVALID_HANDOFF": (
+        "Fix the crucible handoff.json: schema_version must be \"1.0\", "
+        "visceral_plan.target must be \"visceral\", tasks must be non-empty, "
+        "and every file pattern must be a safe relative POSIX path inside "
+        "the coordination root (no traversal, absolute paths, or symlink "
+        "escapes)."
     ),
 }
 
@@ -152,3 +162,8 @@ class VisceralError(Exception):
     def doctor_failed(cls, message: str) -> VisceralError:
         """One or more offline doctor checks failed (WO-V1b)."""
         return cls.of("VISCERAL_DOCTOR_FAILED", message)
+
+    @classmethod
+    def invalid_handoff(cls, message: str) -> VisceralError:
+        """Invalid crucible handoff.json input (R4-M2)."""
+        return cls.of("VISCERAL_INVALID_HANDOFF", message)

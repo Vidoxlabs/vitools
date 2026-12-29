@@ -79,18 +79,27 @@ def test_wo_v1b_codes_taxonomy() -> None:
     assert ERROR_EXIT_CODES["VISCERAL_DOCTOR_FAILED"] == 5
 
 
-def test_unresolved_blockers_remediation_matches_v010_surfaces() -> None:
-    """WO-V2b: the blocker remediation references only surfaces that exist.
+def test_unresolved_blockers_remediation_references_cli_and_mcp() -> None:
+    """R4-M2: the blocker remediation references the resolve-critique surfaces.
 
-    v0.1.0 has no `visceral resolve` CLI subcommand or MCP tool; blocker
-    resolution is Python-API only (visceral.planner.resolve_critique),
-    followed by re-finalizing the plan. The old text pointed at a
-    nonexistent `visceral resolve` command.
+    The CLI `visceral resolve-critique` subcommand and the MCP
+    `visceral_plan(resolve_critique_ids=[...])` parameter now exist, so
+    the remediation points at them.
     """
     remediation = DEFAULT_REMEDIATIONS["VISCERAL_UNRESOLVED_BLOCKERS"]
-    assert "visceral resolve" not in remediation
-    assert "resolve_critique" in remediation
+    assert "resolve-critique" in remediation
+    assert "resolve_critique_ids" in remediation
     assert "finalize" in remediation
+
+
+def test_invalid_handoff_error_code() -> None:
+    """R4-M2: VISCERAL_INVALID_HANDOFF is exit 2 with a constructor."""
+    assert ERROR_EXIT_CODES["VISCERAL_INVALID_HANDOFF"] == 2
+    err = VisceralError.invalid_handoff("bad handoff")
+    assert err.code == "VISCERAL_INVALID_HANDOFF"
+    assert err.exit_code == 2
+    assert err.message == "bad handoff"
+    assert err.remediation == DEFAULT_REMEDIATIONS["VISCERAL_INVALID_HANDOFF"]
 
 
 def test_wo_v1b_convenience_constructors() -> None:

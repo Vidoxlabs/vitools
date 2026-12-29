@@ -326,3 +326,89 @@ def test_ingest_repo_file_hostile_content_neutralized(tmp_path: Path) -> None:
         assert text.count(END_MARKER) == 1
     finally:
         conn.close()
+
+
+# --- CLI integration ---
+
+
+def _cli_call(capsys: pytest.CaptureFixture[str], argv: list[str]) -> tuple[int, dict, str]:
+    import json
+
+    from crucible.cli import main
+
+    code = main(argv)
+    captured = capsys.readouterr()
+    payload = json.loads(captured.out) if captured.out.strip() else {}
+    return code, payload, captured.err
+
+
+def test_cli_enrich_ingest_repo_mode(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # Init a session first.
+    code, _payload, err = _cli_call(
+        capsys, ["state", "init", "--root", str(tmp_path), "--session-id", "s1"]
+    )
+    assert code == 0, err
+    _write(tmp_path, "src/app.py", "print('hello')\n")
+    code, payload, err = _cli_call(
+        capsys,
+        [
+            "enrich",
+            "--root",
+            str(tmp_path),
+            "--session-id",
+            "s1",
+            "--mode",
+            "ingest-repo",
+            "--repo-path",
+            "src/app.py",
+        ],
+    )
+    assert code == 0, err
+    assert payload["ok"] is True
+    result = payload["result"]
+    assert result["repo_path"] == "src/app.py"
+    assert result["source_id"].startswith("src-")
+    assert result["line_count"] == 1
+    assert result["indexed_chunks"] >= 1
+    assert REPO_LOCATOR_RE.match(result["sample_locator"])
+
+
+def test_cli_enrich_ingest_repo_requires_repo_path(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, _payload, err = _cli_call(
+        capsys, ["state", "init", "--root", str(tmp_path), "--session-id", "s1"]
+    )
+    assert code == 0, err
+    code, _payload, err = _cli_call(
+        capsys,
+        ["enrich", "--root", str(tmp_path), "--session-id", "s1", "--mode", "ingest-repo"],
+    )
+    assert code == 2
+    assert "CRUCIBLE_INPUT_INVALID" in err
+    assert "repo-path" in err
+
+
+def test_cli_enrich_ingest_repo_path_traversal_rejected(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, _payload, err = _cli_call(
+        capsys, ["state", "init", "--root", str(tmp_path), "--session-id", "s1"]
+    )
+    assert code == 0, err
+    code, _payload, err = _cli_call(
+        capsys,
+        [
+            "enrich",
+            "--root",
+            str(tmp_path),
+            "--session-id",
+            "s1",
+            "--mode",
+            "ingest-repo",
+            "--repo-path",
+            "../etc/passwd",
+        ],
+    )
+    assert code == 2
+    assert "CRUCIBLE_PATH_UNSAFE" in err

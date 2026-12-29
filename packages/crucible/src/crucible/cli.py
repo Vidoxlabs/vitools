@@ -237,10 +237,14 @@ def _build_parser() -> argparse.ArgumentParser:
     fetch.add_argument("--url", required=True)
     fetch.add_argument("--no-index", action="store_true", help="do not chunk the fetched file")
 
-    enrich = subparsers.add_parser("enrich", help="snowball scholarship or ingest yt-md")
+    enrich = subparsers.add_parser(
+        "enrich", help="snowball scholarship, ingest yt-md, or ingest repo files"
+    )
     _add_output(enrich)
     _add_session(enrich)
-    enrich.add_argument("--mode", choices=("snowball", "ingest-yt"), default="snowball")
+    enrich.add_argument(
+        "--mode", choices=("snowball", "ingest-yt", "ingest-repo"), default="snowball"
+    )
     enrich.add_argument("--seed", default="")
     enrich.add_argument("--source-id", default="")
     enrich.add_argument(
@@ -249,6 +253,8 @@ def _build_parser() -> argparse.ArgumentParser:
     enrich.add_argument("--max-rounds", type=int, default=3)
     enrich.add_argument("--relation-limit", type=int, default=10)
     enrich.add_argument("--note-path", default="")
+    enrich.add_argument("--repo-path", default="")
+    enrich.add_argument("--query", default="")
 
     corpus = subparsers.add_parser("corpus", help="query the local A-RAG corpus")
     _add_output(corpus)
@@ -583,6 +589,10 @@ def _dispatch_enrich(args: argparse.Namespace) -> Any:
             if not args.note_path:
                 raise CrucibleError.input_invalid("--note-path is required for ingest-yt")
             return enrich.ingest_yt_note(conn, root, session_id, args.note_path)
+        if args.mode == "ingest-repo":
+            if not args.repo_path:
+                raise CrucibleError.input_invalid("--repo-path is required for ingest-repo")
+            return enrich.ingest_repo_file(conn, root, session_id, args.repo_path)
         seed = args.seed.strip()
         if not seed and args.source_id.strip():
             row = sources.get_source(conn, session_id, args.source_id.strip())

@@ -15,7 +15,7 @@ Zero-daemon deep-research blackboard, multi-provider evidence retrieval, A-RAG c
 
 ## Install
 
-Claude Code (2.1.275+): `/plugin install crucible --marketplace Vioxniv/vitools`
+Claude Code (2.1.275+): `/plugin install crucible --marketplace Vidoxlabs/vitools`
 
 See `docs/install.md` in the repository root for per-harness install steps.
 

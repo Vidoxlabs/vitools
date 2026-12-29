@@ -15,7 +15,7 @@ Skills-only bundle packaging the four ViTools meta-authoring skills (create-vito
 
 ## Install
 
-Claude Code (2.1.275+): `/plugin install vitools-meta --marketplace Vioxniv/vitools`
+Claude Code (2.1.275+): `/plugin install vitools-meta --marketplace Vidoxlabs/vitools`
 
 See `docs/install.md` in the repository root for per-harness install steps.
 

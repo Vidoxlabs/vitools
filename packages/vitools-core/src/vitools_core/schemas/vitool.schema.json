@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/Vioxniv/vitools/main/schemas/vitool.schema.json",
+  "$id": "https://raw.githubusercontent.com/Vidoxlabs/vitools/main/schemas/vitool.schema.json",
   "title": "ViTools Canonical Tool Manifest (vitool.toml)",
   "type": "object",
   "required": ["schema_version", "tool", "author", "runtime", "entrypoints", "permissions", "adapters"],

@@ -7,11 +7,11 @@
 
 One authored core compiled for eight harnesses.
 
-**Pre-release.** ViTools (`Vioxniv/vitools`) is an MIT-licensed monorepo of multi-harness agent plugins, Model Context Protocol (MCP) servers, and portable Agent Skills. You write a tool and its skills once; `uv run vitools sync` compiles native plugin bundles, marketplace catalogs, and standalone client configs for eight coding assistants.
+**Pre-release.** ViTools (`Vidoxlabs/vitools`) is an MIT-licensed monorepo of multi-harness agent plugins, Model Context Protocol (MCP) servers, and portable Agent Skills. You write a tool and its skills once; `uv run vitools sync` compiles native plugin bundles, marketplace catalogs, and standalone client configs for eight coding assistants.
 
 > **Status: pre-release. Remote installs do not work for other people yet.**
 > Every stdio MCP server launches via
-> `uvx --from git+https://github.com/Vioxniv/vitools.git@<git_ref>#subdirectory=packages/<slug>`,
+> `uvx --from git+https://github.com/Vidoxlabs/vitools.git@<git_ref>#subdirectory=packages/<slug>`,
 > which requires (a) this repository to be **public** and (b) a per-tool git tag
 > (`<tool>-v<version>`, for example `yt-md-v0.1.0`) to exist. Until both are in
 > place, `uvx` cannot fetch the package from GitHub. You can still run every
@@ -58,11 +58,12 @@ Run `uv run vitools list` for the live table or read the generated [docs/catalog
   <img src="site/visuals/yt-md/cover-light.svg" alt="yt-md cover showing a film strip folding across a violet bridge into a crisp layered stack of Markdown note sheets, with the tagline Captions-first YouTube notes with explicit trust boundaries." width="1280" height="720">
 </picture>
 
-`yt-md` exposes three MCP tools (`yt_transcribe`, `yt_metadata`, `yt_doctor`) and an equivalent CLI (`yt-md transcribe`, `yt-md metadata`, `yt-md doctor`). Every generated note wraps untrusted YouTube transcript text between explicit `UNTRUSTED_EXTERNAL_TRANSCRIPT` markers and records a body `sha256` hash so caches invalidate cleanly if edited.
+`yt-md` exposes three MCP tools (`yt_transcribe`, `yt_metadata`, `yt_doctor`) and an equivalent CLI (`yt-md transcribe`, `yt-md metadata`, `yt-md doctor`), plus the CLI-only `yt-md batch <manifest>` for resumable batch transcription of a list of videos (text/JSON/CSV manifests, per-video state file, stops on the first IP block and prints the exact resume command), the CLI-only, fully offline `yt-md index <manifest>` which generates the Research Reference Table (RRT: Ref ID / YouTube Video Link / Transcript File Link / Status / Date Added) as static HTML, Markdown, or CSV by joining the same manifest formats with the notes on disk, and the CLI-only `yt-md sheets sync --manifest <file>` which syncs that same RRT to Google Sheets and uploads the transcript notes to Google Drive (optional `[sheets]` extra). Every generated note wraps untrusted YouTube transcript text between explicit `UNTRUSTED_EXTERNAL_TRANSCRIPT` markers and records a body `sha256` hash so caches invalidate cleanly if edited.
 
 - **Base install (default):** captions, metadata, doctor, CLI, MCP server, and `yt-dlp` — **57 MiB installed / ~18 MB download** on macOS arm64 (measured 2026-12-27).
 - **Optional `[asr]` extra:** adds local Whisper fallback (`mlx-whisper` on macOS arm64, `faster-whisper` on non-macOS; Intel macOS is captions-only) — **~1.1 GiB installed total / ~314 MB download** on macOS arm64 (the extra adds ~1087 MiB installed / ~296 MB download). Linux x86_64 numbers are resolution dry-run only (~19 MB base, ~134 MB with `[asr]`).
-- Without `[asr]`, a captions-missing request with `max_tier="asr"` fails fast with `YT_ASR_NOT_INSTALLED` (exit 6) before downloading any audio. Print standalone configs with `[asr]` via `uv run vitools configs --extra yt-md:asr`.
+- **Optional `[sheets]` extra:** adds the Google Sheets/Drive RRT sync (`google-auth` + `requests`) — **~2.7 MiB installed / ~0.55 MB download** on macOS arm64 (measured 2026-12-27; `requests` is already transitive via `youtube-transcript-api`).
+- Without `[asr]`, a captions-missing request with `max_tier="asr"` fails fast with `YT_ASR_NOT_INSTALLED` (exit 6) before downloading any audio. Without `[sheets]`, `yt-md sheets sync` fails fast with `YT_SHEETS_NOT_INSTALLED` (exit 6) before any network activity. Print standalone configs with an extra via `uv run vitools configs --extra yt-md:asr` / `--extra yt-md:sheets`.
 
 ## Harness support status
 
@@ -106,12 +107,12 @@ uv run vitools check
 
 **These remote install commands do not work yet** while the repository is private and untagged. Full install, update, verify, timeout, and removal steps live in [docs/install.md](docs/install.md):
 
-- **Claude Code:** `claude plugin marketplace add Vioxniv/vitools`, then `claude plugin install yt-md@vitools` (or `vitools-meta@vitools`).
-- **OpenAI Codex:** `codex plugin marketplace add https://github.com/Vioxniv/vitools`, then `codex plugin add yt-md@vitools`.
+- **Claude Code:** `claude plugin marketplace add Vidoxlabs/vitools`, then `claude plugin install yt-md@vitools` (or `vitools-meta@vitools`).
+- **OpenAI Codex:** `codex plugin marketplace add https://github.com/Vidoxlabs/vitools`, then `codex plugin add yt-md@vitools`.
 - **Cursor:** copy `plugins/<slug>/` into `~/.cursor/plugins/local/` or open a deeplink from `adapters/configs/cursor-deeplinks.md` (Teams/Enterprise use marketplace import).
 - **Mistral Vibe:** load `plugins/<slug>/` or drop `adapters/configs/mistral-vibe.config.toml` into `~/.vibe/config.d/vitools.toml`.
 - **Google Antigravity:** place `plugins/<slug>/` in `.agents/plugins/` or `~/.gemini/config/plugins/`.
-- **OpenCode:** merge `adapters/configs/opencode.jsonc` (OpenCode 1.18.25+ V2 shape); install skills with `npx skills add Vioxniv/vitools --skill <name>`.
+- **OpenCode:** merge `adapters/configs/opencode.jsonc` (OpenCode 1.18.25+ V2 shape); install skills with `npx skills add Vidoxlabs/vitools --skill <name>`.
 - **Generic Agent Plugins / `npx skills`:** load `plugins/<slug>/` directly or install skills from root `skills.sh.json`.
 
 To export validated guides, visuals, metadata, and (when public) allow-listed tracked source files for a website build:

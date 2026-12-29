@@ -95,9 +95,9 @@ def launch_source(unit: Unit, extra: str | None = None) -> str:
     Without ``extra`` (the default): ``git+<repo>@<ref>#subdirectory=<dir>``
     (unchanged shape; the committed generated configs keep this form). With
     ``extra``: the PEP 508 direct-reference form
-    ``<package>[<extra>] @ git+<repo>@<ref>#subdirectory=<dir>``, which installs
-    the base package PLUS the named optional extra (round-2 M2,
-    ``vitools configs --extra <tool>:<extra>``).
+    ``<package>[<extras>] @ git+<repo>@<ref>#subdirectory=<dir>``, which installs
+    the base package PLUS the named optional extra or comma-separated list
+    (``vitools configs --extra <tool>:<extra>``).
     """
     runtime = unit.runtime
     if runtime is None:

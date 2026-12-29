@@ -13,7 +13,7 @@ Tiered YouTube-to-Markdown transcription and Roblox research mining tool (captio
 
 ## Install
 
-Claude Code (2.1.275+): `/plugin install yt-md --marketplace Vioxniv/vitools`
+Claude Code (2.1.275+): `/plugin install yt-md --marketplace Vidoxlabs/vitools`
 
 See `docs/install.md` in the repository root for per-harness install steps.
 

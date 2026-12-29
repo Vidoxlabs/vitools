@@ -12,6 +12,16 @@
       ]
     },
     {
+      "title": "Crucible",
+      "description": "Zero-daemon deep-research blackboard, multi-provider evidence retrieval, A-RAG corpus, and sandboxed technique trial runner. Crucible coordinates deep-research sessions through a shared stdlib sqlite3 blackboard under .crucible/, with a DAG of research nodes, an atomic claim ledger with deterministic conflict scoring, a local A-RAG corpus, and sandboxed technique trials — no daemon, no required network service.",
+      "skills": [
+        "crucible",
+        "crucible-orchestrator",
+        "crucible-worker",
+        "crucible-trial"
+      ]
+    },
+    {
       "title": "Visceral",
       "description": "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination. Visceral coordinates fleets of harness subagents through a shared stdlib sqlite3 state database under .visceral/, with file-pattern leases, wave plans, checkpoints, verification, and learnings — no daemon, no network service.",
       "skills": [

@@ -16,8 +16,10 @@ no wall-clock timestamps. Fails closed on dirty trees (unless ``--allow-dirty``,
 which sets ``draft = true``), secrets, email addresses, home-folder paths,
 symbolic links, files over ``max_file_bytes`` (default 200 KB) in ``files/``,
 WebP images over 300 KB, SVGs without ``<title>``/``<desc>`` or with scripts or
-external references, missing visual manifest entries or alt text, and shipped
-tools missing a guide (unless opted out with ``site = false`` and a ``reason``).
+external references, missing visual manifest entries or alt text, shipped
+tools missing a guide (unless opted out with ``site = false`` and a ``reason``),
+and guides violating the public copy bar (em-dashes or banned marketing
+cliches; secrets, emails, and home-folder paths are already refused everywhere).
 """
 
 from __future__ import annotations
@@ -74,6 +76,15 @@ HARD_EXCLUDED_PATTERNS: tuple[str, ...] = (
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 HOME_PATH_RE = re.compile(
     r"(?:/Users/[A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+|[A-Za-z]:[\\/]Users[\\/][A-Za-z0-9._-]+)"
+)
+
+# Public copy bar for site guides (Part A1, 2026-12-28): zero em-dashes and
+# zero banned marketing cliches (case-insensitive, inflections included).
+EM_DASH = "\u2014"
+BANNED_CLICHE_RE = re.compile(
+    r"\b(?:seamless|robust|empower\w*|leverage\w*|unlock\w*|cutting-edge"
+    r"|revolutionary|synergistic)\b",
+    re.IGNORECASE,
 )
 SVG_SCRIPT_RE = re.compile(r"<\s*script\b", re.IGNORECASE)
 SVG_EVENT_RE = re.compile(r"\bon[a-z]+\s*=", re.IGNORECASE)
@@ -443,12 +454,33 @@ def _extract_guide_visual_links(body: str, guide_rel: str) -> list[str]:
     return found
 
 
+def _check_guide_copy_bar(rel: str, text: str) -> None:
+    """Enforce the public copy bar on guide text: no em-dashes, no banned cliches.
+
+    Private patterns (secrets, emails, home-folder paths) are enforced
+    separately by :func:`_scan_text` over every exported byte payload.
+    """
+    if EM_DASH in text:
+        line = text.count("\n", 0, text.index(EM_DASH)) + 1
+        raise SiteExportError(
+            f"guide {rel} contains an em-dash (U+2014) on line {line}; the public copy bar "
+            "requires plain punctuation (comma, colon, semicolon, or parentheses)"
+        )
+    cliche = BANNED_CLICHE_RE.search(text)
+    if cliche is not None:
+        line = text.count("\n", 0, cliche.start()) + 1
+        raise SiteExportError(
+            f"guide {rel} contains banned marketing cliche {cliche.group(0)!r} on line {line}"
+        )
+
+
 def _load_guide(root: Path, guide_path: Path) -> GuideBundle:
     rel = _rel_posix(root, guide_path)
     try:
         text = _norm_text_bytes(guide_path.read_bytes()).decode("utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise SiteExportError(f"guide {rel} cannot be read as UTF-8: {exc}") from exc
+    _check_guide_copy_bar(rel, text)
     lines = text.splitlines()
     if not lines or lines[0].rstrip() != "---":
         raise SiteExportError(f"guide {rel} must open with YAML frontmatter ('---' on line 1)")
@@ -655,6 +687,60 @@ def _eval_const_repr(node: ast.AST | None) -> str | None:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _eval_const_bool(node: ast.AST | None) -> bool | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, bool):
+        return node.value
+    return None
+
+
+def _derive_capability_role(read_only: bool, destructive: bool, open_world: bool) -> str:
+    """Derive the exported ``capabilityRole`` string from the MCP hints.
+
+    Deterministic mapping (recorded in docs/decisions.md, 2026-12-28 R2):
+    ``read_only_hint`` true -> ``"read-only"``; else ``destructive_hint``
+    true -> ``"destructive"``; else -> ``"workspace-write"``; then append
+    ``", open-world"`` when ``open_world_hint`` is true.
+    """
+    if read_only:
+        role = "read-only"
+    elif destructive:
+        role = "destructive"
+    else:
+        role = "workspace-write"
+    if open_world:
+        role += ", open-world"
+    return role
+
+
+def _parse_tool_annotations(node: ast.AST | None) -> tuple[bool | None, str | None]:
+    """Parse ``annotations=ToolAnnotations(...)`` from a ``@server.tool`` decorator.
+
+    Returns ``(readOnly, capabilityRole)``. Both are None when the keyword is
+    absent or is not a ``ToolAnnotations(...)`` call. Hint keywords missing
+    from the call default to False (every in-repo tool declares all hints
+    explicitly, so the default never fires for real exports).
+    """
+    if not isinstance(node, ast.Call):
+        return None, None
+    func = node.func
+    func_name = ""
+    if isinstance(func, ast.Name):
+        func_name = func.id
+    elif isinstance(func, ast.Attribute):
+        func_name = func.attr
+    if func_name != "ToolAnnotations":
+        return None, None
+    hints = {"read_only_hint": False, "destructive_hint": False, "open_world_hint": False}
+    for kw in node.keywords:
+        if kw.arg in hints:
+            value = _eval_const_bool(kw.value)
+            if value is not None:
+                hints[kw.arg] = value
+    read_only = hints["read_only_hint"]
+    role = _derive_capability_role(read_only, hints["destructive_hint"], hints["open_world_hint"])
+    return read_only, role
+
+
 def _parse_annotated_type(annotation: ast.AST | None) -> tuple[str, str, dict[str, Any]]:
     if annotation is None:
         return "any", "", {}
@@ -705,6 +791,8 @@ def extract_mcp_tools(src_dir: Path, fallback_names: list[str]) -> list[dict[str
                         continue
                     tool_name = node.name
                     description = ""
+                    read_only: bool | None = None
+                    capability_role: str | None = None
                     for kw in decorator.keywords:
                         if kw.arg == "name":
                             name_val = _eval_const_str(kw.value)
@@ -714,6 +802,8 @@ def extract_mcp_tools(src_dir: Path, fallback_names: list[str]) -> list[dict[str
                             desc_val = _eval_const_str(kw.value)
                             if desc_val:
                                 description = desc_val
+                        elif kw.arg == "annotations":
+                            read_only, capability_role = _parse_tool_annotations(kw.value)
                     args = node.args.args
                     defaults = node.args.defaults
                     default_offset = len(args) - len(defaults)
@@ -737,11 +827,22 @@ def extract_mcp_tools(src_dir: Path, fallback_names: list[str]) -> list[dict[str
                             "name": tool_name,
                             "description": description,
                             "parameters": params,
+                            "readOnly": read_only,
+                            "capabilityRole": capability_role,
                         }
                     )
     if tools:
         return tools
-    return [{"name": name, "description": "", "parameters": []} for name in fallback_names]
+    return [
+        {
+            "name": name,
+            "description": "",
+            "parameters": [],
+            "readOnly": None,
+            "capabilityRole": None,
+        }
+        for name in fallback_names
+    ]
 
 
 def extract_error_taxonomy(src_dir: Path) -> list[dict[str, Any]]:

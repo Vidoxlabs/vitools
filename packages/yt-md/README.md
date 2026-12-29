@@ -15,7 +15,7 @@ missing.
 From the ViTools repository (per-tool tag `yt-md-v0.1.0`):
 
 ```sh
-uvx --from "git+https://github.com/Vioxniv/vitools@yt-md-v0.1.0#subdirectory=packages/yt-md" yt-md doctor
+uvx --from "git+https://github.com/Vidoxlabs/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md" yt-md doctor
 ```
 
 Inside the repository workspace:
@@ -45,7 +45,7 @@ a Whisper model (hundreds of MB to ~1.5 GB) into the Hugging Face cache. Warm
 the environment ahead of time with:
 
 ```sh
-uvx --from "git+https://github.com/Vioxniv/vitools@yt-md-v0.1.0#subdirectory=packages/yt-md" yt-md doctor
+uvx --from "git+https://github.com/Vidoxlabs/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md" yt-md doctor
 ```
 
 `doctor` verifies ffmpeg, JS runtimes (deno/node/qjs/bun), and ASR backend

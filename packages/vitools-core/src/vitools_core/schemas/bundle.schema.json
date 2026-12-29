@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/Vioxniv/vitools/main/schemas/bundle.schema.json",
+  "$id": "https://raw.githubusercontent.com/Vidoxlabs/vitools/main/schemas/bundle.schema.json",
   "title": "ViTools Bundle Manifest (bundles/<slug>/bundle.toml)",
   "description": "A skills-only plugin unit: bundles group Agent Skills with no code of their own.",
   "type": "object",

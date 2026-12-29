@@ -8,7 +8,7 @@ edit them by hand. Examples below use the real catalog units `yt-md` (tool) and
 
 > **Pre-release warning (correction 21).** Installs do **not** work yet. Every
 > stdio server launches via
-> `uvx --from git+https://github.com/Vioxniv/vitools.git@<git_ref>#subdirectory=packages/<slug> <binary>`,
+> `uvx --from git+https://github.com/Vidoxlabs/vitools.git@<git_ref>#subdirectory=packages/<slug> <binary>`,
 > which requires (a) the repository to be **public** and (b) a per-tool git tag
 > (`<tool>-v<version>`, e.g. `yt-md-v0.1.0`) to exist. Until both are true,
 > `uvx` cannot fetch the package and every install below fails at launch. Local
@@ -108,7 +108,7 @@ PEP 508 direct-reference install form (verified to resolve with `uvx` against
 a `git+file://` remote):
 
 ```sh
-uvx --from "vitools-yt-md[asr] @ git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md" yt-md-mcp
+uvx --from "vitools-yt-md[asr] @ git+https://github.com/Vidoxlabs/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md" yt-md-mcp
 ```
 
 Affected files: `adapters/configs/claude-code.mcp.json`,
@@ -120,6 +120,48 @@ audio download**; the error remediation and `yt_doctor`'s `asr.fix_command`
 give the exact command above. Captions-only use never needs the extra, and
 `yt_doctor` reports `asr.status` as `installed` / `not_installed` /
 `unsupported_platform` (Intel macOS) with its `fix_command`.
+
+## The `[sheets]` sync extra (yt-md, round-3 M5)
+
+`yt-md sheets sync` (CLI-only) syncs the Research Reference Table to Google
+Sheets and uploads transcript notes to Google Drive. It lives in the optional
+`[sheets]` extra — the base install never imports its libraries and the
+command fails fast without them.
+
+| Form | What it installs | Installed size | Compressed download size |
+| :-- | :-- | :-- | :-- |
+| Base (default) | captions, metadata, doctor, CLI, MCP server, `yt-dlp` | **57.0 MiB** (fresh venv `du -sk`, macOS arm64, measured 2026-12-27) | ~18 MB (round-2 M2 measurement) |
+| `[sheets]` extra | base + `google-auth` (+ `pyasn1`, `pyasn1-modules`) | **59.7 MiB total** — the extra adds **~2.7 MiB** (du delta of two fresh venvs measured immediately after install) | **~0.55 MB for the extra** (sum of wheel Content-Lengths: google-auth 283 kB + pyasn1 85 kB + pyasn1-modules 181 kB) |
+
+`requests` is already present transitively (via `youtube-transcript-api`), so
+the extra's real delta is `google-auth` 2.63.7 + `pyasn1` 0.6.5 +
+`pyasn1-modules` 0.4.2 — no `google-api-python-client`, no `gspread`.
+Measurement method: two fresh `uv venv --python 3.12` environments, `du -sk`
+immediately after `uv pip install ./packages/yt-md` (58364 KB) vs
+`uv pip install "./packages/yt-md[sheets]"` (61084 KB) = 2720 KB delta;
+download size = HEAD Content-Length of the three added wheel URLs from a
+cold-cache `uv pip install -v` log.
+
+To print standalone configs that include the extra:
+
+```sh
+uv run vitools configs --extra yt-md:sheets
+uvx --from "vitools-yt-md[sheets] @ git+https://github.com/Vidoxlabs/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md" yt-md
+```
+
+Configuration (CLI argument wins over the env var; neither set is a clean
+exit-2 error before any network):
+
+| Flag | Env var | Purpose |
+| :-- | :-- | :-- |
+| `--spreadsheet-id` | `YT_MD_SHEETS_SPREADSHEET_ID` | Target spreadsheet ID |
+| `--drive-folder-id` | `YT_MD_DRIVE_FOLDER_ID` | Target Drive folder ID |
+| `--credentials` | `YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON` | Service-account JSON key file path (the file is the secret; never commit it) |
+
+The spreadsheet and Drive folder must be shared with the service-account
+email. Without the extra, `yt-md sheets sync` fails fast with
+`YT_SHEETS_NOT_INSTALLED` (exit 6) **before any network activity**; Google
+API failures (403/429/5xx, network) map to `YT_SHEETS_SYNC_FAILED` (exit 7).
 
 ## Timeout behavior per harness
 
@@ -155,10 +197,10 @@ export MCP_TIMEOUT=60000
 
 ## Claude Code
 
-- **Install:** `claude plugin marketplace add Vioxniv/vitools`, then
+- **Install:** `claude plugin marketplace add Vidoxlabs/vitools`, then
   `claude plugin install yt-md@vitools` (or `vitools-meta@vitools` for the
   skills-only bundle). One step on Claude Code 2.1.275+: each generated plugin
-  README carries the line `` `/plugin install <slug> --marketplace Vioxniv/vitools` ``
+  README carries the line `` `/plugin install <slug> --marketplace Vidoxlabs/vitools` ``
   (owner/repo derived from `catalog.toml`).
 - **Update:** `claude plugin update yt-md@vitools` (after a new per-tool tag).
 - **Verify:** `claude plugin list`; the tool's skills appear under
@@ -177,7 +219,7 @@ export MCP_TIMEOUT=60000
 
 ## Codex
 
-- **Install:** `codex plugin marketplace add https://github.com/Vioxniv/vitools`,
+- **Install:** `codex plugin marketplace add https://github.com/Vidoxlabs/vitools`,
   then `codex plugin add yt-md@vitools`.
 - **Update:** re-run `codex plugin add yt-md@vitools` after a new tag.
 - **Verify:** `codex plugin list`; Codex reads display fields from
@@ -272,7 +314,7 @@ Cursor has two distinct install paths (RFC §1.3):
         "command": [
           "uvx",
           "--from",
-          "git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md",
+          "git+https://github.com/Vidoxlabs/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md",
           "yt-md-mcp"
         ],
         "enabled": true
@@ -283,7 +325,7 @@ Cursor has two distinct install paths (RFC §1.3):
 
   (Confirmed: 1.19.6 still accepts this flat shape too, but V2 is the
   documented current shape — use it whenever the client version allows.)
-- **Install (skills):** `npx skills add Vioxniv/vitools --skill yt-md` (or
+- **Install (skills):** `npx skills add Vidoxlabs/vitools --skill yt-md` (or
   `--skill roblox-video-miner`, `--skill create-vitool`, etc.).
 - **Verify:** `opencode mcp list`.
 - **Remove:** remove the `mcp.servers.<id>` entry.
@@ -307,7 +349,7 @@ the plugin's skills. *Not run against a live generic client.*
 
 ## `npx skills`
 
-- **Install a skill:** `npx skills add Vioxniv/vitools --skill yt-md` (real
+- **Install a skill:** `npx skills add Vidoxlabs/vitools --skill yt-md` (real
   skills: `yt-md`, `roblox-video-miner`, `create-vitool`, `sync-adapters`,
   `validate-vitool`).
 - **Registry:** the root `skills.sh.json` (correction 10) groups the repo's

@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -14,7 +15,11 @@ import pytest
 from jsonschema import Draft202012Validator
 from vitools_core.cli import main
 from vitools_core.site_export import (
+    BANNED_CLICHE_RE,
     DEFAULT_MAX_FILE_BYTES,
+    EM_DASH,
+    EMAIL_RE,
+    HOME_PATH_RE,
     SiteExportError,
     export_site,
     extract_error_taxonomy,
@@ -23,6 +28,7 @@ from vitools_core.site_export import (
     normalize_visibility,
     validate_site_index,
 )
+from vitools_core.validator import SECRET_PATTERNS
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -107,7 +113,7 @@ def _make_site_repo(root: Path, *, include_tool_guide: bool = True) -> None:
         'display_name = "ViTools"\n'
         'description = "Demo ViTools marketplace."\n'
         'version = "0.1.0"\n'
-        'repository = "https://github.com/Vioxniv/vitools"\n'
+        'repository = "https://github.com/Vidoxlabs/vitools"\n'
         'enabled_harnesses = ["claude-code", "codex", "opencode", "mistral-vibe"]\n'
         "[owner]\n"
         'name = "Vioxniv"\n'
@@ -149,7 +155,7 @@ def _make_site_repo(root: Path, *, include_tool_guide: bool = True) -> None:
         'package_name = "vitools-demo-tool"\n'
         'package_dir = "packages/demo-tool"\n'
         'launch_strategy = "uvx-git"\n'
-        'git_repo = "https://github.com/Vioxniv/vitools.git"\n'
+        'git_repo = "https://github.com/Vidoxlabs/vitools.git"\n'
         'git_ref = "demo-tool-v0.1.0"\n'
         "[entrypoints.mcp]\n"
         'server_name = "demo-tool"\n'
@@ -431,6 +437,25 @@ def test_planted_secret_email_and_home_paths_fail(tmp_path: Path) -> None:
         assert not out.exists()
 
 
+def test_guide_em_dash_and_cliche_fail_export(tmp_path: Path) -> None:
+    cases = (
+        ("em-dash", "demo-tool", "Wait \u2014 hold on.\n", "em-dash"),
+        ("cliche", "demo-tool", "A seamless and robust experience.\n", "cliche"),
+        ("overview-em-dash", "vitools", "Wait \u2014 hold on.\n", "em-dash"),
+    )
+    for label, guide_name, payload, needle in cases:
+        repo = tmp_path / f"repo-{label}"
+        out = tmp_path / f"out-{label}"
+        _make_site_repo(repo)
+        guide = repo / "site" / "guides" / f"{guide_name}.md"
+        _write(guide, guide.read_text(encoding="utf-8") + "\n" + payload)
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", f"plant {label}")
+        with pytest.raises(SiteExportError, match=needle):
+            export_site(repo, out)
+        assert not out.exists()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="symlinks need elevation on Windows")
 def test_real_symlink_fails_export(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
@@ -467,6 +492,30 @@ def test_oversized_public_file_fails(tmp_path: Path) -> None:
 
     with pytest.raises(SiteExportError, match="max 200000 bytes"):
         export_site(repo, out, visibility="public")
+
+
+def test_excluded_oversized_file_skipped_in_public_mode(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    out = tmp_path / "out"
+    _make_site_repo(repo)
+    _write(repo / "docs" / "decisions.md", "a" * (DEFAULT_MAX_FILE_BYTES + 1))
+    cfg = repo / "site" / "export.toml"
+    base_cfg = cfg.read_text(encoding="utf-8")
+    assert '  "docs/STATUS.md",\n' in base_cfg
+    _write(
+        cfg,
+        base_cfg.replace(
+            '  "docs/STATUS.md",\n',
+            '  "docs/STATUS.md",\n  "docs/decisions.md",\n',
+        ),
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "add oversized excluded doc")
+
+    export_site(repo, out, visibility="public")
+    exported = sorted(k[len("files/") :] for k in _snapshot(out) if k.startswith("files/"))
+    assert "docs/decisions.md" not in exported
+    assert "docs/guide.md" in exported
 
 
 def test_visual_manifest_and_svg_checks(tmp_path: Path) -> None:
@@ -551,6 +600,29 @@ def test_missing_guide_and_opt_out_rules(tmp_path: Path) -> None:
     assert index["tools"][0]["guide"] is None
 
 
+def test_real_export_config_excludes_internal_engineering_logs() -> None:
+    with (REPO_ROOT / "site" / "export.toml").open("rb") as handle:
+        data = tomllib.load(handle)
+    exclude = data["files"]["exclude"]
+    assert "docs/STATUS.md" in exclude
+    assert "docs/decisions.md" in exclude
+
+
+def test_real_guides_meet_public_copy_bar() -> None:
+    guides = sorted((REPO_ROOT / "site" / "guides").glob("*.md"))
+    assert guides, "expected at least one site guide"
+    for guide in guides:
+        rel = guide.relative_to(REPO_ROOT).as_posix()
+        text = guide.read_text(encoding="utf-8")
+        assert EM_DASH not in text, f"{rel} contains an em-dash (U+2014)"
+        cliche = BANNED_CLICHE_RE.search(text)
+        assert cliche is None, f"{rel} contains banned cliche {cliche.group(0)!r}"
+        assert EMAIL_RE.search(text) is None, f"{rel} contains an email address"
+        assert HOME_PATH_RE.search(text) is None, f"{rel} contains a home-folder path"
+        for pattern_name, pattern in SECRET_PATTERNS:
+            assert pattern.search(text) is None, f"{rel} matches secret pattern {pattern_name}"
+
+
 def test_real_yt_md_ast_extraction() -> None:
     yt_src = REPO_ROOT / "packages" / "yt-md" / "src"
     tools = extract_mcp_tools(yt_src, [])
@@ -564,7 +636,15 @@ def test_real_yt_md_ast_extraction() -> None:
     assert codes["YT_INVALID_URL"] == 2
     assert codes["YT_ASR_NOT_INSTALLED"] == 6
     assert codes["YT_ASR_FAILED"] == 7
-    assert len(errors) == 9
+    # 9 RFC/round-2 codes + round-3 M2's YT_BATCH_MANIFEST_INVALID (exit 2,
+    # batch manifest/state usage errors) + round-3 M5's three sheets codes
+    # (YT_SHEETS_CONFIG_INVALID exit 2, YT_SHEETS_NOT_INSTALLED exit 6,
+    # YT_SHEETS_SYNC_FAILED exit 7) = 13.
+    assert codes["YT_BATCH_MANIFEST_INVALID"] == 2
+    assert codes["YT_SHEETS_CONFIG_INVALID"] == 2
+    assert codes["YT_SHEETS_NOT_INSTALLED"] == 6
+    assert codes["YT_SHEETS_SYNC_FAILED"] == 7
+    assert len(errors) == 13
 
 
 def test_built_wheel_and_plugins_exclude_site_files(tmp_path: Path) -> None:
@@ -656,3 +736,160 @@ def test_banner_and_theme_visual_schema(tmp_path: Path) -> None:
         sample.pop("model", None)
         index["visuals"].append(sample)
     assert validate_site_index(index) == []
+
+
+ANNOTATED_MCP_SOURCE = """from typing import Annotated
+
+from mcp.types import ToolAnnotations
+from pydantic import Field
+
+
+@server.tool(
+    name="demo_read_open",
+    description="Read a record (open world).",
+    annotations=ToolAnnotations(
+        title="Demo Read Open",
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=True,
+    ),
+)
+def demo_read_open(
+    key: Annotated[str, Field(min_length=1, description="Record key.")],
+) -> str:
+    return key
+
+
+@server.tool(
+    name="demo_read_closed",
+    description="Read a record (closed world).",
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    ),
+)
+def demo_read_closed(key: str) -> str:
+    return key
+
+
+@server.tool(
+    name="demo_write",
+    description="Write a record.",
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=False,
+    ),
+)
+def demo_write(value: str = "x") -> str:
+    return value
+
+
+@server.tool(
+    name="demo_write_open",
+    description="Write a record (open world).",
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=True,
+    ),
+)
+def demo_write_open(value: str = "x") -> str:
+    return value
+
+
+@server.tool(
+    name="demo_destroy",
+    description="Delete a record.",
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=True,
+        idempotent_hint=False,
+        open_world_hint=True,
+    ),
+)
+def demo_destroy(key: str) -> str:
+    return key
+
+
+@server.tool(name="demo_bare", description="No annotations keyword.")
+def demo_bare() -> str:
+    return "bare"
+"""
+
+
+def _write_annotated_mcp_server(root: Path) -> Path:
+    src = root / "packages" / "demo-tool" / "src" / "demo_tool"
+    _write(src / "mcp_server.py", ANNOTATED_MCP_SOURCE)
+    return src
+
+
+def test_extract_mcp_tools_emits_annotation_hints(tmp_path: Path) -> None:
+    src = _write_annotated_mcp_server(tmp_path)
+    tools = {t["name"]: t for t in extract_mcp_tools(src, [])}
+    assert set(tools) == {
+        "demo_read_open",
+        "demo_read_closed",
+        "demo_write",
+        "demo_write_open",
+        "demo_destroy",
+        "demo_bare",
+    }
+    # Derivation mapping: read_only -> "read-only"; else destructive ->
+    # "destructive"; else -> "workspace-write"; ", open-world" appended when
+    # open_world_hint is true.
+    assert tools["demo_read_open"]["readOnly"] is True
+    assert tools["demo_read_open"]["capabilityRole"] == "read-only, open-world"
+    assert tools["demo_read_closed"]["readOnly"] is True
+    assert tools["demo_read_closed"]["capabilityRole"] == "read-only"
+    assert tools["demo_write"]["readOnly"] is False
+    assert tools["demo_write"]["capabilityRole"] == "workspace-write"
+    assert tools["demo_write_open"]["readOnly"] is False
+    assert tools["demo_write_open"]["capabilityRole"] == "workspace-write, open-world"
+    assert tools["demo_destroy"]["readOnly"] is False
+    assert tools["demo_destroy"]["capabilityRole"] == "destructive, open-world"
+    # No annotations keyword -> null fields.
+    assert tools["demo_bare"]["readOnly"] is None
+    assert tools["demo_bare"]["capabilityRole"] is None
+
+
+def test_real_mcp_tools_all_carry_annotations() -> None:
+    expected_counts = {"yt-md": 3, "visceral": 8, "crucible": 8}
+    for pkg, count in expected_counts.items():
+        src = REPO_ROOT / "packages" / pkg / "src"
+        tools = extract_mcp_tools(src, [])
+        assert len(tools) == count, f"{pkg}: expected {count} tools, got {len(tools)}"
+        for tool in tools:
+            assert tool["readOnly"] is not None, f"{pkg}:{tool['name']} missing readOnly"
+            assert tool["capabilityRole"] is not None, (
+                f"{pkg}:{tool['name']} missing capabilityRole"
+            )
+            assert isinstance(tool["readOnly"], bool)
+            assert isinstance(tool["capabilityRole"], str)
+            assert EM_DASH not in tool["capabilityRole"]
+
+
+def test_mcp_tool_annotation_fields_schema(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    out = tmp_path / "out"
+    _make_site_repo(repo)
+    export_site(repo, out)
+    index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+    record = index["tools"][0]["mcp_tools"][0]
+    # The demo fixture tool carries no annotations -> null fields, still valid.
+    assert record["readOnly"] is None
+    assert record["capabilityRole"] is None
+    assert validate_site_index(index) == []
+    record["readOnly"] = True
+    record["capabilityRole"] = "read-only, open-world"
+    assert validate_site_index(index) == []
+    record["readOnly"] = "yes"
+    assert validate_site_index(index) != []
+    record["readOnly"] = None
+    record["capabilityRole"] = 42
+    assert validate_site_index(index) != []

@@ -622,11 +622,11 @@ def standalone_configs(
 ) -> dict[PurePosixPath, bytes]:
     """Return every adapter's standalone config files (for ``vitools configs``).
 
-    ``extras`` maps tool slug -> extra name (round-2 M2,
-    ``vitools configs --extra <tool>:<extra>``): the named units' server
+    ``extras`` maps tool slug -> extra name or comma-separated extra list
+    (``vitools configs --extra <tool>:<extra>``): the named units' server
     entries use the direct-reference install form
-    ``<package>[<extra>] @ git+<repo>@<ref>#subdirectory=<dir>`` so the printed
-    config installs the base package PLUS the extra. Every pair is validated
+    ``<package>[<extras>] @ git+<repo>@<ref>#subdirectory=<dir>`` so the printed
+    config installs the base package PLUS the selected extras. Every pair is validated
     against the loaded manifests; an unknown tool or an undeclared extra raises
     :class:`CommandError` with exit code 2. ``None`` (the default, also used by
     ``sync``) keeps the base-install form, byte-identical to the committed
@@ -653,30 +653,31 @@ def standalone_configs(
 
 
 def _validate_extras(units: Sequence[Unit], extras: Mapping[str, str]) -> None:
-    """Validate a slug -> extra map against the loaded manifests (round-2 M2).
+    """Validate each comma-separated extra against the loaded manifests.
 
-    Raises :class:`CommandError` (exit code 2) naming the fix for an unknown
-    tool slug, a unit with no runtime, or an extra the tool does not declare
-    in its ``[runtime.extras.<name>]`` table.
+    A slug may name several extras (``vectors,sandbox,otel``), which is the
+    PEP 508 list rendered by :func:`adapters.common.launch_source`.  Unknown
+    tools and every undeclared name raise :class:`CommandError` (exit 2).
     """
     by_slug = {unit.slug: unit for unit in units}
-    for slug, extra in sorted(extras.items()):
+    for slug, extra_list in sorted(extras.items()):
         unit = by_slug.get(slug)
         if unit is None:
             known = ", ".join(sorted(by_slug)) or "(none)"
             raise CommandError(
-                f"unknown tool {slug!r} in --extra {slug}:{extra}; known units: {known}",
+                f"unknown tool {slug!r} in --extra {slug}:{extra_list}; known units: {known}",
                 code=2,
             )
         declared = set(unit.runtime.extras) if unit.runtime is not None else set()
-        if extra not in declared:
-            available = ", ".join(sorted(declared)) or "(none)"
-            raise CommandError(
-                f"tool {slug!r} does not declare an extra named {extra!r}; "
-                f"declared extras: {available} (declare it in the tool's "
-                "vitool.toml [runtime.extras.<name>] table)",
-                code=2,
-            )
+        for extra in extra_list.split(","):
+            if extra not in declared:
+                available = ", ".join(sorted(declared)) or "(none)"
+                raise CommandError(
+                    f"tool {slug!r} does not declare an extra named {extra!r}; "
+                    f"declared extras: {available} (declare it in the tool's "
+                    "vitool.toml [runtime.extras.<name>] table)",
+                    code=2,
+                )
 
 
 @dataclass(frozen=True)

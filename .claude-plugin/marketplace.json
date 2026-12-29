@@ -21,6 +21,22 @@
       "strict": true
     },
     {
+      "name": "crucible",
+      "source": "./plugins/crucible",
+      "description": "Zero-daemon deep-research blackboard, multi-provider evidence retrieval, A-RAG corpus, and sandboxed technique trial runner.",
+      "category": "Developer Tools",
+      "tags": [
+        "deep-research",
+        "blackboard",
+        "rag",
+        "citations",
+        "evidence",
+        "sqlite",
+        "trials"
+      ],
+      "strict": true
+    },
+    {
       "name": "visceral",
       "source": "./plugins/visceral",
       "description": "Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination",

@@ -40,7 +40,7 @@ python_version = "3.12"
 show_error_codes = true
 
 [[tool.mypy.overrides]]
-module = ["vitools_core", "vitools_core.*", "yt_md", "yt_md.*", "visceral", "visceral.*"]
+module = ["vitools_core", "vitools_core.*", "yt_md", "yt_md.*", "visceral", "visceral.*", "crucible", "crucible.*"]
 strict = true
 
 # Platform-conditional ASR backends: mlx_whisper exists only on darwin/arm64,
@@ -50,4 +50,34 @@ strict = true
 # codes for these two modules on every platform.
 [[tool.mypy.overrides]]
 module = ["mlx_whisper", "mlx_whisper.*", "faster_whisper", "faster_whisper.*"]
+ignore_missing_imports = true
+
+# Crucible [vectors] extra: lancedb/fastembed are imported lazily inside
+# crucible.corpus.LanceDbVectorIndex and are absent from base installs
+# (the find_spec guard raises CRUCIBLE_VECTORS_NOT_INSTALLED exit 6), so
+# mypy must not require their stubs — same pattern as the ASR backends.
+[[tool.mypy.overrides]]
+module = ["lancedb", "lancedb.*", "fastembed", "fastembed.*"]
+ignore_missing_imports = true
+
+# Crucible [sandbox]/[otel] extras (M4): e2b/modal/opentelemetry are
+# imported lazily inside crucible.sandbox / crucible.otel behind find_spec
+# guards and are absent from base installs (the guards raise
+# CRUCIBLE_SANDBOX_NOT_INSTALLED exit 6 / warn-and-continue), so mypy must
+# not require their stubs — same pattern as the ASR/vector backends.
+[[tool.mypy.overrides]]
+module = [
+  "e2b", "e2b.*",
+  "modal", "modal.*",
+  "opentelemetry", "opentelemetry.*",
+]
+ignore_missing_imports = true
+
+# Round-3 M5: the [sheets] extra's libraries are NOT installed in the
+# base/CI environment (uv sync --all-packages skips extras), so mypy cannot
+# resolve google.* there; google-auth and requests ship their own typings
+# when installed. Per-module override (never inline type: ignore), same
+# pattern as the ASR backends above.
+[[tool.mypy.overrides]]
+module = ["google", "google.*"]
 ignore_missing_imports = true

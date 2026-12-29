@@ -13,7 +13,7 @@ Zero-daemon multi-harness subagent swarm orchestrator with sqlite3 coordination.
 
 ## Install
 
-Claude Code (2.1.275+): `/plugin install visceral --marketplace Vioxniv/vitools`
+Claude Code (2.1.275+): `/plugin install visceral --marketplace Vidoxlabs/vitools`
 
 See `docs/install.md` in the repository root for per-harness install steps.
 

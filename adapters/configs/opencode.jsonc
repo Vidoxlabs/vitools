@@ -2,12 +2,27 @@
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "servers": {
+      "crucible": {
+        "type": "local",
+        "command": [
+          "uvx",
+          "--from",
+          "git+https://github.com/Vidoxlabs/vitools.git@crucible-v0.1.0#subdirectory=packages/crucible",
+          "crucible-mcp"
+        ],
+        "codemode": false,
+        "timeout": {
+          "startup": 60000,
+          "catalog": 60000,
+          "execution": 600000
+        }
+      },
       "visceral": {
         "type": "local",
         "command": [
           "uvx",
           "--from",
-          "git+https://github.com/Vioxniv/vitools.git@visceral-v0.1.0#subdirectory=packages/visceral",
+          "git+https://github.com/Vidoxlabs/vitools.git@visceral-v0.1.0#subdirectory=packages/visceral",
           "visceral-mcp"
         ],
         "codemode": false,
@@ -22,7 +37,7 @@
         "command": [
           "uvx",
           "--from",
-          "git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md",
+          "git+https://github.com/Vidoxlabs/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md",
           "yt-md-mcp"
         ],
         "codemode": false,

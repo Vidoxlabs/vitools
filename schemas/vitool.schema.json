@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/Vioxniv/vitools/main/schemas/vitool.schema.json",
+  "$id": "https://raw.githubusercontent.com/Vidoxlabs/vitools/main/schemas/vitool.schema.json",
   "title": "ViTools Canonical Tool Manifest (vitool.toml)",
   "type": "object",
   "required": ["schema_version", "tool", "author", "runtime", "entrypoints", "permissions", "adapters"],
@@ -73,6 +73,27 @@
                 "type": "number",
                 "exclusiveMinimum": 0,
                 "description": "Approximate INSTALLED size the extra adds, in MB (not the compressed download size)."
+              },
+              "permissions": {
+                "type": "object",
+                "description": "Extra-scoped permission metadata (round-3 M5): what installing this extra changes about the tool's runtime behavior.",
+                "additionalProperties": false,
+                "properties": {
+                  "network_outbound": {
+                    "type": "boolean",
+                    "description": "True when the extra makes outbound network calls beyond the base install (round-3 M5)."
+                  }
+                }
+              },
+              "secrets_optional": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Optional secret environment variables the extra reads (NAMES only, never values), e.g. a credential-file path variable (round-3 M5)."
+              },
+              "env_optional": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Optional non-secret environment variables the extra reads, e.g. resource IDs (round-3 M5)."
               }
             }
           }

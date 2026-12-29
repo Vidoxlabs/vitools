@@ -1,0 +1,4 @@
+interface:
+  display_name: "Crucible Research Worker"
+  short_description: "Execute one assigned Crucible DAG node on the shared blackboard: broad-to-narrow search, A-RAG corpus retrieval, FIFO gap rotation, atomic claim logging, and findings pointers"
+  default_prompt: "Execute the assigned Crucible worker brief for this DAG node: read the four-part brief, run broad-to-narrow search, query the A-RAG corpus keyword then semantic then chunk read, rotate the FIFO gap queue, log atomic claims with verbatim quotes and locators, and return only the findings/<node_id>.md pointer."

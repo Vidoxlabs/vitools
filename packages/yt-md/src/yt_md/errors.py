@@ -13,13 +13,26 @@ EXIT_CODE_INTERNAL = 1
 ERROR_EXIT_CODES: dict[str, int] = {
     "YT_INVALID_URL": 2,
     "YT_OUTPUT_PATH_UNSAFE": 2,
+    # Round-3 M2: malformed batch manifest rows / unreadable batch state file
+    # (yt-md batch). Shares the exit-2 usage-error class.
+    "YT_BATCH_MANIFEST_INVALID": 2,
+    # Round-3 M5: missing/invalid sheets-sync configuration (IDs, credentials
+    # path). Shares the exit-2 usage-error class.
+    "YT_SHEETS_CONFIG_INVALID": 2,
     "YT_VIDEO_UNAVAILABLE": 3,
     "YT_CAPTIONS_UNAVAILABLE": 4,
     "YT_IP_BLOCKED": 5,
     "YT_MISSING_FFMPEG": 6,
     "YT_MISSING_JS_RUNTIME": 6,
     "YT_ASR_NOT_INSTALLED": 6,
+    # Round-3 M5: the [sheets] extra is absent. Shares the exit-6
+    # missing-prerequisite class with YT_MISSING_FFMPEG/JS_RUNTIME/ASR.
+    "YT_SHEETS_NOT_INSTALLED": 6,
     "YT_ASR_FAILED": 7,
+    # Round-3 M5: the [sheets] extra is installed but the Google API call
+    # failed (auth, HTTP 403/429/5xx, network). Exit-7 present-but-failed
+    # class, like YT_ASR_FAILED.
+    "YT_SHEETS_SYNC_FAILED": 7,
 }
 
 #: The exact uvx install command for the [asr] speech extra (round-2 M2).
@@ -27,8 +40,18 @@ ERROR_EXIT_CODES: dict[str, int] = {
 #: (a test in tests/test_errors.py enforces this).
 ASR_EXTRA_INSTALL_COMMAND = (
     'uvx --from "vitools-yt-md[asr] @ '
-    "git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0"
+    "git+https://github.com/Vidoxlabs/vitools.git@yt-md-v0.1.0"
     '#subdirectory=packages/yt-md" yt-md-mcp'
+)
+
+#: The exact uvx install command for the [sheets] sync extra (round-3 M5).
+#: CLI-only command, so the binary is the CLI entrypoint (yt-md), not the MCP
+#: server. Keep in sync with packages/yt-md/vitool.toml (enforced by a test in
+#: tests/test_errors.py, same pattern as the asr constant above).
+SHEETS_EXTRA_INSTALL_COMMAND = (
+    'uvx --from "vitools-yt-md[sheets] @ '
+    "git+https://github.com/Vidoxlabs/vitools.git@yt-md-v0.1.0"
+    '#subdirectory=packages/yt-md" yt-md'
 )
 
 #: Default remediation guidance per error code (RFC Section 4.4 table).
@@ -41,6 +64,18 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
         "Write inside a safe workspace directory such as ./notes/transcripts, "
         "set YT_MD_WORKSPACE to the workspace root, or pass "
         "--allow-external-output to override."
+    ),
+    "YT_BATCH_MANIFEST_INVALID": (
+        "Fix the named manifest row (every row needs a YouTube url or "
+        "video_id) or the named state file, then re-run the same command; "
+        "delete .yt-md-batch-state.json in the output directory to start the "
+        "batch fresh."
+    ),
+    "YT_SHEETS_CONFIG_INVALID": (
+        "Pass --spreadsheet-id, --drive-folder-id, and --credentials (or set "
+        "YT_MD_SHEETS_SPREADSHEET_ID, YT_MD_DRIVE_FOLDER_ID, and "
+        "YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON) with valid values, then re-run "
+        "the same command."
     ),
     "YT_VIDEO_UNAVAILABLE": ("Confirm the video is public and reachable in the current region."),
     "YT_CAPTIONS_UNAVAILABLE": (
@@ -62,9 +97,18 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
     "YT_ASR_NOT_INSTALLED": (
         "Install the [asr] speech extra and re-run: " + ASR_EXTRA_INSTALL_COMMAND
     ),
+    "YT_SHEETS_NOT_INSTALLED": (
+        "Install the [sheets] sync extra and re-run: " + SHEETS_EXTRA_INSTALL_COMMAND
+    ),
     "YT_ASR_FAILED": (
         "Run yt_doctor / yt-md doctor to check disk space, HF_TOKEN/network "
         "reachability, and the Whisper installation."
+    ),
+    "YT_SHEETS_SYNC_FAILED": (
+        "Check that the spreadsheet and the Drive folder are shared with the "
+        "service-account email, that the network can reach Google APIs, and "
+        "that the API quota is not exhausted (HTTP 429), then re-run the same "
+        "command."
     ),
 }
 
@@ -102,6 +146,14 @@ class YtMdError(Exception):
         return cls.of("YT_OUTPUT_PATH_UNSAFE", message)
 
     @classmethod
+    def batch_manifest_invalid(cls, message: str) -> YtMdError:
+        return cls.of("YT_BATCH_MANIFEST_INVALID", message)
+
+    @classmethod
+    def sheets_config_invalid(cls, message: str) -> YtMdError:
+        return cls.of("YT_SHEETS_CONFIG_INVALID", message)
+
+    @classmethod
     def video_unavailable(cls, message: str) -> YtMdError:
         return cls.of("YT_VIDEO_UNAVAILABLE", message)
 
@@ -126,5 +178,13 @@ class YtMdError(Exception):
         return cls.of("YT_ASR_NOT_INSTALLED", message)
 
     @classmethod
+    def sheets_not_installed(cls, message: str) -> YtMdError:
+        return cls.of("YT_SHEETS_NOT_INSTALLED", message)
+
+    @classmethod
     def asr_failed(cls, message: str) -> YtMdError:
         return cls.of("YT_ASR_FAILED", message)
+
+    @classmethod
+    def sheets_sync_failed(cls, message: str) -> YtMdError:
+        return cls.of("YT_SHEETS_SYNC_FAILED", message)

@@ -16,6 +16,10 @@ include = [
 exclude = [
   "docs/reports/**",
   "docs/STATUS.md",
+  # Internal engineering log (decision record), not site content; also grows
+  # past max_file_bytes. Mirrors the docs/STATUS.md exclusion (Part A1,
+  # 2026-12-28). Reverse: delete this line.
+  "docs/decisions.md",
   "site/REPORT-*.md",
   "**/__pycache__/**",
   "**/*.pyc",

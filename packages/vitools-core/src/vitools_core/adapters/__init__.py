@@ -56,12 +56,12 @@ class HarnessAdapter(Protocol):
         catalog: CatalogManifest,
         extras: Mapping[str, str] | None = None,
     ) -> dict[PurePosixPath, bytes]:
-        """Standalone config files; ``extras`` maps tool slug -> extra name.
+        """Standalone configs; ``extras`` maps slug -> name or comma-list.
 
-        Round-2 M2: when ``extras`` names an extra for a unit, that unit's
-        server entries use the direct-reference install form
-        (``<package>[<extra>] @ git+...``) so the printed config installs the
-        base package plus the extra. ``None`` (the default, used by ``sync``)
+        When ``extras`` selects extras for a unit, that unit's server entries
+        use the direct-reference install form (``<package>[<extras>] @
+        git+...``) so the printed config installs the base package plus the
+        selected extras. ``None`` (the default, used by ``sync``)
         keeps the base-install form, so committed configs stay light.
         """
         ...

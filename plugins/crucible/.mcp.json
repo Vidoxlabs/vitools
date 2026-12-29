@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "crucible": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/Vidoxlabs/vitools.git@crucible-v0.1.0#subdirectory=packages/crucible",
+        "crucible-mcp"
+      ],
+      "timeout": 600000
+    }
+  }
+}

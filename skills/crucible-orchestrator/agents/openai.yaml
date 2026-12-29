@@ -1,0 +1,4 @@
+interface:
+  display_name: "Crucible Research Orchestrator"
+  short_description: "Lead Crucible deep-research sessions on the shared blackboard: plan the node DAG with sufficiency predicates, delegate four-part briefs to worker agents, rotate FIFO gaps, compress dead ends, and audit citations"
+  default_prompt: "Run a Crucible orchestrated research session for this objective: init the session, persist plan.md and per-node sufficiency predicates before the first search, add DAG nodes with effort tiers and four-part worker briefs, delegate nodes to worker agents, complete nodes with QueryDoc reliability scores, rotate FIFO gaps, compress dead ends with RE-TRAC three-facet compression, then run crucible claim verify-report and crucible eval fact-check on the draft report before synthesis."

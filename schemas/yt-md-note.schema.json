@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/Vioxniv/vitools/main/schemas/yt-md-note.schema.json",
+  "$id": "https://raw.githubusercontent.com/Vidoxlabs/vitools/main/schemas/yt-md-note.schema.json",
   "title": "yt-md Output Note YAML Frontmatter",
   "description": "Validates the YAML frontmatter of Markdown notes produced by the yt-md pipeline (RFC Section 4.3). The sha256 field hashes everything after the closing frontmatter '---' (UTF-8, LF).",
   "type": "object",

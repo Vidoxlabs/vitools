@@ -1,8 +1,339 @@
 # ViTools build status
 
-Last updated: 2026-12-28 (Visceral WO-V3c; CI green on draft PR #6; Round 2 M6 status below unchanged)
-Current branch: `build/foundation` (round-1 head `9d17246` at round-2 start; round-2 milestone work lands on worktree branches such as `r2/m1-findings`, merged and pushed by the orchestrator)
-Repository: https://github.com/Vioxniv/vitools (private)
+Last updated: 2026-12-28 (Reconciliation R2 crucible metadata cleanup + ToolAnnotations site-export extraction + artifact bundle fix on branch `recon/r2-metadata-annotations`; reconciliation merge of `feat/yt-md-proxy-rrt` round 3 (24 commits: sticky Webshare proxy, resumable batch, RRT index, [sheets] sync, extras schema) into `feat/crucible`; Reconciliation R1b canonical Vidoxlabs repository-URL alignment + yt-md guide round-3 coverage on branch `recon/r1b-url-guide`; Part A2 visceral Option 3 site presence on branch `feat/site-export-b`; Part A1 public site-export readiness on branch `feat/site-export-a`; Crucible M6 Option 3 visuals + site guide + full DoD evidence on branch `crucible/m6`; M5b stale-docstring audit + explicit-init-only session creation on `crucible/m5b`; M5 full CLI + real session/claim MCP tools + four canonical skills on `crucible/m5`; M4 sandboxed trial runner + otel tracing + Hake-gain evaluator on `crucible/m4`; M3 A-RAG corpus + [vectors] guard on `crucible/m3`; M2 retrieval/enrichment on `crucible/m2`; M1 foundation on `crucible/m1`; Visceral WO-V3c CI green on draft PR #6; Round 2 M6 status below unchanged)
+Current branch: `crucible/m6` (M6 worktree on top of M5b head `c1506c3`; other milestone work lands on worktree branches merged and pushed by the orchestrator)
+Repository: https://github.com/Vidoxlabs/vitools (private)
+
+## Crucible tool (M1 foundation, branch `crucible/m1`)
+
+`packages/crucible` — **Crucible**: a zero-daemon deep-research blackboard,
+multi-provider evidence retrieval/citation engine, local A-RAG corpus, and
+sandboxed technique trial runner. M1 lands the foundation: fail-closed path
+containment (NFKC+casefold blocked folders), the untrusted-external-content
+boundary markers, the visceral-hardened WAL sqlite3 contract reimplemented
+standalone (9 tables incl. the claim ledger, FIFO gaps, read_chunks Context
+Tracker, trials, and RE-TRAC `compressions`), atomic claim logging with the
+deterministic Psi conflict scorer, the read-only citation audit, the visceral
+handoff manifest writer, a real offline NON-MUTATING doctor, and CI-green
+CLI/MCP stubs (8 tools exactly; 7 milestone-gated bodies raise
+CRUCIBLE_NOT_IMPLEMENTED exit 3 until M2-M4). Four placeholder skills
+(`crucible`, `crucible-orchestrator`, `crucible-worker`, `crucible-trial`;
+M5 authors real content). CI wiring (mypy override + ci.yml mypy/pytest
+steps) landed in M1 ahead of the M5 plan so per-milestone CI covers crucible.
+Test count: **146** crucible tests. Measured install sizes (du -sk deltas in
+fresh uv venvs, macOS arm64): base 29.4 MiB, +vectors 462.9 MiB, +sandbox
+22.7 MiB, +otel 7.4 MiB. Local gate green; NOT pushed (orchestrator
+integrates and pushes `feat/crucible`). See docs/decisions.md
+"2026-12-28 (Crucible M1)" for every decision + reverse path.
+
+### Crucible M2 (branch `crucible/m2`, 2026-12-28)
+
+M2 lands bounded multi-provider retrieval + enrichment: `crucible/search.py`
+(parallel/exa/brave/searxng over injectable httpx transports, 8,192-token
+per-query budget, exact + token-Jaccard>=0.8 duplicate blocking persisted
+in the new `search_queries` table, deterministic composite pre-crawl
+scoring + distinct-hostname top-k selection, SERP payloads at deterministic
+`corpus/serp/` paths, disk-pointer-only returns), `crucible/fetch.py`
+(three-stage waterfall Jina Reader -> Firecrawl v2 when configured ->
+stdlib local HTML-to-text, structured failure classification with per-tier
+`fetch_attempts` audit rows, `wrap_untrusted` output at
+`corpus/fetched/<source_id>.md`, `CorpusIndexer` seam for M3),
+`crucible/enrich.py` (OpenAlex + Semantic Scholar snowballing with bounded
+rounds and per-round transactions, REAL yt-md note ingestion with body-hash
+verification + optional timeline sidecar, `youtube_locator` second-accurate
+locators), `crucible/sources.py` (shared deterministic source registry +
+domain classification), schema v2 (`search_queries`, `fetch_attempts`),
+six new error codes, the three MCP tools wired real (compact pydantic
+models, outputs = pointers + ids; session/corpus/claim/trial and all CLI
+subcommands stay stubs until M3-M5; tools auto-provision sessions), and
+the doctor `provider_credentials` boolean-presence check. Test count:
+**257** crucible tests (111 new), all HTTP over `httpx.MockTransport`
+fakes with a socket-layer booby trap + negative control proving zero real
+network I/O, plus hostile-fixture tests (forged boundary markers, CAPTCHA
+classification, markdown injection). Local gate green; NOT pushed
+(orchestrator integrates and pushes `feat/crucible`). See docs/decisions.md
+"2026-12-28 (Crucible M2)" for every decision + reverse path.
+
+**CI status (orchestrator, 2026-12-28):** pushed as `ffb3bce`. The run
+(52221768856) and two reruns failed with ALL jobs never starting a single
+step (zero steps, no logs) while the workflow file was byte-identical to
+M1's green run 34 minutes earlier — an account-level GitHub Actions block
+(likely private-repo Actions minutes quota; Dependabot runs have also been
+queued on `main` for 24h+). Owner decision: continue local milestones and
+retry CI at each push. **M2 = local gate green; CI PENDING (account-level
+Actions block).** Local evidence: 1097 combined tests (257 crucible), ruff /
+mypy strict (65 files CI-shape) / validate 0-0 / check all gates / smoke
+crucible PASS / release dry-run verify-install PASS.
+
+### Crucible M3 (branch `crucible/m3`, 2026-12-28)
+
+M3 lands the local A-RAG three-granularity corpus + the optional `[vectors]`
+extra guard: `crucible/corpus.py` (deterministic sentence-aligned chunker
+into ~1,000-token parents over the M2 token definition — 999/1000/1001
+boundary-tested, crossing sentences move whole, over-long sentences
+hard-split at token boundaries; FTS5 BM25 `keyword_search` over the new
+external-content `corpus_chunks_fts` table with `unicode61 tokenchars '_'`
+so `foo_bar()` matches exactly, case-folded, negated-bm25 ranking;
+deterministic pure-stdlib TF-IDF `semantic_search` fallback — hand-computed
+cosine test, sentence clues grouped by parent chunk — behind the
+`VectorIndex` Protocol seam with a lazy lancedb+fastembed backend used only
+when `backend="lancedb"` is explicitly requested AND installed;
+`chunk_read` with the per-agent `read_chunks` Context Tracker — re-reads
+return `already_read=true` and never double-count tokens, race-safe via
+`INSERT OR IGNORE`, 8-thread race test), schema v3 (`corpus_chunks` + FTS5
+virtual table + sync triggers + `read_chunks.token_count`, idempotent
+v2->v3 migration with rows preserved), the `[vectors]` guard
+(`CRUCIBLE_VECTORS_NOT_INSTALLED` exit 6 firing BEFORE any indexing work,
+remediation naming the exact `uvx --from "vitools-crucible[vectors] @
+git+...@crucible-v0.1.0#subdirectory=packages/crucible" crucible-mcp`
+command, kept in sync with vitool.toml by a test mirroring yt-md's asr
+one), `SqliteCorpusIndexer` plugged into the fetch waterfall (MCP
+`crucible_fetch` chunks + indexes by default; no-op remains the Python
+default), and the `crucible_corpus` MCP tool wired real (index /
+keyword_search / semantic_search / chunk_read; outputs = ids + scores +
+pointers, bulk text only via chunk_read, always wrap_untrusted-wrapped
+exactly once; CLI subcommands stay stubs until M5). Test count: **338**
+crucible tests (81 new), all offline (socket booby-trap covers every corpus
+operation; the lancedb path is tested ONLY through Protocol fakes — no
+model downloads), plus hostile fixtures (chunk text stored raw, output
+wrapped exactly once) and a fresh-venv guard proof (base-only install ->
+find_spec("lancedb") None -> exit 6 + exact remediation; positive control
+proves keyword + TF-IDF work in the same venv). Local gate green; NOT
+pushed (orchestrator integrates and pushes). See docs/decisions.md
+"2026-12-28 (Crucible M3...)" for every decision + reverse path.
+
+**CI status (orchestrator, appended after push):** PENDING — GitHub Actions
+remains account-blocked (see M2 note); the orchestrator pushes this
+milestone and retries CI.
+
+### Crucible M4 (branch `crucible/m4`, 2026-12-28)
+
+M4 lands the sandboxed trial runner + otel tracing + the Hake-gain
+evaluator: `crucible/sandbox.py` (the `SandboxBackend` Protocol seam; the
+zero-dep `LocalCleanEnvSandbox` — disposable tempdir per instance,
+argument-lists-only spawning, `stdin=DEVNULL`, minimal env allowlist
+(PATH/SYSTEMROOT pass-through, HOME=sandbox tempdir, LANG=C.UTF-8) plus
+`strip_secret_env` defense-in-depth, `sys.executable -I` Python children,
+POSIX process-group kill on timeout with a documented Windows
+`proc.kill()` fallback, `fork()` seeding for BFTS branching; lazy
+E2B/Modal adapters behind the `[sandbox]` extra whose guard fires
+`CRUCIBLE_SANDBOX_NOT_INSTALLED` exit 6 BEFORE any network, remediation
+naming the exact `uvx --from "vitools-crucible[sandbox] @ git+...`
+command kept in sync with vitool.toml by a test); `crucible/trial.py`
+(the three techniques over schema-v4 `trials`/`trial_nodes`/
+`trial_events` + atomic artifact dirs under `trials/<run_id>/`:
+**exec-script** fans an untrusted script out per item with
+runner-authored statuses, per-item timeouts (grandchild-kill proven),
+secret-env stripping and stdin-closed proofs, wrap_untrusted previews;
+**replicate** is the PaperCoder 3-stage validated state machine
+(plan.json + config.yaml -> specs/*.md + specs.json -> clean-room
+reproduce.sh in a FRESH tempdir with only the declared files) with
+deterministic failure classification (author_ambiguity_or_missing_data
+vs extraction_or_build_error, fixed precedence, Rule A first);
+**bfts** is the 4-stage best-first tree search with enforced
+num_drafts/max_debug_depth/debug_prob/max_steps bounds over an
+injectable RNG seam (never global random), sandbox fork() per root
+draft, and the ablation causal delta); `crucible/otel.py` (always-on
+typed spans — tool_call/reasoning/state_transition/memory_op — as JSON
+lines to traces.jsonl with tr-/sp- + 16-hex injectable ids and
+parent-child linkage; the `OtelSink` Protocol seam; lazy OTLP exporter
+behind find_spec with endpoint/headers presence-only; requested-but-
+unserviceable OTLP is warn-and-continue on stderr + jsonl-only, never
+exit 6); `crucible/eval.py` (**hake-gain**: `g =
+(pass_with-pass_without)/(1-pass_without)` with the pass_without=1.0
+undefined edge failing closed; promotion requires g > 0 AND zero
+regressions, boundary-tested; **fact-check**: offline claim-citation
+STRUCTURE validator — orphan citations, locator mismatches,
+per-modality locator well-formedness incl. youtube `?t=`, stance labels —
+no LLM, no network); schema v4 (`trial_nodes` + `trial_events`,
+idempotent v3->v4 migration with rows preserved); and the
+`crucible_trial` MCP tool wired real (exec-script/replicate/bfts/status;
+stage inputs are caller-scripted JSON mapped onto the new public
+`StaticReplicatePolicy`/`QueueBFTSPolicy` adapters — no LLM inside the
+tool; `crucible_session`/`crucible_claim` remain M5 stubs). Test count:
+**432** crucible tests (94 new), all offline (socket booby-traps cover
+the sandbox, tracer, and evaluator; E2B/Modal/OTLP only through
+Protocol-seam fakes), plus a fresh-venv sandbox-guard proof (base-only
+install -> find_spec("e2b")/("modal") None -> exit 6 + exact
+remediation; positive control: local backend exit 0 in the same venv).
+Local gate green (1272 combined tests; concurrency suites 10x green;
+new timing-sensitive suites 5x stable); NOT pushed (orchestrator
+integrates and pushes). See docs/decisions.md "2026-12-28 (Crucible
+M4...)" for every decision + reverse path.
+
+**CI status (orchestrator, appended after push):** PENDING — GitHub Actions
+remains account-blocked (see M2 note); the orchestrator pushes this
+milestone and retries CI.
+
+### Crucible M5 (branch `crucible/m5`, 2026-12-28)
+
+M5 replaces every CLI stub with the full lazy-importing surface: `doctor`;
+`state`/`session` init/status/list/node-add/node-complete/gap-push/gap-pop/
+compress/ingest-yt/handoff-visceral; search/fetch/enrich; corpus
+index/keyword/semantic/read; claim add/adjudicate/verify-report; trial
+exec-script/replicate/bfts/status; and eval hake-gain/fact-check. Stdout uses
+a deterministic `{tool, version, command, ok, result}` JSON envelope by
+default, `--format markdown` is explicit, and domain failures map to
+`ERROR_EXIT_CODES` without tracebacks. The CLI maps failed clean-room
+reproduction and exec-script timeouts to their reserved exit-3 errors while
+MCP keeps M4's structured trial results.
+
+New `crucible/state.py` shares session/DAG/FIFO/RE-TRAC/Psi operations between
+the CLI and MCP. `crucible_session` and `crucible_claim` are now real, so all
+eight MCP tools have compact annotated models and live stdio coverage; every
+input/output schema is strictly below 16,384 bytes (largest: session output
+4,503 bytes). Handoff requires an initialized session, session timestamps are
+preserved, and an unhealthy doctor emits `ok: false` with exit 5.
+
+The four canonical skills now include their required references and
+`agents/openai.yaml` files. Bodies measure 1,065..1,092 M2 tokens, all bundles
+have zero second-person pronouns, and 13 CI lint tests enforce frontmatter,
+trigger/boundary, token/line/byte, reference, and agent-metadata rules. The
+mission's nonexistent `crucible-auditor` reference maps to the real
+`claim verify-report` and `eval fact-check` audits. `vitools sync` vendored
+all 12 skill-bundle files; generated files were never hand-edited.
+
+The required three-extra configs command initially exposed a core parser
+limitation. Repeated `--extra` values now accumulate into an ordered,
+de-duplicated PEP 508 list with per-name manifest validation; single-extra
+behavior is unchanged. `vitools configs --extra crucible:vectors --extra
+crucible:sandbox --extra crucible:otel` exits 0 and renders
+`vitools-crucible[vectors,sandbox,otel]` in all six direct server entries plus
+the Cursor deeplink. CI YAML and root mypy wiring were parse-checked and
+already complete, so neither needed an edit.
+
+Test count: **462** crucible tests (30 new), **1,303** combined tests. Local
+gate green: lock/sync, ruff check + format (243 files), strict crucible mypy
+(20 files), CI-shape mypy (71 files), sync twice with zero second-pass drift,
+validate 0-0, `vitools check` all gates, crucible smoke (8 tools), configs
+evidence, and release dry-run with clean-venv wheel + MCP handshake proof.
+Concurrency suites passed 10/10 runs (14 tests each). Manual offline CLI
+captures are in `/tmp/crucible-m5-manual/`; no checkout `.crucible/` was
+created. NOT pushed (orchestrator integrates and pushes). See
+`docs/decisions.md` "2026-12-28 (Crucible M5...)" for decisions + reverse
+paths.
+
+**CI status (orchestrator, appended after push):** PENDING — GitHub Actions
+remains account-blocked (see M2 note); the orchestrator pushes this
+milestone and retries CI.
+
+### Crucible M5b (branch `crucible/m5b`, 2026-12-28)
+
+M5b fixes the two quality findings flagged by the M5 session. Finding 1
+(stale pre-M5 docstrings/remediations): every docstring and remediation
+string in `packages/crucible/src/crucible/` was audited against the
+implemented behavior; the `CRUCIBLE_NOT_IMPLEMENTED` remediation (M1
+milestone-gate wording vs the real sandbox-client fork/write_file raise
+site), the `CRUCIBLE_EVAL_INVALID` remediation ("disjoint-case" vs the
+implemented exact case-id pairing), milestone-era module docstrings
+(errors.py, fetch.py NoOpCorpusIndexer, trial.py LLM-policy line,
+handoff.py/claims.py "wiring comes in M5") were corrected, and a
+grep-proof test now asserts every `crucible <word>` remediation reference
+names a real command group. All other remediation strings verified
+accurate (doctor checks, provider env vars, fetch tiers, Jaccard 0.8,
+limit 1..50, install commands pinned to vitool.toml); nothing flagged for
+later. Finding 2 (read-only commands auto-provisioned sessions): session
+creation is now EXPLICIT-INIT-ONLY — `crucible state init` /
+`crucible_session` init / the Python create primitives
+(`db.connect_session` + `state.init_session`); every other command requires
+an existing session (state.db file AND sessions row) and fails with
+`CRUCIBLE_SESSION_INVALID` (exit 2) naming the id, creating ZERO files or
+directories (pre-fix a read-only `state status` on an unknown id left 13
+files/dirs behind). New `db.connect_existing_session` (with `mode=ro`
+opens for pure-read commands) and `sources.require_session` replace the
+auto-provisioning paths across CLI, MCP, and module APIs. Skill docs
+(core + orchestrator SKILL.md, cli-and-mcp.md reference) updated within
+token budgets; `vitools sync` regenerated vendored copies with zero
+second-pass drift.
+
+Test count: **495** crucible tests (33 new: 29 in
+`test_crucible_m5b_sessions.py` + 4 remediation pins in
+`test_crucible_errors.py`; 25 existing expectations updated for the
+intentional behavior change, each preserving its intent by initializing
+explicitly first — enumerated in docs/decisions.md). Local gate green: lock/sync, ruff check + format,
+strict crucible mypy (20 files), CI-shape mypy, combined pytest, sync
+twice with zero drift, validate --strict --check-drift, `vitools check`,
+crucible smoke, release dry-run. Concurrency suites 10/10. Manual sanity:
+read-only command on an unknown session with CRUCIBLE_ROOT=tmp exits 2
+with CRUCIBLE_SESSION_INVALID and creates nothing. NOT pushed
+(orchestrator integrates and pushes). See docs/decisions.md "2026-12-28
+(Crucible M5b...)" for every decision + reverse path.
+
+**CI status (orchestrator, appended after push):** PENDING — GitHub Actions
+remains account-blocked (see M2 note); the orchestrator pushes this
+milestone and retries CI.
+
+### Crucible M6 (branch `crucible/m6`, 2026-12-28) — FINAL MILESTONE
+
+M6 delivers the complete Definition of Done for crucible: Direction A ·
+Option 3 dual-theme SVG visuals, conformed plugin icons, manifest entries,
+the site guide with real captured CLI output, and every local DoD gate
+green with evidence. No package behavior changes.
+
+**Visuals** (`site/visuals/crucible/`, 4 hand-written SVGs): cover pair
+(1280×720; claim cards → blackboard plate → corpus cylinder → trial flask)
+and how-it-works pair (1120×340; Blackboard / Retrieve / Reason / Verify
+stage cards + 9-chip MCP tool strip). Exact Option 3 tokens, five-bar
+stripe on covers (light cover seats it on a `#121214` chip), dual-theme
+geometry parity, full standalone SVG accessibility hygiene. **Icons**
+(`packages/crucible/assets/`): `logo.png` (512×512 opaque RGBA, 3,283 B)
+and `logo-antigravity.png` (512×512 RGBA ~10% transparent margin, 4,246 B)
+regenerated with deterministic stdlib-zlib encoder; Nocturne `#10121A`
+plate + `#656876` frame + `#7F49EC` crucible-vessel motif + five-bar
+stripe; zero metadata chunks. `brand_color` → `#7F49EC`. **Manifest**: 4
+new entries (20 total), exact SHA-256/size/dimensions. **Guide**
+(`site/guides/crucible.md`): 8 sections, real offline CLI captures
+(2026-12-28, tmp `CRUCIBLE_ROOT`), network-dependent commands marked
+not-run. **Test**: `test_crucible_visuals.py` (32 tests, TDD — written
+before the visuals).
+
+**DEVIATION:** pre-existing site-export blocker — `visceral` shipped in
+the M5b base without a guide, blocking `vitools site export` for ALL
+tools. Fixed with `[tools.visceral] site = false` opt-out in
+`site/export.toml` (commit `58155de`). Orchestrator should author the
+visceral guide or confirm the opt-out.
+
+Test count: **527** crucible tests (32 new), **1,368** combined tests.
+
+DoD gate checklist (all LOCAL, 2026-12-28):
+
+| Gate | Result | Evidence |
+| :-- | :-- | :-- |
+| `vitools sync` ×2 | PASS | 6 written → 0 written (idempotent) |
+| `validate --strict --check-drift` | PASS | 0 errors, 0 warnings |
+| `smoke crucible` | PASS | CLI + MCP handshake, 8 tools |
+| `vitools check` (7 gates) | PASS | all gates green, exit 0 |
+| `vitools clients` | PASS | claude-code/codex/opencode pass; mistral-vibe not verified (sign-in) |
+| `configs --extra` ×3 | PASS | exit 0; 6 entries + cursor deeplink render `[vectors,sandbox,otel]` |
+| Double site export | PASS | exit 0 ×2, zero diff, empty `files/`, 25 files |
+| `release.py --dry-run --verify-install` | PASS | all 3 tools: wheel+SBOM+clean-venv+MCP handshake |
+| `uv lock --check` + `uv sync` | PASS | 139 packages resolved |
+| `ruff check` + `ruff format --check` | PASS | 246 files |
+| `mypy --strict` crucible | PASS | 20 files |
+| CI-shape mypy (4 pkgs + scripts) | PASS | 71 files |
+| Combined pytest | PASS | 1,368 passed |
+| Concurrency suites 10× | PASS | 4 suites × 10/10 |
+| Base install size | PASS | **29.3 MiB** fresh venv (target ~65 MiB; M1 was 29.4) |
+
+**CI status (orchestrator, final):** PENDING — GitHub Actions remains
+account-blocked (see M2 note). Push runs `52239939122` and PR run
+`52240138007` on head `1cd3ac5` both failed pre-runner (every job
+steps=0, 3–8 s, no logs); a rerun of the M3 run also failed identically
+(attempt=2). All gates above are LOCAL evidence only; the block is
+account-level (likely private-repo Actions minutes quota) — owner action:
+check Settings → Billing → Actions usage.
+
+**Integration state (orchestrator, 2026-12-28):** milestone branches
+merged ff-only into `feat/crucible` @ `1cd3ac5`, pushed; **draft PR #7**
+(`feat/crucible` → `main`, MERGEABLE, no review comments yet):
+https://github.com/Vidoxlabs/vitools/pull/7. `vitools clients` re-run on
+the integrated head: **exit 0** — claude-code 2.1.358 pass (4 plugins,
+3 MCP servers, 12 skills), codex 0.180.0 pass, opencode 1.19.6 pass
+(3 servers connected), mistral-vibe 3.2.9 not verified (config VALID per
+`vibe config schema`; plugin loading needs sign-in — consistent with
+prior rounds). M6 worktree + `crucible/m6` branch cleaned up. See
+docs/decisions.md "2026-12-28 (Crucible M6...)" for every decision +
+reverse path.
 
 ## Visceral tool (WO-V0..WO-V3c, branch `feat/visceral` — draft PR #6)
 
@@ -394,3 +725,332 @@ strict both packages (34 files), 526 tests, `validate --strict
 docs/decisions.md (2026-12-27 R2-M6 entry). Commits are local on
 `r2/m6-review`; the orchestrator merges, pushes, and observes CI per the
 round-2 done-rule.
+
+## Round 3 M1: yt-md proxy correctness (branch `fp/m1`, worktree `vitools-fp-m1`)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| R3-M1 proxy correctness (yt-md IP-block fix) | done (local gate green; CI run [52188185443](https://github.com/Vioxniv/vitools/actions/runs/52188185443) all 7 jobs success) | `f0b89a1` (branch head at handoff per `git log`) | none — recorded done per orchestrator |
+
+Delivered on branch `fp/m1` (cut from `feat/yt-md-proxy-rrt` at origin/main
+`d1eaf34`, includes merged PR #3): (1) `StickyWebshareProxyConfig` replaces
+the stock rotating `WebshareProxyConfig` (hardcoded `-rotate` +
+`Connection: close` + same-session `retries_when_blocked=10` — all three
+owner claims verified against the installed youtube-transcript-api 1.2.6
+source, quoted in docs/decisions.md): strips `-rotate`, appends a per-video
+`-{session_id}` sticky suffix, keeps connections alive, disables
+library-side retries; the caption provider retries IP blocks with FRESH
+sessions, bounded at 3 total attempts, only in webshare_sticky mode.
+(2) Stage 1 (`fetch_metadata`) and Stage 3 (`_extract_audio`) now pass
+yt-dlp's `proxy` option from the same shared per-video session resolver as
+Stage 2 captions (Stage 1 previously leaked the direct IP on every cache
+miss); one fresh session is minted per video; yt-dlp 429 / bot-wall errors
+map to YT_IP_BLOCKED (exit 5) before the unavailability words. (3) `yt-md
+doctor` reports proxy mode + offline syntax validation + a REDACTED
+endpoint with zero network I/O by default (proven by a booby-trapped
+socket/urllib test); the active connectivity probe is the CLI-only
+`--probe-proxy` flag against https://example.com (never exposed over MCP).
+Everything proven offline via Protocol seams, seeded session factories, and
+recording fakes — zero YouTube calls from the build machine. 67 new
+regression tests (612 total vs 545 baseline), each shown failing before its
+fix (captures in docs/decisions.md and the M1 report). Commits are local on
+`fp/m1`; never pushed. Full evidence: docs/decisions.md 2026-12-27 Round 3
+M1 entry.
+
+## Round 3 M2: yt-md resumable batch mode (branch `fp/m2`, worktree `vitools-fp-m2`)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| R3-M2 resumable batch mode (`yt-md batch`) | done (local gate green; CI run [52190673144](https://github.com/Vioxniv/vitools/actions/runs/52190673144) all 7 jobs success on head `222173d`; the intermediate windows-only failure on `872b838`, run 52190058395, was fixed by `222173d` and is recorded in decisions.md) | `222173d` (branch head per `git log`) | none — recorded done per orchestrator |
+
+Delivered on branch `fp/m2` (cut from `feat/yt-md-proxy-rrt` at `f0b89a1`,
+includes the completed M1 proxy-correctness work): `yt-md batch <source>` —
+CLI-only in M2 (no MCP tool; the MCP contract test still asserts exactly
+`yt_transcribe`/`yt_metadata`/`yt_doctor`). (1) Manifests: plain text (one URL
+or video ID per line, `#` comments/blank lines ignored), JSON (array of rows or
+object with a `videos`-style array), CSV (header with `url`/`video_id`);
+optional `ref_id`/`title`/`url`/`video_id`/`date_added` per row (RRT export
+shape), unknown extra columns ignored, malformed rows abort with the new
+`YT_BATCH_MANIFEST_INVALID` (exit 2) naming the row. (2) State file
+`.yt-md-batch-state.json` in the output dir (per-video pending/done+note/
+ip_blocked/failed+error, keyed by video ID, atomic mkstemp+`os.replace` writes
+after each video); re-running skips done videos whose note still exists and
+resumes the rest. (3) Stop on IP block: records `ip_blocked`, stops
+immediately, prints the exact resume command + per-IP/temporary reminder,
+exits 5; other domain errors record `failed` and processing continues.
+(4) Each processed video gets a fresh M1 sticky session (one shared
+Transcriber/resolver; M1 mints per transcribe() call); `--delay-seconds`
+default 1.0 slept between processed videos only. (5) Exit codes: 0 all
+done/skipped, 5 block stop, 2 usage/manifest/state, otherwise the first
+failed video's code; progress + summary on stderr. Everything proven offline
+(scripted transcriber seam, injected sleep, seeded session factory,
+`os.replace` spy) — zero YouTube calls. 37 new tests (649 total vs 612
+baseline), each shown failing before its fix. Full evidence: docs/decisions.md
+2026-12-27 Round 3 M2 entry. Commits are local on `fp/m2`; never pushed.
+
+## Round 3 M4: yt-md index RRT generator (branch `fp/m4`, worktree `vitools-fp-m4`)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| R3-M4 Research Reference Table generator (`yt-md index`) | done (local gate green; CI run [52192456051](https://github.com/Vioxniv/vitools/actions/runs/52192456051) all 7 jobs success) | `b87d547` (branch head at handoff per `git log`) | none — recorded done per orchestrator |
+
+Delivered on branch `fp/m4` (cut from `feat/yt-md-proxy-rrt` at `222173d`,
+includes the completed M1 proxy-correctness and M2 batch-mode work):
+`yt-md index <source>` — CLI-only in M4 (no MCP tool; the MCP contract test
+still asserts exactly `yt_transcribe`/`yt_metadata`/`yt_doctor`), FULLY
+OFFLINE (booby-trapped socket/urllib test proves zero network I/O). (1) The
+manifest uses the SAME formats and the SAME parser as `yt-md batch`
+(`batch.load_manifest`: text/JSON/CSV with optional
+`ref_id`/`title`/`url`/`video_id`/`date_added`), joined with
+`--output-dir`/*.md notes by frontmatter `video_id` (read via
+`formatter.split_note`). (2) Rows: every manifest row in manifest order
+(duplicates kept), pending rows included; Ref ID from the manifest else
+position-based `RRT-001`…; status precedence note-on-disk →
+`Transcript Ready`, batch-state `ip_blocked` → `IP Blocked`, else `Pending`;
+Date Added: manifest `date_added` → note `extracted_at_utc` → `upload_date`
+→ empty. (3) Transcript File Link: local RELATIVE POSIX path from the output
+file's directory (cwd on stdout), empty for pending rows. (4) Output: static
+HTML (heading + subtitle + five RRT columns, hyperlinked titles, all
+untrusted text HTML-escaped, hrefs always the canonical https watch URL),
+Markdown (`[title](url)`), or CSV (six plain columns: title and URL split);
+`--format` or extension inference, `--output` (atomic write) or stdout
+(default HTML); deterministic output (no timestamp). (5) Orphan notes warn
+to stderr and are excluded (manifest is the source of truth). (6) Errors:
+shared `YT_BATCH_MANIFEST_INVALID` / `YT_OUTPUT_PATH_UNSAFE` (exit 2), clean
+messages, never a traceback. 52 new tests (701 total vs 649 baseline), each
+shown failing before its fix. Full evidence: docs/decisions.md 2026-12-27
+Round 3 M4 entry. Commits are local on `fp/m4`; never pushed.
+
+## Round 3 M5: yt-md sheets sync — Google Sheets/Drive RRT sync (branch `fp/m5`, worktree `vitools-fp-m5`)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| R3-M5 Google Sheets/Drive RRT sync (`yt-md sheets sync`, `[sheets]` extra) | done (local gate green; CI run [52194784126](https://github.com/Vioxniv/vitools/actions/runs/52194784126) all 7 jobs success) | `dcde6ba` (merged into `feat/yt-md-proxy-rrt`) | none — recorded done per orchestrator |
+
+Delivered on branch `fp/m5` (cut from `feat/yt-md-proxy-rrt` at `b87d547`,
+includes the completed M1 proxy-correctness, M2 batch-mode, and M4 index
+work): `yt-md sheets sync --manifest <file>` — CLI-only in M5 (no MCP tool),
+requires the optional `[sheets]` extra (`google-auth` + `requests` only; no
+google-api-python-client/gspread). (1) Computes the RRT rows through the
+SHARED M4 join (`index.collect_rrt_rows`, extracted behavior-preservingly —
+all 52 M4 tests green). (2) Uploads each `Transcript Ready` note to the
+configured Drive folder (v3 multipart upload; existing files reused by name
+via `files.list`) and uses the `webViewLink` (or the
+`https://drive.google.com/file/d/<id>/view` fallback) for the Transcript
+File Link column; pending/IP-blocked rows sync with empty links and their
+Status. (3) Writes rows to columns A-E of the first sheet (Sheets v4
+`values.get`/`batchUpdate`/`append`, `USER_ENTERED`) with
+`=HYPERLINK("<url>","<label>")` formulas preserving cell hyperlinks.
+(4) Idempotent on re-run: updates existing rows by Ref ID, appends new rows,
+reuses Drive files by name — proven across two runs against a stateful fake
+backend. (5) Missing extra → `YT_SHEETS_NOT_INSTALLED` exit 6 BEFORE any
+network (find_spec probe); missing config → `YT_SHEETS_CONFIG_INVALID`
+exit 2; Google HTTP 403/429/5xx, network, malformed responses →
+`YT_SHEETS_SYNC_FAILED` exit 7; messages name exception types only.
+(6) Config: `--spreadsheet-id`/`--drive-folder-id`/`--credentials` fall back
+to `YT_MD_SHEETS_SPREADSHEET_ID`/`YT_MD_DRIVE_FOLDER_ID`/
+`YT_MD_GOOGLE_SERVICE_ACCOUNT_JSON` (arg wins). (7) `[runtime.extras.sheets]`
+declared with measured `approximate_installed_size_mb = 2.7` plus the
+owner-mandated `permissions.network_outbound = true`, `secrets_optional`,
+`env_optional` (schema + ExtraSpec extended, `extra="forbid"` kept).
+Measured 2026-12-27 macOS arm64: base fresh venv 58364 KB (57.0 MiB) vs
++[sheets] 61084 KB (59.7 MiB) = 2720 KB ≈ 2.7 MiB installed delta
+(google-auth + pyasn1 + pyasn1-modules; requests already transitive);
+~0.55 MB download delta (wheel Content-Lengths). Truly-absent-env proof:
+fresh base venv — `find_spec("google")` None / `find_spec("google.auth")`
+raises ModuleNotFoundError, `yt-md --version` exit 0, `yt-md sheets sync`
+exits 6 with the exact uvx remediation despite a nonexistent credentials
+path and a dead proxy (probe fires before credentials/network); with-extra
+venv runs the full suite green. 29 new sheets tests + schema/configs/
+taxonomy tests, each shown failing first. All HTTP through an injectable
+transport seam — zero real network in tests. Full evidence: docs/decisions.md
+2026-12-27 Round 3 M5 entry. NOT verified (impossible offline): real Google
+API behavior, real auth, live sync. Commits are local on `fp/m5`; never
+pushed.
+
+## Round 3 M6: integration, final report (orchestrator, branch `feat/yt-md-proxy-rrt`)
+
+| Milestone | State | Last commit | What is left |
+| :-- | :-- | :-- | :-- |
+| R3-M6 final docs + report (`docs/reports/VITOOLS-03.md`) | done (local gate green; CI runs [52195459522](https://github.com/Vioxniv/vitools/actions/runs/52195459522) push + [52195477774](https://github.com/Vioxniv/vitools/actions/runs/52195477774) pull_request, all 7 jobs success each) | `7df5bef` (draft PR #5) | none — recorded done per orchestrator; this row-flip commit is docs-only |
+
+Integration facts: all round-3 milestone branches (`fp/m1` `fp/m2` `fp/m4`
+`fp/m5`) were merged `--ff-only` into `feat/yt-md-proxy-rrt`, pushed, and
+observed green on all 7 CI jobs per milestone (runs 52188185443, 52190673144,
+52192456051, 52194784126; the single intermediate failure — run 52190058395
+on `872b838`, windows-latest path-quoting assertion — was fixed in `222173d`
+and is recorded in decisions.md and docs/reports/VITOOLS-03.md). The
+milestone sections above retain their original handoff wording ("commits are
+local, never pushed"); this section is the authoritative integration record.
+`main` was never pushed to or committed on directly. Final report:
+`docs/reports/VITOOLS-03.md`.
+## Part A1: public site-export readiness (branch `feat/site-export-a`, 2026-12-28)
+
+Public-release prep part A1 on top of the `feat/crucible` integration head
+`7030c0b`; commits are local on `feat/site-export-a` (orchestrator
+integrates; nothing pushed, tagged, or merged). Three orchestrator-verified
+findings fixed:
+
+- **Finding 1 (public export failed):** `docs/decisions.md` (224,588 bytes)
+  exceeded `max_file_bytes` (200,000) in the public allow-list, so
+  `vitools site export --visibility public` exited 1. Fixed by excluding
+  `docs/decisions.md` in `site/export.toml` (mirrors the `docs/STATUS.md`
+  precedent; internal engineering log, not site content), with a repo-config
+  regression test and an excluded-oversized-file mechanism test.
+- **Finding 2 (guide copy bar):** scrubbed all 23 em-dashes (U+2014) from
+  `site/guides/{vitools,yt-md,crucible}.md` with plain punctuation
+  (colons, commas, semicolons, parentheses; `None` table cells), preserving
+  meaning; zero banned cliches and zero private patterns (verified).
+  Enforcement wired into guide loading in `site_export.py`
+  (`_check_guide_copy_bar`): export now fails closed on em-dashes and banned
+  marketing cliches in any guide, in both visibilities. Tests written first
+  and observed red: a fixture plant test (tool + overview guides) and a
+  repo-level scan of the real guides (em-dashes, cliches, emails, home
+  paths, secret patterns). Two verbatim crucible output quotes had one
+  em-dash each normalized to a semicolon, with framing notes saying so; the
+  live strings (`packages/crucible/src/crucible/doctor.py`, `errors.py`)
+  still contain em-dashes, an optional follow-up so the quotes can be
+  restored verbatim.
+- **Finding 3 (CI):** added `.github/workflows/site-export.yml` (push to
+  `main` on catalog/packages/bundles/skills/site paths + published
+  releases): aggregate gate, deterministic double public export with zero
+  diff, `vitools-site-bundle` artifact (index.json, guides/, visuals/,
+  checksums.json only), and an optional `vitools-site-export`
+  repository_dispatch to `Vidoxlabs/vioxniv.com` gated on
+  `secrets.VIOXNIV_SITE_DISPATCH_TOKEN != ''` (skipped, never fails, when
+  unset). All actions pinned to the same full-length SHAs as `ci.yml`;
+  `permissions: contents: read`. One deliberate addition: an explicit
+  `uv sync --all-packages` step before `vitools check` (the check runs
+  mypy/pytest/smoke over every workspace package; the virtual root env
+  alone only carries vitools-core).
+
+Gate evidence on the final commit (local, macOS arm64): `uv lock --check` +
+`uv sync --all-packages` exit 0; ruff check + format clean (246 files);
+mypy strict clean (23 files vitools-core-only; 71 files with the CI-shape
+invocation); **1372 tests passed** (vitools-core + yt-md + visceral +
+crucible); `vitools sync` twice, second run 0 written (103 unchanged);
+`validate --strict --check-drift` 0 errors / 0 warnings; `vitools check`
+7/7 PASS (smoke 6 passed, 1 skipped); **double public export zero-diff**:
+156 files per export (guides=3, visuals=20, source_files=131), identical
+trees, checksums.json covers all 155 other files, exported guides
+em-dash-free; `scripts/release.py --dry-run --verify-install` (no arg)
+rehearsed all three tools (crucible, visceral, yt-md) with clean-venv
+install + MCP handshake proofs, exit 0 (`dist/` cleaned up). Public export
+contents: index.json, checksums.json, guides/ (crucible.md, vitools.md,
+yt-md.md; visceral still opted out via `[tools.visceral]`, expected at this
+stage), visuals/ (20 files), files/ (131 allow-listed sources;
+`docs/decisions.md` and `docs/STATUS.md` absent). NOT VERIFIED: any CI run
+(Actions still account-blocked) and the workflow's dispatch step (secret
+unset locally). Full decision record with reverse paths: docs/decisions.md
+"2026-12-28 (Part A1: public site-export readiness)".
+
+## Part A2: visceral Option 3 site presence (branch `feat/site-export-b`, 2026-12-28)
+
+Public-release prep part A2 on top of the `feat/crucible` integration head
+`4d126c6` (which already contains yt-md + visceral + crucible M1-M6 and the
+Part A1 commits); commits are local on `feat/site-export-b` (orchestrator
+integrates; nothing pushed, tagged, or merged). The `visceral` site-export
+opt-out is removed, so `vitools site export --visibility public` now covers
+all shipped tools:
+
+- **Four hand-written dual-theme SVGs** under `site/visuals/visceral/`:
+  cover pair (1280x720) with the Vioxniv mark, 64px title, two-line tagline,
+  five-bar stripe (light variant seated on the `#121214` chip), and a flat
+  lease-hub motif (four worker tiles, border spokes, accent coordination
+  plate with pattern-lease pills, three-pill wave strip, one surgical accent
+  rule); pipeline pair (1120x340) with four 228x166 stage cards using the
+  real stage names Recon / Plan / Claim + Run / Verify + Learn (violet top
+  rule on Claim + Run), border arrows, and the eight MCP tool chips below.
+  Full Option 3 token parity, forced-colors blocks, zero forbidden
+  constructs; the diagram pair omits the stripe, matching the
+  vitools/yt-md/crucible reference pattern.
+- **Manifest**: 4 new entries (20 -> 24) with exact SHA-256/size/dimensions,
+  date 2026-12-28, `how_made = "hand-written-svg"`.
+- **Guide** `site/guides/visceral.md`: 8 sections with real offline CLI
+  captures (doctor, recon, plan, claim, checkpoint, verify, learn, status,
+  run, init-agents, plus three real error captures) from a temp git repo on
+  2026-12-28; zero em-dashes and zero banned cliches (the
+  `VISCERAL_LEASE_CONFLICT` remediation is paraphrased because the verbatim
+  line names the stale-lease reaper subcommand, whose name matches the
+  banned cliche stem `unlock\w*`; root paths shortened to `<tmp-root>`).
+- **Opt-out removed**: the `[tools.visceral]` block and its M6 comment are
+  deleted from `site/export.toml`.
+- **Icons**: the scaffold placeholder tiles (`#1A73E8`) were replaced with
+  Option 3 Nocturne emblems (opaque `#10121A` plate, `#656876` rx=44 frame,
+  flat lease-hub motif, mini five-bar stripe; antigravity variant with the
+  `#7F49EC` rim over a 50px transparent margin) via an ad-hoc deterministic
+  stdlib-zlib encoder (crucible M6 precedent; encoder not committed), and
+  `brand_color` aligned `#1A73E8` -> `#7F49EC`; `vitools sync` regenerated
+  the 6 affected `plugins/visceral/` files.
+- **Tests**: `packages/visceral/tests/test_visceral_visuals.py`, 42 tests
+  (geometry parity, accessibility, forced-colors, forbidden constructs,
+  tokens, stripe/chip, PNG conformance, manifest integrity, guide
+  frontmatter/copy-bar/privacy, export-config opt-out removal), written
+  first and observed red (28 failed / 6 passed) before implementation.
+
+Gate evidence on commit `ea51ff9` (local, macOS arm64): `uv lock --check` +
+`uv sync --all-packages` exit 0; ruff check clean + format clean (248
+files); mypy strict clean (23 files vitools-core-only; 71 files CI-shape);
+**1414 tests passed** (vitools-core + yt-md + visceral + crucible, 59.17s);
+`vitools sync` twice, both runs 0 written (103 unchanged);
+`validate --strict --check-drift` 0 errors / 0 warnings; `vitools check`
+7/7 PASS (smoke 6 passed, 1 skipped); **double public export zero-diff**:
+161 files per export (guides=4 including visceral.md, visuals=24,
+source_files=131), identical trees; index.json lists visceral with
+status pre-release, site_excluded=false, guide attached, 4 visuals,
+9 extracted error codes, 8 MCP tools; no-arg
+`scripts/release.py --dry-run --verify-install` exit 0 rehearsing all three
+tools (crucible wheel 129,087 bytes, visceral 64,684 bytes, yt-md 36,860
+bytes) with clean-venv install + MCP handshake proofs (`dist/` cleaned).
+NOT VERIFIED: any CI run (Actions account-blocked). Full decision record
+with reverse paths: docs/decisions.md "2026-12-28 (Part A2: visceral
+Option 3 site presence)".
+
+## Part A3: cursor bot LanceDB findings on PR #7 (branch `fix/crucible-lancedb`, 2026-12-28)
+
+Two High-severity cursor[bot] review findings on draft PR #7, both in
+`packages/crucible/src/crucible/corpus.py`, verified real and fixed
+test-first (branched from integration head `f29f022`; commits `f351e2e`,
+`94b1d03`, plus the docs commit):
+
+- **Finding 1 (comment 5071030796, "LanceDB semantic hits always dropped")
+  — fixed in `f351e2e`.** `semantic_search`'s lancedb branch kept hits only
+  `if score > 0`, but `LanceDbVectorIndex.search` returns negated L2
+  distances (always <= 0), so every real `backend="lancedb"` search
+  returned zero hits. Fix: keep the index's top-k nearest neighbors as-is
+  (only stale sentence ids skipped); the `> 0` filter stays only inside
+  `tfidf_scores` (cosine path). `VectorHit.score` remains negated L2 — no
+  consumer (`_group_by_chunk`, MCP tool, CLI) assumes positive scores.
+- **Finding 2 (comment 5071030801, "Empty LanceDB table cannot be
+  created") — fixed in `94b1d03`.** `_table()` called `create_table(name,
+  data=[], schema=None)` up front, which real LanceDB rejects (no schema
+  inferable from empty data), so the first `sync()` failed. Fix: lazy
+  table creation — `sync()` no-ops when there is nothing to add, creates
+  the table from the first real batch of rows, and `search()` returns []
+  while the table does not exist. `require_vectors_extra()` and lazy
+  imports intact.
+- **Tests**: +8 crucible tests (1 in `test_crucible_corpus.py`: negated-L2
+  fake-`VectorIndex` hits kept + stale-id skip pinned, observed RED
+  `assert 0 == 2` pre-fix; 7 in new `test_crucible_lancedb.py`: fake
+  lancedb/fastembed modules in `sys.modules` mimicking real semantics, 6
+  observed RED `ValueError: Cannot infer schema from empty data` pre-fix,
+  incl. an end-to-end `semantic_search(backend="lancedb")` over the real
+  `LanceDbVectorIndex`). Crucible total now **535** (was 527); no existing
+  test weakened, skipped, or deleted. Hazard search: the only remaining
+  `score > 0` filter is the correct one in `tfidf_scores`; the only
+  `create_table` is the new lazy one; skill docs describe no lancedb score
+  semantics or first-use behavior, so no skill doc changes (sync wrote 0).
+- **Gate evidence on committed HEAD** (local, macOS arm64): `uv lock
+  --check` + `uv sync --all-packages` exit 0; ruff check + format clean
+  (249 files); mypy strict clean (23 files vitools-core-only, 71 files
+  CI-shape); combined pytest vitools-core + yt-md + visceral + crucible
+  **1422 passed** (was 1414 at Part A2); `vitools sync` twice, both 0
+  written (103 unchanged); `validate --strict --check-drift` 0/0;
+  `vitools check` all gates PASS (smoke 6 passed, 1 skipped); `vitools
+  smoke crucible` PASS; double public export zero-diff (161 files per
+  export: guides=4, visuals=24, source_files=131). NOT VERIFIED:
+  real-LanceDB/fastembed execution ([vectors] extra not installed; no
+  model downloads — fakes mimic the cited real semantics) and any CI run
+  (Actions account-blocked). Full record with reverse paths:
+  docs/decisions.md "2026-12-28 (Part A3: cursor bot LanceDB findings on
+  PR #7)".

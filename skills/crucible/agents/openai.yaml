@@ -1,0 +1,4 @@
+interface:
+  display_name: "Crucible Research Operations"
+  short_description: "Operate the Crucible CLI and eight MCP tools for research blackboards, evidence claims, A-RAG retrieval, and offline trials"
+  default_prompt: "Inspect the Crucible environment with crucible doctor, identify the session and requested operation, then use the real CLI or MCP surface and return deterministic ids, disk pointers, and structured results."

@@ -334,12 +334,14 @@ def _cmd_sync(root: Path | None, *, dry_run: bool) -> int:
 
 
 def _parse_extra_specs(specs: list[str]) -> dict[str, str]:
-    """Parse ``--extra TOOL:EXTRA`` specs into a slug -> extra map (round-2 M2).
+    """Parse repeatable ``--extra TOOL:EXTRA`` specs into a slug -> extras map.
 
-    Raises :class:`CommandError` (exit code 2) on a malformed spec or on the
-    same tool named with two different extras.
+    Repeating a tool is allowed and preserves first-seen order; the resulting
+    comma-separated PEP 508 extra list is understood by every adapter.  The
+    single-extra form remains byte-identical.  Malformed specs still raise
+    :class:`CommandError` (exit code 2).
     """
-    parsed: dict[str, str] = {}
+    parsed: dict[str, list[str]] = {}
     for spec in specs:
         slug, separator, extra = spec.partition(":")
         if not separator or not slug.strip() or not extra.strip() or ":" in extra:
@@ -349,15 +351,17 @@ def _parse_extra_specs(specs: list[str]) -> dict[str, str]:
                 code=2,
             )
         slug, extra = slug.strip(), extra.strip()
-        previous = parsed.get(slug)
-        if previous is not None and previous != extra:
+        names = [name.strip() for name in extra.split(",")]
+        if any(not name for name in names):
             raise CommandError(
-                f"tool {slug!r} named with two different extras "
-                f"({previous!r} and {extra!r}); pass one --extra per tool",
+                f"malformed --extra {spec!r}; extra names must be non-empty",
                 code=2,
             )
-        parsed[slug] = extra
-    return parsed
+        selected = parsed.setdefault(slug, [])
+        for name in names:
+            if name not in selected:
+                selected.append(name)
+    return {slug: ",".join(names) for slug, names in parsed.items()}
 
 
 def _cmd_configs(root: Path | None, *, local: bool, extras: list[str]) -> int:

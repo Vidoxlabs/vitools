@@ -2,7 +2,7 @@
 
 Subcommands: ``doctor``, ``status``, ``init-agents``, ``unlock-stale``,
 ``recon``, ``plan``, ``run``, ``claim``, ``checkpoint``, ``verify``,
-``learn``; plus ``--version``. Exit codes follow
+``learn``, ``resolve-critique``; plus ``--version``. Exit codes follow
 :mod:`visceral.errors` (0 success, 1 internal, 2 usage-class, 3 domain
 blocked state, 4 lease contention, 5 doctor failures); argparse usage
 errors exit 2. All diagnostics go to stderr; stdout carries only command
@@ -175,6 +175,28 @@ def _build_parser() -> argparse.ArgumentParser:
     learn.add_argument("--run-id", required=True)
     learn.add_argument("--export", action="store_true", help="also export learnings.jsonl")
     add_root_and_json(learn)
+
+    resolve_critique = subparsers.add_parser(
+        "resolve-critique",
+        help="resolve plan critique(s), re-render the plan, and finalize",
+    )
+    resolve_critique.add_argument("--run-id", required=True)
+    resolve_critique.add_argument(
+        "--critique-id",
+        action="append",
+        required=True,
+        metavar="ID",
+        help="critique id to resolve (repeatable)",
+    )
+    resolve_critique.add_argument(
+        "--note", default="", help="audit note recorded with the resolution"
+    )
+    resolve_critique.add_argument(
+        "--no-finalize",
+        action="store_true",
+        help="resolve without finalizing the plan",
+    )
+    add_root_and_json(resolve_critique)
 
     return parser
 
@@ -438,6 +460,27 @@ def _cmd_learn(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_resolve_critique(args: argparse.Namespace) -> int:
+    from visceral.orchestrator import resolve_critiques
+
+    result = resolve_critiques(
+        _resolve_root(args.root),
+        run_id=args.run_id,
+        critique_ids=args.critique_id,
+        note=args.note,
+        finalize=not args.no_finalize,
+    )
+    if args.json:
+        _emit_json(result)
+    else:
+        resolved = sum(1 for c in result.critiques if c.resolved)
+        print(
+            f"resolve-critique {result.run_id}: {resolved}/{len(result.critiques)}"
+            " critique(s) resolved"
+        )
+    return 0
+
+
 _COMMANDS = {
     "doctor": _cmd_doctor,
     "status": _cmd_status,
@@ -450,6 +493,7 @@ _COMMANDS = {
     "checkpoint": _cmd_checkpoint,
     "verify": _cmd_verify,
     "learn": _cmd_learn,
+    "resolve-critique": _cmd_resolve_critique,
 }
 
 

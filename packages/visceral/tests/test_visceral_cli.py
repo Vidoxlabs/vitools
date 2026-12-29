@@ -70,6 +70,7 @@ def test_help_flag(capsys: pytest.CaptureFixture[str]) -> None:
         "checkpoint",
         "verify",
         "learn",
+        "resolve-critique",
     ):
         assert command in out
 
@@ -402,6 +403,148 @@ def test_visceral_root_env_override_honored_by_cli(
     assert code in (0, 5)  # health depends on the machine; the root must be right
     payload = json.loads(capsys.readouterr().out)
     assert payload["root"] == str(root.resolve())
+
+
+# --- resolve-critique --------------------------------------------------------------------
+
+
+def _full_swarm_plan_with_blocker(root: Path) -> str:
+    """Create a full_swarm plan with one blocker critique; return critique_id."""
+    from visceral.planner import Critique, PlanSpec, TaskSpec, create_plan, list_critiques
+    from visceral.triage import assess_complexity
+
+    triage = assess_complexity(
+        estimated_files=21, cross_module=3, ambiguity_level=3, risk_level=0
+    )
+
+    def critic(request: object) -> list[Critique]:
+        return [Critique(critic="red-team", verdict="blocker", detail="too broad")]
+
+    spec = PlanSpec(
+        run_id="run-full",
+        triage=triage,
+        tasks=[TaskSpec(task_id="task-a", title="A", patterns=["src/**"])],
+    )
+    create_plan(root, spec, critic=critic)  # type: ignore[arg-type]
+    conn = db.connect(root)
+    try:
+        return list_critiques(conn, run_id="run-full")[0].critique_id
+    finally:
+        conn.close()
+
+
+def test_resolve_critique_cli_resolves_and_finalizes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """resolve-critique resolves the blocker and finalizes the run (exit 0)."""
+    root = _repo(tmp_path)
+    critique_id = _full_swarm_plan_with_blocker(root)
+    capsys.readouterr()
+    code = main(
+        [
+            "resolve-critique",
+            "--run-id",
+            "run-full",
+            "--critique-id",
+            critique_id,
+            "--note",
+            "scope narrowed",
+            "--root",
+            str(root),
+            "--json",
+        ]
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["run_id"] == "run-full"
+    assert payload["critiques"][0]["resolved_at"] is not None
+    assert payload["critiques"][0]["resolution_note"] == "scope narrowed"
+
+
+def test_resolve_critique_cli_no_finalize(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--no-finalize resolves the critique but leaves the run in planning."""
+    root = _repo(tmp_path)
+    critique_id = _full_swarm_plan_with_blocker(root)
+    capsys.readouterr()
+    code = main(
+        [
+            "resolve-critique",
+            "--run-id",
+            "run-full",
+            "--critique-id",
+            critique_id,
+            "--no-finalize",
+            "--root",
+            str(root),
+            "--json",
+        ]
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["critiques"][0]["resolved_at"] is not None
+    conn = db.connect(root)
+    try:
+        run = conn.execute("SELECT status FROM runs WHERE run_id = 'run-full'").fetchone()
+        assert run is not None and run["status"] == "planning"
+    finally:
+        conn.close()
+
+
+def test_resolve_critique_cli_unknown_run_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Unknown run_id -> exit 2 with VISCERAL_PLAN_INVALID, no traceback."""
+    root = _repo(tmp_path)
+    code = main(
+        [
+            "resolve-critique",
+            "--run-id",
+            "nope",
+            "--critique-id",
+            "x",
+            "--root",
+            str(root),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "VISCERAL_PLAN_INVALID" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_resolve_critique_cli_unknown_critique_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Unknown critique_id -> exit 2 with VISCERAL_PLAN_INVALID."""
+    root = _repo(tmp_path)
+    capsys.readouterr()
+    main(["plan", "--run-id", "run-1", "--task", _task_json(), "--root", str(root)])
+    capsys.readouterr()
+    code = main(
+        [
+            "resolve-critique",
+            "--run-id",
+            "run-1",
+            "--critique-id",
+            "no-such-critique",
+            "--root",
+            str(root),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "VISCERAL_PLAN_INVALID" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_resolve_critique_in_help_output(capsys: pytest.CaptureFixture[str]) -> None:
+    """--help lists the resolve-critique subcommand."""
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--help"])
+    assert excinfo.value.code == 0
+    assert "resolve-critique" in capsys.readouterr().out
 
 
 # --- drift guards ------------------------------------------------------------------------

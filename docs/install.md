@@ -8,7 +8,7 @@ edit them by hand. Examples below use the real catalog units `yt-md` (tool) and
 
 > **Pre-release warning (correction 21).** Installs do **not** work yet. Every
 > stdio server launches via
-> `uvx --from git+https://github.com/Vioxniv/vitools.git@<git_ref>#subdirectory=packages/<slug> <binary>`,
+> `uvx --from git+https://github.com/Vidoxlabs/vitools.git@<git_ref>#subdirectory=packages/<slug> <binary>`,
 > which requires (a) the repository to be **public** and (b) a per-tool git tag
 > (`<tool>-v<version>`, e.g. `yt-md-v0.1.0`) to exist. Until both are true,
 > `uvx` cannot fetch the package and every install below fails at launch. Local
@@ -108,7 +108,7 @@ PEP 508 direct-reference install form (verified to resolve with `uvx` against
 a `git+file://` remote):
 
 ```sh
-uvx --from "vitools-yt-md[asr] @ git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md" yt-md-mcp
+uvx --from "vitools-yt-md[asr] @ git+https://github.com/Vidoxlabs/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md" yt-md-mcp
 ```
 
 Affected files: `adapters/configs/claude-code.mcp.json`,
@@ -146,7 +146,7 @@ To print standalone configs that include the extra:
 
 ```sh
 uv run vitools configs --extra yt-md:sheets
-uvx --from "vitools-yt-md[sheets] @ git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md" yt-md
+uvx --from "vitools-yt-md[sheets] @ git+https://github.com/Vidoxlabs/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md" yt-md
 ```
 
 Configuration (CLI argument wins over the env var; neither set is a clean
@@ -197,10 +197,10 @@ export MCP_TIMEOUT=60000
 
 ## Claude Code
 
-- **Install:** `claude plugin marketplace add Vioxniv/vitools`, then
+- **Install:** `claude plugin marketplace add Vidoxlabs/vitools`, then
   `claude plugin install yt-md@vitools` (or `vitools-meta@vitools` for the
   skills-only bundle). One step on Claude Code 2.1.275+: each generated plugin
-  README carries the line `` `/plugin install <slug> --marketplace Vioxniv/vitools` ``
+  README carries the line `` `/plugin install <slug> --marketplace Vidoxlabs/vitools` ``
   (owner/repo derived from `catalog.toml`).
 - **Update:** `claude plugin update yt-md@vitools` (after a new per-tool tag).
 - **Verify:** `claude plugin list`; the tool's skills appear under
@@ -219,7 +219,7 @@ export MCP_TIMEOUT=60000
 
 ## Codex
 
-- **Install:** `codex plugin marketplace add https://github.com/Vioxniv/vitools`,
+- **Install:** `codex plugin marketplace add https://github.com/Vidoxlabs/vitools`,
   then `codex plugin add yt-md@vitools`.
 - **Update:** re-run `codex plugin add yt-md@vitools` after a new tag.
 - **Verify:** `codex plugin list`; Codex reads display fields from
@@ -314,7 +314,7 @@ Cursor has two distinct install paths (RFC §1.3):
         "command": [
           "uvx",
           "--from",
-          "git+https://github.com/Vioxniv/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md",
+          "git+https://github.com/Vidoxlabs/vitools.git@yt-md-v0.1.0#subdirectory=packages/yt-md",
           "yt-md-mcp"
         ],
         "enabled": true
@@ -325,7 +325,7 @@ Cursor has two distinct install paths (RFC §1.3):
 
   (Confirmed: 1.19.6 still accepts this flat shape too, but V2 is the
   documented current shape — use it whenever the client version allows.)
-- **Install (skills):** `npx skills add Vioxniv/vitools --skill yt-md` (or
+- **Install (skills):** `npx skills add Vidoxlabs/vitools --skill yt-md` (or
   `--skill roblox-video-miner`, `--skill create-vitool`, etc.).
 - **Verify:** `opencode mcp list`.
 - **Remove:** remove the `mcp.servers.<id>` entry.
@@ -349,7 +349,7 @@ the plugin's skills. *Not run against a live generic client.*
 
 ## `npx skills`
 
-- **Install a skill:** `npx skills add Vioxniv/vitools --skill yt-md` (real
+- **Install a skill:** `npx skills add Vidoxlabs/vitools --skill yt-md` (real
   skills: `yt-md`, `roblox-video-miner`, `create-vitool`, `sync-adapters`,
   `validate-vitool`).
 - **Registry:** the root `skills.sh.json` (correction 10) groups the repo's

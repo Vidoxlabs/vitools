@@ -50,7 +50,7 @@ Visceral coordinates fleets of harness subagents through a shared stdlib `sqlite
 
 ## Set it up
 
-> **Pre-release notice:** the ViTools repository is **private** and Visceral is **untagged**: the `visceral-v0.1.0` git tag does not exist yet. Remote install commands (`uvx --from git+https://github.com/Vioxniv/vitools.git@visceral-v0.1.0#subdirectory=packages/visceral`) do not work for anyone until the owner pushes the repository public and creates the per-tool release tag. Use the local workspace commands below instead.
+> **Pre-release notice:** the ViTools repository is **private** and Visceral is **untagged**: the `visceral-v0.1.0` git tag does not exist yet. Remote install commands (`uvx --from git+https://github.com/Vidoxlabs/vitools.git@visceral-v0.1.0#subdirectory=packages/visceral`) do not work for anyone until the owner pushes the repository public and creates the per-tool release tag. Use the local workspace commands below instead.
 
 Run from a checkout of ViTools (Python 3.12+ and `uv`):
 

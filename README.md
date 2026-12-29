@@ -7,11 +7,11 @@
 
 One authored core compiled for eight harnesses.
 
-**Pre-release.** ViTools (`Vioxniv/vitools`) is an MIT-licensed monorepo of multi-harness agent plugins, Model Context Protocol (MCP) servers, and portable Agent Skills. You write a tool and its skills once; `uv run vitools sync` compiles native plugin bundles, marketplace catalogs, and standalone client configs for eight coding assistants.
+**Pre-release.** ViTools (`Vidoxlabs/vitools`) is an MIT-licensed monorepo of multi-harness agent plugins, Model Context Protocol (MCP) servers, and portable Agent Skills. You write a tool and its skills once; `uv run vitools sync` compiles native plugin bundles, marketplace catalogs, and standalone client configs for eight coding assistants.
 
 > **Status: pre-release. Remote installs do not work for other people yet.**
 > Every stdio MCP server launches via
-> `uvx --from git+https://github.com/Vioxniv/vitools.git@<git_ref>#subdirectory=packages/<slug>`,
+> `uvx --from git+https://github.com/Vidoxlabs/vitools.git@<git_ref>#subdirectory=packages/<slug>`,
 > which requires (a) this repository to be **public** and (b) a per-tool git tag
 > (`<tool>-v<version>`, for example `yt-md-v0.1.0`) to exist. Until both are in
 > place, `uvx` cannot fetch the package from GitHub. You can still run every
@@ -107,12 +107,12 @@ uv run vitools check
 
 **These remote install commands do not work yet** while the repository is private and untagged. Full install, update, verify, timeout, and removal steps live in [docs/install.md](docs/install.md):
 
-- **Claude Code:** `claude plugin marketplace add Vioxniv/vitools`, then `claude plugin install yt-md@vitools` (or `vitools-meta@vitools`).
-- **OpenAI Codex:** `codex plugin marketplace add https://github.com/Vioxniv/vitools`, then `codex plugin add yt-md@vitools`.
+- **Claude Code:** `claude plugin marketplace add Vidoxlabs/vitools`, then `claude plugin install yt-md@vitools` (or `vitools-meta@vitools`).
+- **OpenAI Codex:** `codex plugin marketplace add https://github.com/Vidoxlabs/vitools`, then `codex plugin add yt-md@vitools`.
 - **Cursor:** copy `plugins/<slug>/` into `~/.cursor/plugins/local/` or open a deeplink from `adapters/configs/cursor-deeplinks.md` (Teams/Enterprise use marketplace import).
 - **Mistral Vibe:** load `plugins/<slug>/` or drop `adapters/configs/mistral-vibe.config.toml` into `~/.vibe/config.d/vitools.toml`.
 - **Google Antigravity:** place `plugins/<slug>/` in `.agents/plugins/` or `~/.gemini/config/plugins/`.
-- **OpenCode:** merge `adapters/configs/opencode.jsonc` (OpenCode 1.18.25+ V2 shape); install skills with `npx skills add Vioxniv/vitools --skill <name>`.
+- **OpenCode:** merge `adapters/configs/opencode.jsonc` (OpenCode 1.18.25+ V2 shape); install skills with `npx skills add Vidoxlabs/vitools --skill <name>`.
 - **Generic Agent Plugins / `npx skills`:** load `plugins/<slug>/` directly or install skills from root `skills.sh.json`.
 
 To export validated guides, visuals, metadata, and (when public) allow-listed tracked source files for a website build:

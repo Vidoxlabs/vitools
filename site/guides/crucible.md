@@ -50,7 +50,7 @@ Crucible coordinates deep-research sessions through a shared stdlib `sqlite3` bl
 
 ## Set it up
 
-> **Pre-release notice:** The ViTools repository is **private** and Crucible is **untagged**: the `crucible-v0.1.0` git tag does not exist yet. Remote install commands (`uvx --from git+https://github.com/Vioxniv/vitools.git@crucible-v0.1.0#subdirectory=packages/crucible`) do not work for anyone until the orchestrator pushes the repository public and creates the per-tool release tag. Use the local workspace commands below instead.
+> **Pre-release notice:** The ViTools repository is **private** and Crucible is **untagged**: the `crucible-v0.1.0` git tag does not exist yet. Remote install commands (`uvx --from git+https://github.com/Vidoxlabs/vitools.git@crucible-v0.1.0#subdirectory=packages/crucible`) do not work for anyone until the orchestrator pushes the repository public and creates the per-tool release tag. Use the local workspace commands below instead.
 
 Run from a checkout of ViTools (Python 3.12+ and `uv`):
 

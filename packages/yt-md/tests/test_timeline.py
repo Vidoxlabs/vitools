@@ -205,3 +205,308 @@ def test_vitool_manifest_declares_tesseract_optional_binary() -> None:
     assert by_name["tesseract"]["check_cmd"] == ["tesseract", "--version"]
     # The pre-existing binaries are untouched.
     assert "ffmpeg" in by_name and "deno" in by_name
+
+
+# --- Round-4 M1 step 8: keyframes module ---------------------------------------
+
+
+DHASH_BYTES = 9 * 8  # 9x8 grayscale rawvideo frame
+
+
+def flat_frame(value: int = 128) -> bytes:
+    return bytes([value] * DHASH_BYTES)
+
+
+def decreasing_frame() -> bytes:
+    """Every row strictly decreasing left-to-right -> all 64 dhash bits set."""
+    row = bytes([200, 180, 160, 140, 120, 100, 80, 60, 40])
+    return row * 8
+
+
+class FakeFrameSource:
+    """FrameSource seam fake: programmed (timestamp, frame) pairs."""
+
+    def __init__(self, frames: list[tuple[float, bytes]]) -> None:
+        self._frames = frames
+
+    def frames(self, source: str) -> object:
+        return iter(self._frames)
+
+
+class FakeOcrEngine:
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.calls: list[tuple[str, float]] = []
+
+    def ocr(self, source: str, timestamp_seconds: float) -> str:
+        self.calls.append((source, timestamp_seconds))
+        return self.text
+
+
+def test_dhash64_all_equal_pixels_is_zero() -> None:
+    from yt_md.keyframes import dhash64
+
+    assert dhash64(flat_frame()) == 0
+
+
+def test_dhash64_decreasing_rows_sets_all_64_bits() -> None:
+    from yt_md.keyframes import dhash64
+
+    assert dhash64(decreasing_frame()) == 2**64 - 1
+
+
+def test_dhash64_matches_independent_bit_recomputation() -> None:
+    """Recompute the hash from the documented definition (row-major, first
+    comparison is the most significant bit, bit set iff left > right)."""
+    from yt_md.keyframes import dhash64
+
+    frame = bytes((index * 37 + 11) % 256 for index in range(DHASH_BYTES))
+    expected = 0
+    for row in range(8):
+        for col in range(8):
+            left = frame[row * 9 + col]
+            right = frame[row * 9 + col + 1]
+            expected = (expected << 1) | (1 if left > right else 0)
+    assert dhash64(frame) == expected
+
+
+def test_dhash64_rejects_wrong_length() -> None:
+    from yt_md.keyframes import dhash64
+
+    with pytest.raises(ValueError):
+        dhash64(bytes(10))
+
+
+def test_hamming_distance() -> None:
+    from yt_md.keyframes import hamming_distance
+
+    assert hamming_distance(0, 0) == 0
+    assert hamming_distance(0, 2**64 - 1) == 64
+    assert hamming_distance(0b1010, 0b0101) == 4
+
+
+def test_extractor_keeps_first_frame_and_detects_scene_changes() -> None:
+    from yt_md.keyframes import DhashKeyframeExtractor
+
+    source = FakeFrameSource(
+        [
+            (0.0, flat_frame()),
+            (1.0, flat_frame()),
+            (2.0, decreasing_frame()),
+            (3.0, decreasing_frame()),
+        ]
+    )
+    keyframes = DhashKeyframeExtractor(source).extract(  # type: ignore[arg-type]
+        "input.mp4", scene_threshold=0.30, max_keyframes=40
+    )
+    assert [keyframe.timestamp_seconds for keyframe in keyframes] == [0.0, 2.0]
+    assert keyframes[0].dhash == 0
+    assert keyframes[1].dhash == 2**64 - 1
+
+
+def test_extractor_threshold_is_strictly_greater() -> None:
+    """A normalized distance equal to the threshold is NOT a scene change."""
+    from yt_md.keyframes import DhashKeyframeExtractor
+
+    source = FakeFrameSource([(0.0, flat_frame()), (1.0, decreasing_frame())])
+    # distance 64/64 = 1.0 is not > 1.0 -> only the first frame is kept.
+    keyframes = DhashKeyframeExtractor(source).extract(  # type: ignore[arg-type]
+        "input.mp4", scene_threshold=1.0, max_keyframes=40
+    )
+    assert len(keyframes) == 1
+    # distance 0 is not > 0.0 -> identical frames never retrigger.
+    same = FakeFrameSource([(0.0, flat_frame()), (1.0, flat_frame())])
+    keyframes = DhashKeyframeExtractor(same).extract(  # type: ignore[arg-type]
+        "input.mp4", scene_threshold=0.0, max_keyframes=40
+    )
+    assert len(keyframes) == 1
+
+
+def test_extractor_respects_max_keyframes() -> None:
+    from yt_md.keyframes import DhashKeyframeExtractor
+
+    alternating = [
+        (float(index), decreasing_frame() if index % 2 else flat_frame()) for index in range(10)
+    ]
+    keyframes = DhashKeyframeExtractor(FakeFrameSource(alternating)).extract(  # type: ignore[arg-type]
+        "input.mp4", scene_threshold=0.30, max_keyframes=3
+    )
+    assert len(keyframes) == 3
+
+
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        ("key sk-abc123def456ghi here", "sk-abc123def456ghi"),
+        (
+            "token ghp_abcdefghijklmnopqrstuvwxyz0123456789 end",
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        ),
+        (
+            "pat github_pat_11ABCDEFG0123456789_abcdefghij end",
+            "github_pat_11ABCDEFG0123456789_abcdefghij",
+        ),
+        ("aws AKIAIOSFODNN7EXAMPLE end", "AKIAIOSFODNN7EXAMPLE"),
+        ("google AIZASYDUMMYKEY1234567890abcdefghij end", "AIZASYDUMMYKEY1234567890abcdefghij"),
+        ("auth Bearer eyJhbGciOiJIUzI1NiJ9.token end", "eyJhbGciOiJIUzI1NiJ9.token"),
+        (
+            "pem -----BEGIN PRIVATE KEY-----\nMIIBVwIBADAN\n-----END PRIVATE KEY----- end",
+            "MIIBVwIBADAN",
+        ),
+    ],
+)
+def test_redact_secrets_replaces_known_patterns(text: str, secret: str) -> None:
+    from yt_md.keyframes import redact_secrets
+
+    redacted = redact_secrets(text)
+    assert secret not in redacted
+    assert "[REDACTED_SECRET]" in redacted
+
+
+def test_redact_secrets_keeps_bearer_scheme_word() -> None:
+    from yt_md.keyframes import redact_secrets
+
+    assert redact_secrets("Bearer abc123") == "Bearer [REDACTED_SECRET]"
+
+
+def test_redact_secrets_leaves_clean_text_unchanged() -> None:
+    from yt_md.keyframes import redact_secrets
+
+    assert redact_secrets("hello world, nothing sensitive here") == (
+        "hello world, nothing sensitive here"
+    )
+
+
+def test_extract_keyframes_with_ocr_redacts_secrets() -> None:
+    from yt_md.keyframes import Keyframe, extract_keyframes
+
+    class FakeExtractor:
+        def extract(
+            self, source: str, *, scene_threshold: float, max_keyframes: int
+        ) -> list[Keyframe]:
+            return [Keyframe(timestamp_seconds=0.0, dhash=123)]
+
+    ocr = FakeOcrEngine("api key sk-supersecret999 here")
+    keyframes = extract_keyframes(
+        FakeExtractor(),  # type: ignore[arg-type]
+        "input.mp4",
+        ocr_engine=ocr,  # type: ignore[arg-type]
+        ocr_keyframes=True,
+    )
+    assert keyframes[0].ocr_text == "api key [REDACTED_SECRET] here"
+    assert ocr.calls == [("input.mp4", 0.0)]
+
+    keyframes = extract_keyframes(
+        FakeExtractor(),  # type: ignore[arg-type]
+        "input.mp4",
+        ocr_engine=ocr,  # type: ignore[arg-type]
+        ocr_keyframes=False,
+    )
+    assert keyframes[0].ocr_text == ""
+
+
+def test_require_ffmpeg_raises_missing_ffmpeg_when_absent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from yt_md.errors import YtMdError
+    from yt_md.keyframes import require_ffmpeg
+
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    with pytest.raises(YtMdError) as excinfo:
+        require_ffmpeg()
+    assert excinfo.value.code == "YT_MISSING_FFMPEG"
+    assert excinfo.value.exit_code == 6
+
+
+def test_require_ffmpeg_returns_path_when_present(monkeypatch: pytest.MonkeyPatch) -> None:
+    from yt_md.keyframes import require_ffmpeg
+
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ffmpeg")
+    assert require_ffmpeg() == "/usr/bin/ffmpeg"
+
+
+def test_ffmpeg_frame_source_raises_when_ffmpeg_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    from yt_md.errors import YtMdError
+    from yt_md.keyframes import FfmpegFrameSource
+
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    with pytest.raises(YtMdError) as excinfo:
+        FfmpegFrameSource()
+    assert excinfo.value.code == "YT_MISSING_FFMPEG"
+
+
+def test_ffmpeg_frame_source_decodes_rawvideo_frames(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ffmpeg seam runs an argument-list subprocess with a timeout and
+    chunks the rawvideo stdout into 9x8 grayscale frames."""
+    from yt_md.keyframes import FfmpegFrameSource
+
+    captured: dict[str, object] = {}
+
+    class _Completed:
+        returncode = 0
+        stdout = bytes(DHASH_BYTES * 2)
+        stderr = b""
+
+    def fake_run(command: object, **kwargs: object) -> object:
+        captured["command"] = command
+        captured["kwargs"] = kwargs
+        return _Completed()
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+    source = FfmpegFrameSource(ffmpeg_path="/fake/ffmpeg", fps=2.0)
+    frames = list(source.frames("input.mp4"))
+    assert len(frames) == 2
+    assert frames[0][0] == 0.0
+    assert frames[1][0] == 0.5
+    assert all(len(frame) == DHASH_BYTES for _ts, frame in frames)
+    command = captured["command"]
+    assert isinstance(command, list) and command[0] == "/fake/ffmpeg"
+    assert "rawvideo" in command and "gray" in command
+    assert any("scale=9:8" in str(part) for part in command)
+    kwargs = captured["kwargs"]
+    assert isinstance(kwargs, dict) and kwargs.get("timeout", 0) > 0
+    assert kwargs.get("shell", False) is False
+
+
+def test_ffmpeg_frame_source_raises_on_decode_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    from yt_md.errors import YtMdError
+    from yt_md.keyframes import FfmpegFrameSource
+
+    class _Completed:
+        returncode = 1
+        stdout = b""
+        stderr = b"boom"
+
+    monkeypatch.setattr("subprocess.run", lambda command, **kwargs: _Completed())
+    source = FfmpegFrameSource(ffmpeg_path="/fake/ffmpeg")
+    with pytest.raises(YtMdError):
+        list(source.frames("input.mp4"))
+
+
+def test_pipeline_keyframes_without_ffmpeg_fails_fast(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """extract_keyframes=True without ffmpeg raises exit 6 BEFORE any
+    provider call (no metadata fetch, no note written)."""
+    from yt_md.errors import YtMdError
+
+    transcriber = make_timeline_transcriber(workspace)
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    with pytest.raises(YtMdError) as excinfo:
+        transcriber.transcribe(
+            TranscribeOptions(url_or_id=VIDEO_ID, output_dir="notes", extract_keyframes=True)
+        )
+    assert excinfo.value.code == "YT_MISSING_FFMPEG"
+    assert excinfo.value.exit_code == 6
+    assert list(workspace.rglob("*.md")) == []
+
+
+def test_pipeline_keyframes_with_ffmpeg_present_proceeds(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ffmpeg")
+    result = make_timeline_transcriber(workspace).transcribe(
+        TranscribeOptions(url_or_id=VIDEO_ID, output_dir="notes", extract_keyframes=True)
+    )
+    assert result.cache_hit is False
+    assert Path(result.output_path).is_file()

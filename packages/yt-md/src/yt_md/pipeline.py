@@ -36,6 +36,7 @@ from yt_md.formatter import (
     split_note,
     write_note,
 )
+from yt_md.keyframes import require_ffmpeg
 from yt_md.media import MediaExtractor, YtDlpMediaExtractor
 from yt_md.models import (
     ASR_TIERS,
@@ -339,6 +340,11 @@ class Transcriber:
         cached, cache_warnings = self._check_cache(output_dir, video_id, options)
         if cached is not None:
             return cached
+
+        # Round-4 M1 step 8: --keyframes needs ffmpeg; fail fast BEFORE any
+        # network I/O (a cache hit above needs no ffmpeg).
+        if options.extract_keyframes:
+            require_ffmpeg()
 
         # Round-3 M1: mint ONE fresh sticky proxy session for this video; all
         # three stages (metadata, captions, audio) share it. A no-op when no

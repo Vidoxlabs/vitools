@@ -687,6 +687,60 @@ def _eval_const_repr(node: ast.AST | None) -> str | None:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _eval_const_bool(node: ast.AST | None) -> bool | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, bool):
+        return node.value
+    return None
+
+
+def _derive_capability_role(read_only: bool, destructive: bool, open_world: bool) -> str:
+    """Derive the exported ``capabilityRole`` string from the MCP hints.
+
+    Deterministic mapping (recorded in docs/decisions.md, 2026-12-28 R2):
+    ``read_only_hint`` true -> ``"read-only"``; else ``destructive_hint``
+    true -> ``"destructive"``; else -> ``"workspace-write"``; then append
+    ``", open-world"`` when ``open_world_hint`` is true.
+    """
+    if read_only:
+        role = "read-only"
+    elif destructive:
+        role = "destructive"
+    else:
+        role = "workspace-write"
+    if open_world:
+        role += ", open-world"
+    return role
+
+
+def _parse_tool_annotations(node: ast.AST | None) -> tuple[bool | None, str | None]:
+    """Parse ``annotations=ToolAnnotations(...)`` from a ``@server.tool`` decorator.
+
+    Returns ``(readOnly, capabilityRole)``. Both are None when the keyword is
+    absent or is not a ``ToolAnnotations(...)`` call. Hint keywords missing
+    from the call default to False (every in-repo tool declares all hints
+    explicitly, so the default never fires for real exports).
+    """
+    if not isinstance(node, ast.Call):
+        return None, None
+    func = node.func
+    func_name = ""
+    if isinstance(func, ast.Name):
+        func_name = func.id
+    elif isinstance(func, ast.Attribute):
+        func_name = func.attr
+    if func_name != "ToolAnnotations":
+        return None, None
+    hints = {"read_only_hint": False, "destructive_hint": False, "open_world_hint": False}
+    for kw in node.keywords:
+        if kw.arg in hints:
+            value = _eval_const_bool(kw.value)
+            if value is not None:
+                hints[kw.arg] = value
+    read_only = hints["read_only_hint"]
+    role = _derive_capability_role(read_only, hints["destructive_hint"], hints["open_world_hint"])
+    return read_only, role
+
+
 def _parse_annotated_type(annotation: ast.AST | None) -> tuple[str, str, dict[str, Any]]:
     if annotation is None:
         return "any", "", {}
@@ -737,6 +791,8 @@ def extract_mcp_tools(src_dir: Path, fallback_names: list[str]) -> list[dict[str
                         continue
                     tool_name = node.name
                     description = ""
+                    read_only: bool | None = None
+                    capability_role: str | None = None
                     for kw in decorator.keywords:
                         if kw.arg == "name":
                             name_val = _eval_const_str(kw.value)
@@ -746,6 +802,8 @@ def extract_mcp_tools(src_dir: Path, fallback_names: list[str]) -> list[dict[str
                             desc_val = _eval_const_str(kw.value)
                             if desc_val:
                                 description = desc_val
+                        elif kw.arg == "annotations":
+                            read_only, capability_role = _parse_tool_annotations(kw.value)
                     args = node.args.args
                     defaults = node.args.defaults
                     default_offset = len(args) - len(defaults)
@@ -769,11 +827,22 @@ def extract_mcp_tools(src_dir: Path, fallback_names: list[str]) -> list[dict[str
                             "name": tool_name,
                             "description": description,
                             "parameters": params,
+                            "readOnly": read_only,
+                            "capabilityRole": capability_role,
                         }
                     )
     if tools:
         return tools
-    return [{"name": name, "description": "", "parameters": []} for name in fallback_names]
+    return [
+        {
+            "name": name,
+            "description": "",
+            "parameters": [],
+            "readOnly": None,
+            "capabilityRole": None,
+        }
+        for name in fallback_names
+    ]
 
 
 def extract_error_taxonomy(src_dir: Path) -> list[dict[str, Any]]:

@@ -736,3 +736,160 @@ def test_banner_and_theme_visual_schema(tmp_path: Path) -> None:
         sample.pop("model", None)
         index["visuals"].append(sample)
     assert validate_site_index(index) == []
+
+
+ANNOTATED_MCP_SOURCE = """from typing import Annotated
+
+from mcp.types import ToolAnnotations
+from pydantic import Field
+
+
+@server.tool(
+    name="demo_read_open",
+    description="Read a record (open world).",
+    annotations=ToolAnnotations(
+        title="Demo Read Open",
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=True,
+    ),
+)
+def demo_read_open(
+    key: Annotated[str, Field(min_length=1, description="Record key.")],
+) -> str:
+    return key
+
+
+@server.tool(
+    name="demo_read_closed",
+    description="Read a record (closed world).",
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    ),
+)
+def demo_read_closed(key: str) -> str:
+    return key
+
+
+@server.tool(
+    name="demo_write",
+    description="Write a record.",
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=False,
+    ),
+)
+def demo_write(value: str = "x") -> str:
+    return value
+
+
+@server.tool(
+    name="demo_write_open",
+    description="Write a record (open world).",
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=True,
+    ),
+)
+def demo_write_open(value: str = "x") -> str:
+    return value
+
+
+@server.tool(
+    name="demo_destroy",
+    description="Delete a record.",
+    annotations=ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=True,
+        idempotent_hint=False,
+        open_world_hint=True,
+    ),
+)
+def demo_destroy(key: str) -> str:
+    return key
+
+
+@server.tool(name="demo_bare", description="No annotations keyword.")
+def demo_bare() -> str:
+    return "bare"
+"""
+
+
+def _write_annotated_mcp_server(root: Path) -> Path:
+    src = root / "packages" / "demo-tool" / "src" / "demo_tool"
+    _write(src / "mcp_server.py", ANNOTATED_MCP_SOURCE)
+    return src
+
+
+def test_extract_mcp_tools_emits_annotation_hints(tmp_path: Path) -> None:
+    src = _write_annotated_mcp_server(tmp_path)
+    tools = {t["name"]: t for t in extract_mcp_tools(src, [])}
+    assert set(tools) == {
+        "demo_read_open",
+        "demo_read_closed",
+        "demo_write",
+        "demo_write_open",
+        "demo_destroy",
+        "demo_bare",
+    }
+    # Derivation mapping: read_only -> "read-only"; else destructive ->
+    # "destructive"; else -> "workspace-write"; ", open-world" appended when
+    # open_world_hint is true.
+    assert tools["demo_read_open"]["readOnly"] is True
+    assert tools["demo_read_open"]["capabilityRole"] == "read-only, open-world"
+    assert tools["demo_read_closed"]["readOnly"] is True
+    assert tools["demo_read_closed"]["capabilityRole"] == "read-only"
+    assert tools["demo_write"]["readOnly"] is False
+    assert tools["demo_write"]["capabilityRole"] == "workspace-write"
+    assert tools["demo_write_open"]["readOnly"] is False
+    assert tools["demo_write_open"]["capabilityRole"] == "workspace-write, open-world"
+    assert tools["demo_destroy"]["readOnly"] is False
+    assert tools["demo_destroy"]["capabilityRole"] == "destructive, open-world"
+    # No annotations keyword -> null fields.
+    assert tools["demo_bare"]["readOnly"] is None
+    assert tools["demo_bare"]["capabilityRole"] is None
+
+
+def test_real_mcp_tools_all_carry_annotations() -> None:
+    expected_counts = {"yt-md": 3, "visceral": 8, "crucible": 8}
+    for pkg, count in expected_counts.items():
+        src = REPO_ROOT / "packages" / pkg / "src"
+        tools = extract_mcp_tools(src, [])
+        assert len(tools) == count, f"{pkg}: expected {count} tools, got {len(tools)}"
+        for tool in tools:
+            assert tool["readOnly"] is not None, f"{pkg}:{tool['name']} missing readOnly"
+            assert tool["capabilityRole"] is not None, (
+                f"{pkg}:{tool['name']} missing capabilityRole"
+            )
+            assert isinstance(tool["readOnly"], bool)
+            assert isinstance(tool["capabilityRole"], str)
+            assert EM_DASH not in tool["capabilityRole"]
+
+
+def test_mcp_tool_annotation_fields_schema(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    out = tmp_path / "out"
+    _make_site_repo(repo)
+    export_site(repo, out)
+    index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+    record = index["tools"][0]["mcp_tools"][0]
+    # The demo fixture tool carries no annotations -> null fields, still valid.
+    assert record["readOnly"] is None
+    assert record["capabilityRole"] is None
+    assert validate_site_index(index) == []
+    record["readOnly"] = True
+    record["capabilityRole"] = "read-only, open-world"
+    assert validate_site_index(index) == []
+    record["readOnly"] = "yes"
+    assert validate_site_index(index) != []
+    record["readOnly"] = None
+    record["capabilityRole"] = 42
+    assert validate_site_index(index) != []

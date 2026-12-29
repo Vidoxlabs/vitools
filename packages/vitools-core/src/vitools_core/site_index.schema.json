@@ -254,7 +254,7 @@
     "mcpTool": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "description", "parameters"],
+      "required": ["name", "description", "parameters", "readOnly", "capabilityRole"],
       "properties": {
         "name": {
           "type": "string",
@@ -268,6 +268,14 @@
           "items": {
             "$ref": "#/$defs/parameter"
           }
+        },
+        "readOnly": {
+          "type": ["boolean", "null"],
+          "description": "From the tool's ToolAnnotations read_only_hint; null when the decorator carries no annotations."
+        },
+        "capabilityRole": {
+          "type": ["string", "null"],
+          "description": "Deterministic role derived from the ToolAnnotations hints (read-only | destructive | workspace-write, plus ', open-world' when open_world_hint is true); null when the decorator carries no annotations."
         }
       }
     },

@@ -592,7 +592,13 @@ def _dispatch_enrich(args: argparse.Namespace) -> Any:
         if args.mode == "ingest-repo":
             if not args.repo_path:
                 raise CrucibleError.input_invalid("--repo-path is required for ingest-repo")
-            return enrich.ingest_repo_file(conn, root, session_id, args.repo_path)
+            results = enrich.ingest_repo_path(
+                conn, root, session_id, args.repo_path, pattern=args.query
+            )
+            # Single file: return the bare result; directory: return the list.
+            if len(results) == 1:
+                return results[0]
+            return results
         seed = args.seed.strip()
         if not seed and args.source_id.strip():
             row = sources.get_source(conn, session_id, args.source_id.strip())

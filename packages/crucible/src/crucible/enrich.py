@@ -987,12 +987,126 @@ def ingest_repo_file(
     )
 
 
+# ---------------------------------------------------------------------------
+# Directory ingestion (R4-M3 Step 5): injectable rg seam + pure-Python fallback
+# ---------------------------------------------------------------------------
+
+#: Maximum number of files ingested from one directory (fail-closed cap).
+MAX_REPO_DIR_FILES = 25
+
+
+class RgRunner(Protocol):
+    """The injectable file-matching seam for directory ingestion.
+
+    Implementations return repo-root-relative POSIX paths of UTF-8 text
+    files under ``dir_rel_path`` matching the glob ``pattern`` (empty
+    pattern matches all files). The pure-Python fallback
+    (:class:`PurePythonRgRunner`) is always available; an rg-subprocess
+    implementation can be injected for speed.
+    """
+
+    def match_files(self, root: Path, dir_rel_path: str, pattern: str) -> list[str]:
+        """Return repo-root-relative paths of matching files under a directory."""
+        ...
+
+
+class PurePythonRgRunner:
+    """Pure-Python (stdlib-only) file matcher: the always-available fallback.
+
+    Walks the directory tree with :meth:`pathlib.Path.rglob`, skips blocked
+    folders (NFKC+casefold matched), skips binary/non-UTF-8 and oversized
+    files, and matches basenames against the glob pattern via
+    :mod:`fnmatch`. Results are sorted for deterministic output.
+    """
+
+    def match_files(self, root: Path, dir_rel_path: str, pattern: str) -> list[str]:
+        import fnmatch
+
+        resolved_dir = _resolve_repo_file(root, dir_rel_path)
+        if not resolved_dir.is_dir():
+            return []
+        resolved_root = root.expanduser().resolve()
+        results: list[str] = []
+        for path in sorted(resolved_dir.rglob("*")):
+            if not path.is_file():
+                continue
+            try:
+                rel = path.relative_to(resolved_root).as_posix()
+            except ValueError:
+                continue  # symlink escape: skip
+            # Skip blocked folders in the relative path.
+            if any(fold_folder_name(segment) in _REPO_BLOCKED_FOLDED for segment in rel.split("/")):
+                continue
+            # Match the basename against the glob pattern.
+            if pattern and not fnmatch.fnmatch(path.name, pattern):
+                continue
+            # Skip oversized and non-UTF-8 files.
+            try:
+                if path.stat().st_size > MAX_REPO_FILE_BYTES:
+                    continue
+                path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            results.append(rel)
+            if len(results) >= MAX_REPO_DIR_FILES:
+                break
+        return results
+
+
+def find_repo_files(
+    root: Path,
+    dir_rel_path: str,
+    pattern: str = "",
+    *,
+    rg_runner: RgRunner | None = None,
+) -> list[str]:
+    """Find matching UTF-8 text files under a repo directory (cap: 25).
+
+    Uses the injected ``rg_runner`` seam when provided, otherwise the
+    pure-Python fallback. Returns repo-root-relative POSIX paths sorted
+    deterministically, capped at :data:`MAX_REPO_DIR_FILES`.
+    """
+    runner = rg_runner if rg_runner is not None else PurePythonRgRunner()
+    return runner.match_files(root, dir_rel_path, pattern)
+
+
+def ingest_repo_path(
+    conn: sqlite3.Connection,
+    root: Path,
+    session_id: str,
+    repo_path: str,
+    *,
+    pattern: str = "",
+    indexer: CorpusIndexer | None = None,
+    rg_runner: RgRunner | None = None,
+) -> list[RepoIngestResult]:
+    """Ingest a repo file OR directory; return a list of results.
+
+    When ``repo_path`` resolves to a regular file, a single-element list
+    with that file's :class:`RepoIngestResult` is returned. When it
+    resolves to a directory, matching UTF-8 text files are found via
+    :func:`find_repo_files` (using the ``pattern`` glob and the injected
+    ``rg_runner`` seam) and each is ingested via :func:`ingest_repo_file`.
+    Anything else raises ``CRUCIBLE_INPUT_INVALID``.
+    """
+    validate_session_id(session_id)
+    require_session(conn, session_id)
+    resolved = _resolve_repo_file(root, repo_path)
+    if resolved.is_file():
+        return [ingest_repo_file(conn, root, session_id, repo_path, indexer=indexer)]
+    if resolved.is_dir():
+        matched = find_repo_files(root, repo_path, pattern, rg_runner=rg_runner)
+        return [ingest_repo_file(conn, root, session_id, rel, indexer=indexer) for rel in matched]
+    raise CrucibleError.input_invalid(f"{repo_path}: not a regular file or directory")
+
+
 __all__ = [
     "DEFAULT_MAX_ROUNDS",
     "DEFAULT_RELATION_LIMIT",
     "DEFAULT_TIMEOUT_SECONDS",
     "MAX_MAX_ROUNDS",
     "MAX_RELATION_LIMIT",
+    "MAX_REPO_DIR_FILES",
     "MAX_REPO_FILE_BYTES",
     "OPENALEX_BASE",
     "OPENALEX_COUPLING_REFS",
@@ -1007,7 +1121,9 @@ __all__ = [
     "TIMELINE_SCHEMA_VERSION",
     "TIMELINE_SUFFIX",
     "OpenAlexProvider",
+    "PurePythonRgRunner",
     "RepoIngestResult",
+    "RgRunner",
     "RoundResult",
     "ScholarProvider",
     "ScholarWork",
@@ -1015,7 +1131,9 @@ __all__ = [
     "SnowballResult",
     "YtChapter",
     "YtIngestResult",
+    "find_repo_files",
     "ingest_repo_file",
+    "ingest_repo_path",
     "ingest_yt_note",
     "resolve_scholar_provider",
     "snowball",

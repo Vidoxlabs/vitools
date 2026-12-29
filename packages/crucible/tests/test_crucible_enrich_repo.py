@@ -574,3 +574,197 @@ def test_vitool_toml_declares_rg_optional_binary() -> None:
     binaries = sys_deps.get("optional_binaries", [])
     names = [entry["name"] for entry in binaries]
     assert "rg" in names, f"rg not found in optional_binaries: {names}"
+
+
+# --- Step 5: directory ingestion with pure-Python fallback ---
+
+
+def test_find_repo_files_directory(tmp_path: Path) -> None:
+    """find_repo_files returns all UTF-8 text files under a directory."""
+    from crucible.enrich import find_repo_files
+
+    _write(tmp_path, "src/a.py", "a\n")
+    _write(tmp_path, "src/b.py", "b\n")
+    _write(tmp_path, "src/sub/c.py", "c\n")
+    _write(tmp_path, "docs/readme.md", "r\n")
+    files = find_repo_files(tmp_path, "src")
+    assert sorted(files) == ["src/a.py", "src/b.py", "src/sub/c.py"]
+
+
+def test_find_repo_files_with_pattern(tmp_path: Path) -> None:
+    """find_repo_files filters by glob pattern."""
+    from crucible.enrich import find_repo_files
+
+    _write(tmp_path, "src/a.py", "a\n")
+    _write(tmp_path, "src/b.txt", "b\n")
+    _write(tmp_path, "src/c.py", "c\n")
+    files = find_repo_files(tmp_path, "src", pattern="*.py")
+    assert sorted(files) == ["src/a.py", "src/c.py"]
+
+
+def test_find_repo_files_skips_blocked_folders(tmp_path: Path) -> None:
+    """find_repo_files skips blocked folders during directory walk."""
+    from crucible.enrich import find_repo_files
+
+    _write(tmp_path, "src/a.py", "a\n")
+    _write(tmp_path, "src/.git/config", "x\n")
+    _write(tmp_path, "src/.crucible/state.db", "x\n")
+    files = find_repo_files(tmp_path, "src")
+    assert files == ["src/a.py"]
+
+
+def test_find_repo_files_skips_binary(tmp_path: Path) -> None:
+    """find_repo_files skips non-UTF-8 binary files."""
+    from crucible.enrich import find_repo_files
+
+    _write(tmp_path, "src/a.py", "a\n")
+    _write(tmp_path, "src/blob.bin", b"\x89PNG\r\n\x1a\n")
+    files = find_repo_files(tmp_path, "src")
+    assert files == ["src/a.py"]
+
+
+def test_find_repo_files_cap_at_25(tmp_path: Path) -> None:
+    """find_repo_files caps results at MAX_REPO_DIR_FILES (25)."""
+    from crucible.enrich import MAX_REPO_DIR_FILES, find_repo_files
+
+    for i in range(30):
+        _write(tmp_path, f"src/file_{i:02d}.txt", f"content {i}\n")
+    files = find_repo_files(tmp_path, "src")
+    assert len(files) == MAX_REPO_DIR_FILES
+    assert MAX_REPO_DIR_FILES == 25
+
+
+def test_find_repo_files_nonexistent_dir(tmp_path: Path) -> None:
+    """find_repo_files returns [] for a nonexistent directory."""
+    from crucible.enrich import find_repo_files
+
+    files = find_repo_files(tmp_path, "nonexistent")
+    assert files == []
+
+
+def test_ingest_repo_path_single_file(tmp_path: Path) -> None:
+    """ingest_repo_path with a file path returns a single-element list."""
+    from crucible.enrich import ingest_repo_path
+
+    conn = _conn(tmp_path)
+    try:
+        _write(tmp_path, "src/main.py", "x = 1\n")
+        results = ingest_repo_path(conn, tmp_path, "s1", "src/main.py")
+        assert len(results) == 1
+        assert results[0].repo_path == "src/main.py"
+    finally:
+        conn.close()
+
+
+def test_ingest_repo_path_directory(tmp_path: Path) -> None:
+    """ingest_repo_path with a directory ingests all matching files."""
+    from crucible.enrich import ingest_repo_path
+
+    conn = _conn(tmp_path)
+    try:
+        _write(tmp_path, "src/a.py", "a\n")
+        _write(tmp_path, "src/b.py", "b\n")
+        results = ingest_repo_path(conn, tmp_path, "s1", "src")
+        assert len(results) == 2
+        paths = sorted(r.repo_path for r in results)
+        assert paths == ["src/a.py", "src/b.py"]
+        for result in results:
+            assert result.indexed_chunks >= 1
+    finally:
+        conn.close()
+
+
+def test_ingest_repo_path_directory_with_pattern(tmp_path: Path) -> None:
+    """ingest_repo_path with a directory + pattern filters files."""
+    from crucible.enrich import ingest_repo_path
+
+    conn = _conn(tmp_path)
+    try:
+        _write(tmp_path, "src/a.py", "a\n")
+        _write(tmp_path, "src/b.txt", "b\n")
+        _write(tmp_path, "src/c.py", "c\n")
+        results = ingest_repo_path(conn, tmp_path, "s1", "src", pattern="*.py")
+        assert len(results) == 2
+        paths = sorted(r.repo_path for r in results)
+        assert paths == ["src/a.py", "src/c.py"]
+    finally:
+        conn.close()
+
+
+def test_ingest_repo_path_empty_directory(tmp_path: Path) -> None:
+    """ingest_repo_path with an empty directory returns []."""
+    from crucible.enrich import ingest_repo_path
+
+    conn = _conn(tmp_path)
+    try:
+        (tmp_path / "emptydir").mkdir()
+        results = ingest_repo_path(conn, tmp_path, "s1", "emptydir")
+        assert results == []
+    finally:
+        conn.close()
+
+
+def test_cli_enrich_ingest_repo_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CLI ingest-repo with a directory path ingests multiple files."""
+    code, _payload, err = _cli_call(
+        capsys, ["state", "init", "--root", str(tmp_path), "--session-id", "s1"]
+    )
+    assert code == 0, err
+    _write(tmp_path, "src/a.py", "a\n")
+    _write(tmp_path, "src/b.py", "b\n")
+    code, payload, err = _cli_call(
+        capsys,
+        [
+            "enrich",
+            "--root",
+            str(tmp_path),
+            "--session-id",
+            "s1",
+            "--mode",
+            "ingest-repo",
+            "--repo-path",
+            "src",
+        ],
+    )
+    assert code == 0, err
+    assert payload["ok"] is True
+    result = payload["result"]
+    # Directory ingestion returns a list of results.
+    assert isinstance(result, list)
+    assert len(result) == 2
+
+
+def test_cli_enrich_ingest_repo_directory_with_query(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CLI ingest-repo with --query filters directory ingestion by glob."""
+    code, _payload, err = _cli_call(
+        capsys, ["state", "init", "--root", str(tmp_path), "--session-id", "s1"]
+    )
+    assert code == 0, err
+    _write(tmp_path, "src/a.py", "a\n")
+    _write(tmp_path, "src/b.txt", "b\n")
+    _write(tmp_path, "src/c.py", "c\n")
+    code, payload, err = _cli_call(
+        capsys,
+        [
+            "enrich",
+            "--root",
+            str(tmp_path),
+            "--session-id",
+            "s1",
+            "--mode",
+            "ingest-repo",
+            "--repo-path",
+            "src",
+            "--query",
+            "*.py",
+        ],
+    )
+    assert code == 0, err
+    assert payload["ok"] is True
+    result = payload["result"]
+    assert isinstance(result, list)
+    assert len(result) == 2

@@ -112,6 +112,8 @@ class BatchOptions:
     force_refresh: bool = False
     allow_external_output: bool = False
     delay_seconds: float = DEFAULT_BATCH_DELAY_SECONDS
+    #: Round-4 M1: passed through to every per-video TranscribeOptions.
+    allow_low_quality: bool = False
 
 
 @dataclass(frozen=True)
@@ -412,6 +414,7 @@ def _transcribe_options(entry: BatchEntry, options: BatchOptions) -> TranscribeO
         whisper_model=options.whisper_model,
         force_refresh=options.force_refresh,
         allow_external_output=options.allow_external_output,
+        allow_low_quality=options.allow_low_quality,
     )
 
 

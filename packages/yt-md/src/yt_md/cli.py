@@ -41,6 +41,26 @@ def _nonnegative_float(text: str) -> float:
     return value
 
 
+def _clamped_float(text: str, minimum: float, maximum: float) -> float:
+    """argparse type: a finite float clamped into [minimum, maximum]."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid float value: {text!r}") from None
+    if not math.isfinite(value):
+        raise argparse.ArgumentTypeError(f"must be a finite number, got {text!r}")
+    return min(max(value, minimum), maximum)
+
+
+def _clamped_int(text: str, minimum: int, maximum: int) -> int:
+    """argparse type: an int clamped into [minimum, maximum]."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid int value: {text!r}") from None
+    return min(max(value, minimum), maximum)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="yt-md",
@@ -62,6 +82,47 @@ def _build_parser() -> argparse.ArgumentParser:
     transcribe.add_argument("--whisper-model", default=None)
     transcribe.add_argument("--force-refresh", action="store_true")
     transcribe.add_argument("--allow-external-output", action="store_true")
+    transcribe.add_argument(
+        "--allow-low-quality",
+        action="store_true",
+        help=(
+            "write the note even when the transcript quality gate fails "
+            "(the quality status is recorded in the frontmatter and sidecar)"
+        ),
+    )
+    transcribe.add_argument(
+        "--emit-timeline",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "write a <note-stem>.timeline.json sidecar next to the note "
+            "(default: enabled; use --no-emit-timeline to disable)"
+        ),
+    )
+    transcribe.add_argument(
+        "--keyframes",
+        action="store_true",
+        help="extract scene-change keyframes (requires ffmpeg on PATH)",
+    )
+    transcribe.add_argument(
+        "--scene-threshold",
+        type=lambda text: _clamped_float(text, 0.05, 0.95),
+        default=0.30,
+        metavar="N",
+        help="keyframe scene-change threshold, clamped to 0.05..0.95 (default 0.30)",
+    )
+    transcribe.add_argument(
+        "--max-keyframes",
+        type=lambda text: _clamped_int(text, 1, 100),
+        default=40,
+        metavar="N",
+        help="maximum keyframes to extract, clamped to 1..100 (default 40)",
+    )
+    transcribe.add_argument(
+        "--ocr",
+        action="store_true",
+        help="OCR keyframe images and redact secrets from the recognized text",
+    )
     transcribe.add_argument("--json", action="store_true", help="emit the result as JSON")
 
     metadata = subparsers.add_parser("metadata", help="show video metadata and caption languages")
@@ -101,6 +162,14 @@ def _build_parser() -> argparse.ArgumentParser:
     batch.add_argument("--whisper-model", default=None)
     batch.add_argument("--force-refresh", action="store_true")
     batch.add_argument("--allow-external-output", action="store_true")
+    batch.add_argument(
+        "--allow-low-quality",
+        action="store_true",
+        help=(
+            "write notes even when the transcript quality gate fails "
+            "(the quality status is recorded in the frontmatter and sidecar)"
+        ),
+    )
     batch.add_argument(
         "--delay-seconds",
         type=_nonnegative_float,
@@ -270,6 +339,12 @@ def main(argv: list[str] | None = None) -> int:
                 whisper_model=args.whisper_model,
                 force_refresh=args.force_refresh,
                 allow_external_output=args.allow_external_output,
+                allow_low_quality=args.allow_low_quality,
+                emit_timeline=args.emit_timeline,
+                extract_keyframes=args.keyframes,
+                scene_threshold=args.scene_threshold,
+                max_keyframes=args.max_keyframes,
+                ocr_keyframes=args.ocr,
             )
             _emit_transcribe(Transcriber().transcribe(options), args.json)
             return 0
@@ -297,6 +372,7 @@ def main(argv: list[str] | None = None) -> int:
                 force_refresh=args.force_refresh,
                 allow_external_output=args.allow_external_output,
                 delay_seconds=args.delay_seconds,
+                allow_low_quality=args.allow_low_quality,
             )
             effective_argv = list(argv) if argv is not None else sys.argv[1:]
             summary = run_batch(args.source, batch_options, argv=effective_argv)

@@ -4013,3 +4013,92 @@ integration head `f29f022`, NOT from main). Commits: `f351e2e` (finding 1),
   Frontmatter left intact per task instruction (reading_time still reads
   6 min despite the added content; the orchestrator may bump it). Reverse:
   revert the guide commit.
+
+## 2026-12-28 (Reconciliation R2: crucible metadata cleanup + ToolAnnotations export + artifact bundle fix)
+
+- **Crucible extras purposes cleaned of stale milestone claims.**
+  `[runtime.extras.vectors].purpose` drops "Lands in M3."; `[sandbox].purpose`
+  drops "Lands in M4;"; `[otel].purpose` drops "Lands in M4;" AND corrects the
+  behavior claim: the old text said "without the extra, tracing is a no-op",
+  which is wrong — verified against packages/crucible/src/crucible/otel.py, the
+  BASE install always writes typed spans (tool_call/reasoning/
+  state_transition/memory_op) as JSON lines to the session's traces.jsonl; the
+  [otel] extra adds OTLP HTTP export to a user-configured
+  OTEL_EXPORTER_OTLP_ENDPOINT, and when the endpoint/export is absent or
+  unserviceable it warns on stderr and continues jsonl-only (never fails).
+  Reverse: restore the previous purpose strings from git history.
+- **Extra-scoped fields populated per the post-merge schema (3ac110b), matching
+  the yt-md [sheets] precedent exactly**: inline `secrets_optional`/`env_optional`
+  arrays in the extra table plus a `[runtime.extras.<name>.permissions]`
+  sub-table with `network_outbound = true`. sandbox gains
+  `secrets_optional = ["E2B_API_KEY", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"]`
+  + permissions.network_outbound=true; otel gains
+  `env_optional = ["OTEL_EXPORTER_OTLP_ENDPOINT"]`,
+  `secrets_optional = ["OTEL_EXPORTER_OTLP_HEADERS"]` +
+  permissions.network_outbound=true. The top-level [permissions] lists are
+  intentionally left unchanged: they declare the tool-wide union across install
+  configurations while the extra-scoped fields declare the per-extra delta (the
+  validator has no cross-consistency rule; yt-md keeps extra-only vars off the
+  top level, crucible keeps the union — orchestrator may harmonize later).
+  Reverse: delete the added keys and sub-tables.
+- **[permissions] executes_subprocesses `[]` -> `["python", "bash", "git"]`**
+  (LocalCleanEnvSandbox runs `sys.executable -I`; trial.py executes
+  reproduce.sh via sh/bash; doctor probes git). The stale comments are reworded:
+  the pre-extras block no longer claims the guards "land in M3/M4" or that the
+  schema's extras carry no permissions fields; the [permissions] comment now
+  describes the top-level-union vs extra-scoped-delta split. Reverse: restore
+  `[]` and the old comments from git history.
+- **Em-dash scrub + milestone-tag removal in crucible sources.** All U+2014
+  em-dashes replaced with plain punctuation (meaning preserved) in doctor.py
+  (16), errors.py (5 chars on 4 lines), mcp_server.py (3). The two strings
+  quoted in site/guides/crucible.md (the doctor provider-credential warning and
+  the CRUCIBLE_SESSION_INVALID remediation) now match the guide VERBATIM
+  (semicolon replacements chosen to match), so the guide's two "em-dash
+  normalized to a semicolon" paraphrase notes were removed. "(M3)"/"(M4)"
+  milestone tags removed from the crucible_corpus/crucible_trial @server.tool
+  descriptions (plus "always local in M4" -> "always local"); module/test
+  docstring M-tags left untouched (out of scope). No existing test pinned any
+  changed string (grep-verified), so no test pins were updated for this item.
+  Reverse: revert the two crucible fix commits; re-add the guide notes if the
+  source strings change again.
+- **ToolAnnotations AST extraction into the site export (test-first).** Three
+  new tests in packages/vitools-core/tests/test_site_export.py were observed
+  RED (KeyError: 'readOnly') before the implementation:
+  test_extract_mcp_tools_emits_annotation_hints (fixture covering every
+  mapping branch plus the no-annotations null case),
+  test_real_mcp_tools_all_carry_annotations (all 19 real tools across
+  yt-md/visceral/crucible populated, counts 3/8/8), and
+  test_mcp_tool_annotation_fields_schema (null/bool/string accepted, wrong
+  types rejected). extract_mcp_tools now parses the
+  `annotations=ToolAnnotations(...)` decorator keyword via new helpers
+  (_eval_const_bool, _parse_tool_annotations, _derive_capability_role) and
+  emits `readOnly` (boolean from read_only_hint) and `capabilityRole` per tool
+  record; tools whose decorator lacks annotations emit null/null (fallback
+  records too). Hint keywords missing from a ToolAnnotations call default to
+  False (never fires for real exports: all 19 tools declare all hints).
+  **capabilityRole derivation mapping**: read_only_hint true -> "read-only";
+  else destructive_hint true -> "destructive"; else -> "workspace-write";
+  then append ", open-world" when open_world_hint is true (e.g.
+  "read-only, open-world", "workspace-write, open-world"). Zero em-dashes or
+  banned words in the emitted strings. Reverse: remove the emit code, the
+  helpers, and the three tests.
+- **site_index.schema.json extended on the AUTHORED file.** Deviation from the
+  task text: on feat/crucible (d4f6c0c) the authored schema lives at
+  packages/vitools-core/src/vitools_core/site_index.schema.json — there is no
+  schemas/site_index.schema.json and no generated bundled copy
+  (`uv run vitools sync` wrote 0; sync only copies the four top-level
+  schemas/*.schema.json into .../vitools_core/schemas/). The mcpTool def now
+  requires `readOnly` (boolean|null) and `capabilityRole` (string|null) with
+  additionalProperties: false preserved. No existing test or golden fixture
+  asserted exact mcp-tool record key sets (test_export_determinism_and_
+  checksums pins name/parameters only), so none were updated. End-to-end: a
+  public export on committed HEAD shows all 19 mcp tool records populated
+  (0 nulls) and an independent AST cross-check matched 19/19 records with 0
+  mismatches. Reverse: drop the two keys from required/properties and revert
+  the emit code.
+- **Site-export artifact bundle fixed.** .github/workflows/site-export.yml
+  upload-artifact `path` gains `/tmp/vitools-site-1/files/` with an
+  explanatory comment: checksums.json hashes every exported file under
+  files/** (verified on a real public export: 136 files/** entries of 165
+  total), so downstream checksum verification fails without them. YAML
+  parse-checked with pyyaml. Reverse: delete the path line and comment.

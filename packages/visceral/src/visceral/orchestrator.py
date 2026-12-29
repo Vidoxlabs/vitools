@@ -599,6 +599,7 @@ def plan(
     risk_level: int,
     critic: CriticFn | None = None,
     now: datetime | None = None,
+    meta_extra: dict[str, object] | None = None,
 ) -> PlanResult:
     """Stage 2: triage -> create_plan -> finalize_plan (fails closed).
 
@@ -609,6 +610,9 @@ def plan(
     verdict leaks into ``learn``) persists runs/tasks/critiques/events, and
     ``finalize_plan`` refuses unresolved full_swarm blockers with
     ``VISCERAL_UNRESOLVED_BLOCKERS`` (exit 3).
+
+    R4-M2: ``meta_extra`` merges additional keys (e.g. crucible handoff
+    provenance) into ``runs.meta_json``.
     """
     triage = assess_complexity(
         estimated_files=estimated_files,
@@ -618,7 +622,14 @@ def plan(
     )
     spec = PlanSpec(run_id=run_id, triage=triage, tasks=tasks)
     resolved_root = root.expanduser().resolve()
-    create_plan(resolved_root, spec, critic=critic, now=now, existing_run_ok=True)
+    create_plan(
+        resolved_root,
+        spec,
+        critic=critic,
+        now=now,
+        existing_run_ok=True,
+        meta_extra=meta_extra,
+    )
     conn = db.connect(resolved_root)
     try:
         return finalize_plan(conn, run_id=run_id, now=now)

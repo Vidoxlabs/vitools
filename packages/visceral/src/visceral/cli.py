@@ -139,6 +139,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="one task spec as a JSON object (repeatable)",
     )
     plan.add_argument("--tasks-file", default=None, help="JSON file with a list of task specs")
+    plan.add_argument(
+        "--from-handoff",
+        default=None,
+        metavar="PATH",
+        help="crucible handoff.json to load task specs from (composable with --task/--tasks-file)",
+    )
     plan.add_argument("--estimated-files", type=int, default=5)
     plan.add_argument("--cross-module", type=int, default=1)
     plan.add_argument("--ambiguity-level", type=int, default=1)
@@ -233,8 +239,15 @@ def _format_validation_error(exc: Exception) -> str:
     return "; ".join(parts)
 
 
-def _parse_tasks(args: argparse.Namespace) -> list[TaskSpec]:
-    """Parse --task/--tasks-file into validated TaskSpec models (lazy imports)."""
+def _parse_tasks(
+    args: argparse.Namespace, root: Path
+) -> tuple[list[TaskSpec], dict[str, object] | None]:
+    """Parse --task/--tasks-file/--from-handoff into TaskSpec models.
+
+    Returns ``(tasks, meta_extra)`` where ``meta_extra`` carries handoff
+    provenance for ``runs.meta_json`` when ``--from-handoff`` was given.
+    Lazy imports: pydantic/planner/handoff load inside this function.
+    """
     from pydantic import ValidationError
 
     from visceral.planner import TaskSpec
@@ -263,11 +276,22 @@ def _parse_tasks(args: argparse.Namespace) -> list[TaskSpec]:
             raise VisceralError.plan_invalid(
                 f"invalid task spec: {_format_validation_error(exc)}"
             ) from exc
+    meta_extra: dict[str, object] | None = None
+    from_handoff = getattr(args, "from_handoff", None)
+    if from_handoff is not None:
+        from visceral.handoff import load_handoff, load_handoff_provenance
+
+        handoff_path = Path(from_handoff)
+        handoff_tasks = load_handoff(handoff_path, root)
+        tasks.extend(handoff_tasks)
+        provenance = load_handoff_provenance(handoff_path, root)
+        meta_extra = {"handoff": provenance.model_dump(mode="json")}
     if not tasks:
         raise VisceralError.plan_invalid(
-            "no tasks given: pass --task '<json>' or --tasks-file <path>"
+            "no tasks given: pass --task '<json>', --tasks-file <path>,"
+            " or --from-handoff <path>"
         )
-    return tasks
+    return tasks, meta_extra
 
 
 # --- command implementations (heavy imports live INSIDE these) ------------------------
@@ -354,15 +378,17 @@ def _cmd_recon(args: argparse.Namespace) -> int:
 def _cmd_plan(args: argparse.Namespace) -> int:
     from visceral.orchestrator import plan
 
-    tasks = _parse_tasks(args)
+    root = _resolve_root(args.root)
+    tasks, meta_extra = _parse_tasks(args, root)
     result = plan(
-        _resolve_root(args.root),
+        root,
         run_id=args.run_id,
         tasks=tasks,
         estimated_files=args.estimated_files,
         cross_module=args.cross_module,
         ambiguity_level=args.ambiguity_level,
         risk_level=args.risk_level,
+        meta_extra=meta_extra,
     )
     if args.json:
         _emit_json(result)

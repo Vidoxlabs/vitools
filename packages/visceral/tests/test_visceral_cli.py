@@ -405,6 +405,169 @@ def test_visceral_root_env_override_honored_by_cli(
     assert payload["root"] == str(root.resolve())
 
 
+# --- plan --from-handoff -------------------------------------------------------------------
+
+
+def _write_crucible_handoff(root: Path, *, session_id: str = "sess-abc123") -> Path:
+    """Write a valid crucible handoff.json into the root; return its path."""
+    manifest = {
+        "schema_version": "1.0",
+        "tool": "crucible",
+        "session_id": session_id,
+        "objective": "Build the feature",
+        "generated_at": "2026-01-01T12:00:00.000000+00:00",
+        "visceral_plan": {
+            "target": "visceral",
+            "instruction": "Execute each task spec with a visceral swarm.",
+            "tasks": [
+                {
+                    "task_id": "task-a",
+                    "objective": "Implement feature A",
+                    "file_patterns": ["src/**"],
+                    "acceptance_criteria": ["A works"],
+                },
+            ],
+        },
+    }
+    path = root / "handoff.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    return path
+
+
+def test_plan_from_handoff_creates_plan(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """plan --from-handoff loads tasks from a crucible handoff.json."""
+    root = _repo(tmp_path)
+    handoff_path = _write_crucible_handoff(root)
+    code = main(
+        [
+            "plan",
+            "--run-id",
+            "run-h",
+            "--from-handoff",
+            str(handoff_path),
+            "--root",
+            str(root),
+            "--json",
+        ]
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["run_id"] == "run-h"
+    assert len(payload["tasks"]) == 1
+    assert payload["tasks"][0]["task_id"] == "task-a"
+    assert payload["tasks"][0]["title"] == "Implement feature A"
+    assert payload["tasks"][0]["patterns"] == ["src/**"]
+    assert payload["tasks"][0]["acceptance"] == ["A works"]
+
+
+def test_plan_from_handoff_records_provenance(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """plan --from-handoff records handoff provenance in runs.meta_json."""
+    root = _repo(tmp_path)
+    handoff_path = _write_crucible_handoff(root, session_id="sess-xyz789")
+    capsys.readouterr()
+    code = main(
+        [
+            "plan",
+            "--run-id",
+            "run-h",
+            "--from-handoff",
+            str(handoff_path),
+            "--root",
+            str(root),
+            "--json",
+        ]
+    )
+    assert code == 0
+    capsys.readouterr()
+    conn = db.connect(root)
+    try:
+        row = conn.execute(
+            "SELECT meta_json FROM runs WHERE run_id = 'run-h'"
+        ).fetchone()
+        assert row is not None
+        meta = json.loads(row["meta_json"])
+        assert "handoff" in meta
+        assert meta["handoff"]["tool"] == "crucible"
+        assert meta["handoff"]["session_id"] == "sess-xyz789"
+        assert "source_path" in meta["handoff"]
+    finally:
+        conn.close()
+
+
+def test_plan_from_handoff_composable_with_task(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """plan --from-handoff composes with --task (both task sources merge)."""
+    root = _repo(tmp_path)
+    handoff_path = _write_crucible_handoff(root)
+    code = main(
+        [
+            "plan",
+            "--run-id",
+            "run-h",
+            "--from-handoff",
+            str(handoff_path),
+            "--task",
+            _task_json("task-b"),
+            "--root",
+            str(root),
+            "--json",
+        ]
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    task_ids = {t["task_id"] for t in payload["tasks"]}
+    assert task_ids == {"task-a", "task-b"}
+
+
+def test_plan_from_handoff_invalid_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """plan --from-handoff with an invalid handoff -> exit 2, clean error."""
+    root = _repo(tmp_path)
+    bad_path = root / "bad-handoff.json"
+    bad_path.write_text('{"schema_version": "99.0"}', encoding="utf-8")
+    code = main(
+        [
+            "plan",
+            "--run-id",
+            "run-h",
+            "--from-handoff",
+            str(bad_path),
+            "--root",
+            str(root),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "VISCERAL_INVALID_HANDOFF" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_plan_from_handoff_missing_file_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """plan --from-handoff with a missing file -> exit 2, clean error."""
+    root = _repo(tmp_path)
+    code = main(
+        [
+            "plan",
+            "--run-id",
+            "run-h",
+            "--from-handoff",
+            str(root / "nonexistent.json"),
+            "--root",
+            str(root),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "VISCERAL_INVALID_HANDOFF" in captured.err
+    assert "Traceback" not in captured.err
+
+
 # --- resolve-critique --------------------------------------------------------------------
 
 

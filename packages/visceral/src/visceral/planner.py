@@ -497,6 +497,7 @@ def _insert_run(
     root: Path,
     *,
     existing_run_ok: bool,
+    meta_extra: dict[str, object] | None = None,
 ) -> None:
     """Insert the runs row (status "planning") with triage metadata.
 
@@ -514,11 +515,16 @@ def _insert_run(
     leases (blocking new claims until TTL) and let ``learn`` reuse stale
     verification verdicts for re-created task_ids. ``events`` (the audit
     log) is deliberately preserved.
+
+    R4-M2: ``meta_extra`` merges additional keys (e.g. crucible handoff
+    provenance) into ``runs.meta_json``.
     """
-    meta = {
+    meta: dict[str, object] = {
         "triage": spec.triage.model_dump(mode="json"),
         "plan_file": _plan_file_relative(spec.run_id),
     }
+    if meta_extra:
+        meta.update(meta_extra)
     existing = conn.execute("SELECT run_id FROM runs WHERE run_id = ?", (spec.run_id,)).fetchone()
     if existing is not None:
         if not existing_run_ok:
@@ -631,6 +637,7 @@ def create_plan(
     critic: CriticFn | None = None,
     now: datetime | None = None,
     existing_run_ok: bool = False,
+    meta_extra: dict[str, object] | None = None,
 ) -> PlanResult:
     """Validate, plan, persist, and render a run; return the loaded plan.
 
@@ -642,6 +649,9 @@ def create_plan(
     atomically. Raises ``VISCERAL_PLAN_INVALID`` on any invalid input,
     including a duplicate ``run_id`` (unless ``existing_run_ok=True``, the
     WO-V1b re-plan path used by :mod:`visceral.orchestrator`).
+
+    R4-M2: ``meta_extra`` merges additional keys (e.g. crucible handoff
+    provenance) into ``runs.meta_json``.
     """
     now_iso = _now_iso(now)
     _validate_slug(spec.run_id, "run_id")
@@ -668,7 +678,9 @@ def create_plan(
     conn = db.connect(root)
     try:
         with db.write_transaction(conn):
-            _insert_run(conn, spec, now_iso, root, existing_run_ok=existing_run_ok)
+            _insert_run(
+                conn, spec, now_iso, root, existing_run_ok=existing_run_ok, meta_extra=meta_extra
+            )
             _insert_tasks(conn, spec, planned, now_iso)
             _insert_critiques(conn, spec.run_id, critiques, now_iso)
             _insert_event(

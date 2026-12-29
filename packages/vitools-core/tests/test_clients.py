@@ -12,7 +12,6 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import pytest
-from conftest import make_base, make_bundle, make_skill, make_tool, write_file
 from vitools_core.cli import main
 from vitools_core.clients import (
     RESULT_FAIL,
@@ -30,6 +29,8 @@ from vitools_core.clients import (
     strip_ansi,
 )
 from vitools_core.errors import CommandError
+
+from conftest import make_base, make_bundle, make_skill, make_tool, write_file
 
 CLIENTS_TOML = """schema_version = "1.0"
 

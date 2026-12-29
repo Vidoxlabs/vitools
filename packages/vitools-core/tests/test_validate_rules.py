@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 import vitools_core.validator as validator_module
+from vitools_core.validator import ValidationReport, _is_allowlisted, run_validation
+
 from conftest import (
     DEMO_SKILL_CLAIM,
     EXTRAS_TOML,
@@ -22,7 +24,6 @@ from conftest import (
     tool_toml,
     write_file,
 )
-from vitools_core.validator import ValidationReport, _is_allowlisted, run_validation
 
 
 def _rules(report: ValidationReport) -> list[str]:

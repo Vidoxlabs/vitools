@@ -16,6 +16,10 @@ import re
 from pathlib import Path, PurePosixPath
 
 import pytest
+from vitools_core.cli import main
+from vitools_core.errors import CommandError
+from vitools_core.generator import standalone_configs
+
 from conftest import (
     EXTRAS_TOML,
     make_bundle,
@@ -24,9 +28,6 @@ from conftest import (
     make_valid_repo,
     write_file,
 )
-from vitools_core.cli import main
-from vitools_core.errors import CommandError
-from vitools_core.generator import standalone_configs
 
 #: The direct-reference source string the fixture tool must produce.
 DEMO_EXTRA_SOURCE = (

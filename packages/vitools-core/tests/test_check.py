@@ -13,7 +13,6 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import make_base, make_skill, write_file
 from vitools_core.check import (
     CheckReport,
     GateResult,
@@ -23,6 +22,8 @@ from vitools_core.check import (
 )
 from vitools_core.cli import main
 from vitools_core.generator import sync
+
+from conftest import make_base, make_skill, write_file
 
 LICENSE_TEXT = "MIT License\n\nCopyright (c) 2026 ViTools Tests\n"
 

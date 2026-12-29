@@ -12,7 +12,6 @@ from __future__ import annotations
 from pathlib import Path, PurePosixPath
 
 import pytest
-from conftest import make_base, make_bundle, make_skill, make_tool, tool_toml
 from vitools_core.adapters.common import marketplace_repo_slug
 from vitools_core.generator import GenerationError, compute_all_files
 from vitools_core.manifest import load_catalog
@@ -24,6 +23,8 @@ from vitools_core.png import (
     parse_brand_color,
     png_dimensions,
 )
+
+from conftest import make_base, make_bundle, make_skill, make_tool, tool_toml
 
 ICON_REL = PurePosixPath(".claude-plugin", "icon.png")
 

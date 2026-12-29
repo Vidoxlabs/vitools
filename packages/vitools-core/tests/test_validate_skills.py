@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from vitools_core.validator import ValidationReport, run_validation
+
 from conftest import (
     make_base,
     make_bundle,
@@ -14,7 +16,6 @@ from conftest import (
     skill_markdown,
     write_file,
 )
-from vitools_core.validator import ValidationReport, run_validation
 
 
 def _rules(report: ValidationReport) -> list[str]:

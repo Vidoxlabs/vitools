@@ -6,6 +6,15 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from vitools_core.manifest import (
+    ManifestError,
+    discover_skills,
+    load_bundle_manifest,
+    load_catalog,
+    load_tool_manifest,
+    load_units,
+)
+
 from conftest import (
     EXTRAS_TOML,
     bundle_toml,
@@ -17,14 +26,6 @@ from conftest import (
     skill_markdown,
     tool_toml,
     write_file,
-)
-from vitools_core.manifest import (
-    ManifestError,
-    discover_skills,
-    load_bundle_manifest,
-    load_catalog,
-    load_tool_manifest,
-    load_units,
 )
 
 

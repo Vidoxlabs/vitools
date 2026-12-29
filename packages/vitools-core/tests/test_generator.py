@@ -13,18 +13,6 @@ import tomllib
 from pathlib import Path, PurePosixPath
 
 import pytest
-from conftest import (
-    collect_golden_files,
-    make_base,
-    make_bundle,
-    make_golden_repo,
-    make_skill,
-    make_tool,
-    make_valid_repo,
-    skill_markdown,
-    tool_toml,
-    write_file,
-)
 from vitools_core.adapters import ADAPTERS
 from vitools_core.adapters.cursor import deeplink_config_json
 from vitools_core.cli import main as cli_main
@@ -37,6 +25,19 @@ from vitools_core.generator import (
 )
 from vitools_core.manifest import load_catalog, load_units
 from vitools_core.png import brand_tile_png_bytes, parse_brand_color
+
+from conftest import (
+    collect_golden_files,
+    make_base,
+    make_bundle,
+    make_golden_repo,
+    make_skill,
+    make_tool,
+    make_valid_repo,
+    skill_markdown,
+    tool_toml,
+    write_file,
+)
 
 GOLDEN_ROOT = Path(__file__).parent / "fixtures" / "golden"
 

@@ -33,6 +33,10 @@ ERROR_EXIT_CODES: dict[str, int] = {
     # failed (auth, HTTP 403/429/5xx, network). Exit-7 present-but-failed
     # class, like YT_ASR_FAILED.
     "YT_SHEETS_SYNC_FAILED": 7,
+    # Round-4 M1: the transcript failed the quality gate (repetition loops,
+    # coverage dropouts, ultra-low lexical density) and --allow-low-quality
+    # was not passed. Exit-7 present-but-failed class, like YT_ASR_FAILED.
+    "YT_TRANSCRIPT_QUALITY_FAILED": 7,
 }
 
 #: The exact uvx install command for the [asr] speech extra (round-2 M2).
@@ -109,6 +113,13 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
         "service-account email, that the network can reach Google APIs, and "
         "that the API quota is not exhausted (HTTP 429), then re-run the same "
         "command."
+    ),
+    "YT_TRANSCRIPT_QUALITY_FAILED": (
+        "The transcript failed the quality gate (repetition loops, coverage "
+        "dropouts, or ultra-low lexical density), so no note was written. "
+        "Re-extract with a different tier or model, or pass --allow-low-quality "
+        "to write the note anyway (the quality status is recorded in the note "
+        "frontmatter and the .timeline.json sidecar)."
     ),
 }
 
@@ -188,3 +199,7 @@ class YtMdError(Exception):
     @classmethod
     def sheets_sync_failed(cls, message: str) -> YtMdError:
         return cls.of("YT_SHEETS_SYNC_FAILED", message)
+
+    @classmethod
+    def transcript_quality_failed(cls, message: str) -> YtMdError:
+        return cls.of("YT_TRANSCRIPT_QUALITY_FAILED", message)

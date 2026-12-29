@@ -22,7 +22,9 @@ from ytmd_testkit import REPO_ROOT
 #: and unreadable batch state files, and the round-3 M5 sheets codes:
 #: YT_SHEETS_CONFIG_INVALID (exit 2, usage class), YT_SHEETS_NOT_INSTALLED
 #: (exit 6, missing-prerequisite class), YT_SHEETS_SYNC_FAILED (exit 7,
-#: present-but-failed class, like YT_ASR_FAILED).
+#: present-but-failed class, like YT_ASR_FAILED), and the round-4 M1
+#: YT_TRANSCRIPT_QUALITY_FAILED (exit 7, present-but-failed class, like
+#: YT_ASR_FAILED) for transcripts that fail the quality gate.
 EXPECTED_EXIT_CODES = {
     "YT_INVALID_URL": 2,
     "YT_OUTPUT_PATH_UNSAFE": 2,
@@ -37,6 +39,7 @@ EXPECTED_EXIT_CODES = {
     "YT_SHEETS_NOT_INSTALLED": 6,
     "YT_ASR_FAILED": 7,
     "YT_SHEETS_SYNC_FAILED": 7,
+    "YT_TRANSCRIPT_QUALITY_FAILED": 7,
 }
 
 
@@ -72,6 +75,18 @@ def test_convenience_constructors() -> None:
     assert YtMdError.sheets_not_installed("m").exit_code == 6
     assert YtMdError.asr_failed("m").exit_code == 7
     assert YtMdError.sheets_sync_failed("m").exit_code == 7
+    assert YtMdError.transcript_quality_failed("m").exit_code == 7
+
+
+def test_error_code_and_remediation_key_sets_stay_identical() -> None:
+    """Every exit-code entry needs a remediation and vice versa (taxonomy invariant)."""
+    assert set(ERROR_EXIT_CODES) == set(DEFAULT_REMEDIATIONS)
+
+
+def test_transcript_quality_failed_remediation_mentions_allow_low_quality() -> None:
+    """Round-4 M1: the remediation names the explicit override flag."""
+    remediation = DEFAULT_REMEDIATIONS["YT_TRANSCRIPT_QUALITY_FAILED"]
+    assert "--allow-low-quality" in remediation
 
 
 def test_str_includes_code() -> None:

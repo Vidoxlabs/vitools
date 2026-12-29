@@ -3,36 +3,14 @@
 Every helper writes into an explicit root (pytest ``tmp_path``), so tests never
 touch the real repository. ``make_valid_repo`` builds a tree that passes every
 M1 validation rule; tests then mutate exactly one thing.
-
-R4-M0: an autouse fixture also scrubs ambient harness/operator env vars so
-offline tests are deterministic regardless of the shell they run in.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 from vitools_core.manifest import SCHEMA_NAMES, bundled_schema_bytes
 from vitools_core.png import brand_tile_png_bytes, parse_brand_color
-
-# Harness detection markers shared across all packages.
-_HARNESS_ENV_VARS: tuple[str, ...] = (
-    "CLAUDECODE",
-    "CODEX_HOME",
-    "CURSOR_AGENT",
-    "VIBE_HOME",
-    "ANTIGRAVITY_AGENT",
-    "OPENCODE",
-)
-
-
-@pytest.fixture(autouse=True)
-def _scrub_ambient_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Remove ambient harness markers so tests are hermetic."""
-    for var in _HARNESS_ENV_VARS:
-        monkeypatch.delenv(var, raising=False)
-
 
 CATALOG_TOML = """schema_version = "1.0"
 

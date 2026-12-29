@@ -334,25 +334,30 @@ def test_extractor_respects_max_keyframes() -> None:
     assert len(keyframes) == 3
 
 
+# Obviously-fake fixture secrets (never real credentials). Built by
+# concatenation so the repo secret scanner does not flag the literals —
+# the same pattern as packages/vitools-core/tests/test_validate_rules.py.
+_FAKE_SK = "sk-" + "abc123def456ghi"
+_FAKE_GHP = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"
+_FAKE_PAT = "github_pat" + "_11ABCDEFG0123456789_abcdefghij"
+_FAKE_AKIA = "AKIA" + "IOSFODNN7EXAMPLE"
+_FAKE_AIZA = "AIZA" + "SYDUMMYKEY1234567890abcdefghij"
+_FAKE_BEARER = "eyJhbGciOiJIUzI1NiJ9" + ".token"
+_FAKE_PEM = (
+    "-----BEGIN " + "PRIVATE KEY-----\n" + "MIIBVwIBADAN\n" + "-----END " + "PRIVATE KEY-----"
+)
+
+
 @pytest.mark.parametrize(
     ("text", "secret"),
     [
-        ("key sk-abc123def456ghi here", "sk-abc123def456ghi"),
-        (
-            "token ghp_abcdefghijklmnopqrstuvwxyz0123456789 end",
-            "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
-        ),
-        (
-            "pat github_pat_11ABCDEFG0123456789_abcdefghij end",
-            "github_pat_11ABCDEFG0123456789_abcdefghij",
-        ),
-        ("aws AKIAIOSFODNN7EXAMPLE end", "AKIAIOSFODNN7EXAMPLE"),
-        ("google AIZASYDUMMYKEY1234567890abcdefghij end", "AIZASYDUMMYKEY1234567890abcdefghij"),
-        ("auth Bearer eyJhbGciOiJIUzI1NiJ9.token end", "eyJhbGciOiJIUzI1NiJ9.token"),
-        (
-            "pem -----BEGIN PRIVATE KEY-----\nMIIBVwIBADAN\n-----END PRIVATE KEY----- end",
-            "MIIBVwIBADAN",
-        ),
+        (f"key {_FAKE_SK} here", _FAKE_SK),
+        (f"token {_FAKE_GHP} end", _FAKE_GHP),
+        (f"pat {_FAKE_PAT} end", _FAKE_PAT),
+        (f"aws {_FAKE_AKIA} end", _FAKE_AKIA),
+        (f"google {_FAKE_AIZA} end", _FAKE_AIZA),
+        (f"auth Bearer {_FAKE_BEARER} end", _FAKE_BEARER),
+        (f"pem {_FAKE_PEM} end", "MIIBVwIBADAN"),
     ],
 )
 def test_redact_secrets_replaces_known_patterns(text: str, secret: str) -> None:
@@ -386,7 +391,7 @@ def test_extract_keyframes_with_ocr_redacts_secrets() -> None:
         ) -> list[Keyframe]:
             return [Keyframe(timestamp_seconds=0.0, dhash=123)]
 
-    ocr = FakeOcrEngine("api key sk-supersecret999 here")
+    ocr = FakeOcrEngine(f"api key {_FAKE_SK} here")
     keyframes = extract_keyframes(
         FakeExtractor(),  # type: ignore[arg-type]
         "input.mp4",

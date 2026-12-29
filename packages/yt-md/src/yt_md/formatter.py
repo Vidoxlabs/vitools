@@ -289,8 +289,19 @@ def write_note(
     segments: list[Segment],
     creator_chapters: list[Chapter],
     extracted_at_utc: str,
+    quality_status: str | None = None,
+    quality_warnings: list[str] | None = None,
 ) -> NoteWriteResult:
-    """Write one note file atomically and return its index data."""
+    """Write one note file atomically and return its index data.
+
+    ``quality_status`` / ``quality_warnings`` (round-4 M1) are OPT-IN: when
+    None (the default) no quality keys are emitted, so notes written before
+    the fields existed keep their exact frontmatter shape. When provided,
+    they are emitted as optional frontmatter properties declared in
+    schemas/yt-md-note.schema.json.
+    """
+    if quality_status is not None and quality_status not in ("pass", "warning", "fail"):
+        raise ValueError(f"quality_status must be one of pass/warning/fail, got {quality_status!r}")
     safe_title = clean_heading(title)
     safe_channel = clean_heading(channel)
     safe_source_url = clean_field(source_url)
@@ -333,6 +344,13 @@ def write_note(
         "content_trust": CONTENT_TRUST,
         "sha256": sha256,
     }
+    if quality_status is not None:
+        frontmatter["quality_status"] = quality_status
+    if quality_warnings is not None:
+        # Single-line each message so the YAML round-trip stays line-based.
+        frontmatter["quality_warnings"] = [
+            _single_line(str(warning)) for warning in quality_warnings
+        ]
     # Round-trip safety: force EVERY frontmatter string onto a single line
     # (whitespace collapsed) so yaml.safe_dump always emits a single-line scalar
     # that split_note re-parses byte-identically. A value with an embedded

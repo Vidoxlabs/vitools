@@ -33,6 +33,7 @@ text is untrusted: messages truncate quoted transcript phrases.
 
 from __future__ import annotations
 
+import itertools
 import re
 from dataclasses import dataclass
 from typing import Literal
@@ -128,7 +129,7 @@ def _repetition_findings(
                 (
                     severity,
                     f"repetition loop: a {n}-word phrase repeats {repeats} times "
-                    f"back-to-back (\"{_quote(tokens[start : start + n])}\")",
+                    f'back-to-back ("{_quote(tokens[start : start + n])}")',
                 )
             )
             break  # one clause-(i) message is enough evidence
@@ -141,9 +142,7 @@ def _repetition_findings(
     for window_start in window_starts:
         window_end = window_start + _WINDOW_SECONDS
         window_indices = [
-            index
-            for index, time in enumerate(token_times)
-            if window_start <= time < window_end
+            index for index, time in enumerate(token_times) if window_start <= time < window_end
         ]
         if not window_indices:
             continue
@@ -169,7 +168,7 @@ def _coverage_findings(
     ordered = sorted(segments, key=lambda segment: (segment.start, segment.end))
 
     max_gap = 0.0
-    for previous, current in zip(ordered, ordered[1:]):
+    for previous, current in itertools.pairwise(ordered):
         max_gap = max(max_gap, current.start - previous.end)
     if max_gap > _MAX_INTERNAL_GAP_SECONDS:
         findings.append(

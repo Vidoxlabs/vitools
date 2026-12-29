@@ -221,7 +221,7 @@ Real output (exit `0`):
 crucible doctor
 ```
 
-Real output (exit `0`; `session_root` path truncated for privacy, one em-dash in the warning normalized to a semicolon):
+Real output (exit `0`; `session_root` path truncated for privacy):
 
 ```json
 {
@@ -265,7 +265,7 @@ Real output (exit `0`; `session_root` path truncated for privacy, one em-dash in
 
 ## When something goes wrong
 
-Every domain error maps deterministically to a CLI exit code and an MCP `ToolError` containing the code. Real capture (exit `2`, one em-dash in the remediation normalized to a semicolon):
+Every domain error maps deterministically to a CLI exit code and an MCP `ToolError` containing the code. Real capture (exit `2`):
 
 ```text
 error [CRUCIBLE_SESSION_INVALID] unknown session id 'nonexistent'; run crucible state init first

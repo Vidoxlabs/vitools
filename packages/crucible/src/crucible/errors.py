@@ -8,7 +8,7 @@ Exit codes: 0 success, 1 unexpected internal error, 2 usage-class input
 errors (unsafe paths, invalid session/claim/trial/eval input, duplicate
 queries, bad URLs/seeds/notes), 3 domain blocked state (a capability absent
 from the build or provider client, a retrieval blocked by external conditions
-— an upstream provider failure or an exhausted fetch waterfall — or a
+(an upstream provider failure or an exhausted fetch waterfall) or a
 sandbox timeout / failed clean-room reproduction), 4 conflict (a claim or
 aspect contest that fails closed), 5 doctor failures (one or more offline
 environment checks failed), 6 missing optional prerequisite (the ``vectors``
@@ -16,7 +16,7 @@ or ``sandbox`` extra is not installed, or a requested provider's
 credential is absent from the environment).
 
 The taxonomy is extensible: add a code to :data:`ERROR_EXIT_CODES` and
-:data:`DEFAULT_REMEDIATIONS` (both key sets must stay equal — a test
+:data:`DEFAULT_REMEDIATIONS` (both key sets must stay equal; a test
 enforces this) plus a convenience constructor on :class:`CrucibleError`.
 """
 
@@ -77,12 +77,12 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
         "Use a relative POSIX-style path inside the session root without '..' "
         "segments, absolute escapes, symlink escapes, or VCS/harness config "
         "folders (.git, .claude, .codex, .cursor, .agents, .vibe, .opencode, "
-        ".ssh — matched after NFKC + casefold folding)."
+        ".ssh; matched after NFKC + casefold folding)."
     ),
     "CRUCIBLE_SESSION_INVALID": (
         "Pass an existing session id (a short slug); create the session first "
         "with crucible state init --session-id ID (MCP: crucible_session, "
-        "action init) — every other command requires an existing session and "
+        "action init); every other command requires an existing session and "
         "creates nothing for an unknown id. CRUCIBLE_ROOT selects the session "
         "root; otherwise the nearest .git entry at or above the working "
         "directory resolves it."

@@ -1,6 +1,6 @@
 """Offline, NON-MUTATING environment doctor for Crucible (M1).
 
-``run_doctor()`` PRODUCES a report; it never raises for a failed check —
+``run_doctor()`` PRODUCES a report; it never raises for a failed check;
 the report carries per-check ``ok`` flags and the CLI maps an unhealthy
 report to ``CRUCIBLE_DOCTOR_FAILED`` (exit 5). All checks are OFFLINE: no
 network, no subprocess (git is probed with ``shutil.which``), and heavy
@@ -9,27 +9,27 @@ imports are probed with ``importlib.util.find_spec``.
 NON-MUTATION contract (the visceral session lesson): the doctor NEVER
 creates ``.crucible/`` (or any other file) in the probed root. The
 ``state_dir_writable`` check probes an EXISTING state dir with a temp file
-it immediately deletes, and otherwise only tests ``os.access(root, W_OK)``
-— first-use creation belongs to the explicit init action
+it immediately deletes, and otherwise only tests ``os.access(root, W_OK)``;
+first-use creation belongs to the explicit init action
 (``crucible state init`` / ``crucible_session`` init), never to a read-only
 command.
 
-Checks (fixed names, in report order — pinned by ``CHECK_NAMES``):
+Checks (fixed names, in report order, pinned by ``CHECK_NAMES``):
 
-1. ``python_version``     — ``sys.version_info >= (3, 12)``.
-2. ``sqlite3_wal``        — open a tmp db (system temp), set WAL, read back.
-3. ``session_root``       — explicit root must be an existing directory;
+1. ``python_version``     : ``sys.version_info >= (3, 12)``.
+2. ``sqlite3_wal``        : open a tmp db (system temp), set WAL, read back.
+3. ``session_root``       : explicit root must be an existing directory;
    otherwise :func:`crucible.paths.resolve_session_root` must succeed from
    ``start`` (default cwd) under ``env`` (default: the process environment,
    so ``CRUCIBLE_ROOT`` is honored).
-4. ``state_dir_writable`` — non-mutating writability probe (see above);
+4. ``state_dir_writable`` : non-mutating writability probe (see above);
    reported as not-run when no root resolved.
-5. ``mcp_importable``     — ``importlib.util.find_spec("mcp")``.
-6. ``pydantic_importable``— ``importlib.util.find_spec("pydantic")``.
-7. ``yaml_importable``    — ``importlib.util.find_spec("yaml")``.
-8. ``httpx_importable``   — ``importlib.util.find_spec("httpx")``.
-9. ``git_available``      — ``shutil.which("git")``.
-10. ``provider_credentials`` (M2) — BOOLEAN presence (yes/no) of each
+5. ``mcp_importable``     : ``importlib.util.find_spec("mcp")``.
+6. ``pydantic_importable``: ``importlib.util.find_spec("pydantic")``.
+7. ``yaml_importable``    : ``importlib.util.find_spec("yaml")``.
+8. ``httpx_importable``   : ``importlib.util.find_spec("httpx")``.
+9. ``git_available``      : ``shutil.which("git")``.
+10. ``provider_credentials`` (M2): BOOLEAN presence (yes/no) of each
    retrieval provider credential (parallel/exa/brave/searxng/jina/
    firecrawl/semantic_scholar/openalex). Values are NEVER read into the
    report; absence is not a failure (providers are optional) but raises a
@@ -164,7 +164,7 @@ def _check_state_dir(root: Path) -> CheckResult:
 
     An EXISTING ``.crucible`` is probed with a temp file that is immediately
     deleted; otherwise only ``os.access(root, W_OK)`` is tested. The doctor
-    never creates ``.crucible/`` — first-use creation belongs to the
+    never creates ``.crucible/``; first-use creation belongs to the
     explicit init action (``crucible state init`` / ``crucible_session`` init).
     """
     directory = db.state_dir(root)
@@ -207,7 +207,7 @@ def _check_providers(env: Mapping[str, str]) -> CheckResult:
     """BOOLEAN presence of each provider credential; values are NEVER read.
 
     Always ok (providers are optional; absence is reported, not failed).
-    The detail carries only ``name=yes|no`` tokens — no credential value,
+    The detail carries only ``name=yes|no`` tokens; no credential value,
     no URL value, ever.
     """
     detail = " ".join(
@@ -297,7 +297,7 @@ def run_doctor(
             "no retrieval provider credential configured; crucible_search / "
             "crucible_fetch / crucible_enrich will raise "
             "CRUCIBLE_PROVIDER_NOT_CONFIGURED until one is set (boolean "
-            "presence only — values are never displayed)"
+            "presence only; values are never displayed)"
         )
 
     return DoctorReport(

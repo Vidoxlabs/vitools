@@ -857,12 +857,12 @@ def crucible_enrich(
 @server.tool(
     name="crucible_corpus",
     description=(
-        "Query the local A-RAG corpus (M3): action='index' chunks a source's "
+        "Query the local A-RAG corpus: action='index' chunks a source's "
         "fetched markdown into ~1,000-token parents; action='keyword_search' "
         "runs FTS5 BM25 with exact symbol semantics (foo_bar() matches "
         "exactly); action='semantic_search' scores sentence clues grouped by "
         "parent chunk (backend='tfidf' deterministic default, or 'lancedb' "
-        "with the [vectors] extra — without it, fails fast with "
+        "with the [vectors] extra; without it, fails fast with "
         "CRUCIBLE_VECTORS_NOT_INSTALLED exit 6); action='chunk_read' returns "
         "a chunk plus same-source neighbors, records the read in the "
         "per-agent Context Tracker (re-reads return already_read=true and "
@@ -1153,12 +1153,12 @@ def crucible_claim(
 @server.tool(
     name="crucible_trial",
     description=(
-        "Run a sandboxed technique trial (M4): operation='exec-script' fans an "
+        "Run a sandboxed technique trial: operation='exec-script' fans an "
         "UNTRUSTED script over an items file (JSON/JSONL, 1-100 items) one "
         "sandboxed python -I run per item with per-item timeouts and "
         "runner-authored statuses; operation='replicate' drives the PaperCoder "
         "3-stage state machine (stage='plan' with plan_json, stage='spec' with "
-        "specs_json, stage='reproduce' with materials_json + reproduce_script — "
+        "specs_json, stage='reproduce' with materials_json + reproduce_script, "
         "executed in a FRESH clean-room local sandbox with only the declared "
         "files, failures classified author_ambiguity_or_missing_data vs "
         "extraction_or_build_error); operation='bfts' drives the 4-stage "
@@ -1171,7 +1171,7 @@ def crucible_claim(
         "JSON (no LLM inside the tool); stage transitions are validated (no "
         "skipping) and recorded. backend='e2b'/'modal' requires the [sandbox] "
         "extra (fails fast with CRUCIBLE_SANDBOX_NOT_INSTALLED exit 6 before "
-        "any network); the replicate clean room is always local in M4. Outputs "
+        "any network); the replicate clean room is always local. Outputs "
         "are run ids + artifact disk pointers + structured summaries; trial "
         "stdout/stderr previews are untrusted-content-wrapped."
     ),
@@ -1205,7 +1205,7 @@ def crucible_trial(
         str, Field(description="Session-relative items file, JSON array or JSONL (exec-script).")
     ] = "",
     script_path: Annotated[
-        str, Field(description="Session-relative script path — UNTRUSTED input (exec-script).")
+        str, Field(description="Session-relative script path: UNTRUSTED input (exec-script).")
     ] = "",
     timeout_seconds: Annotated[
         float, Field(gt=0, le=600, description="Per-item / reproduce wall-clock timeout.")

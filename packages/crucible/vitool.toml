@@ -65,6 +65,11 @@ secrets_optional = ["OTEL_EXPORTER_OTLP_HEADERS"]
 [runtime.extras.otel.permissions]
 network_outbound = true
 
+[runtime.system_dependencies]
+optional_binaries = [
+  { name = "rg", purpose = "Fast repo file matching for crucible enrich --mode ingest-repo directory ingestion (pure-Python fallback when absent)", check_cmd = ["rg", "--version"] }
+]
+
 [entrypoints.cli]
 binary = "crucible"
 module = "crucible.cli:main"

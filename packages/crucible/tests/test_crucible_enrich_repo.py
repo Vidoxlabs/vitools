@@ -534,3 +534,43 @@ def test_mcp_enrich_ingest_repo_path_traversal_rejected(tmp_path: Path) -> None:
     finally:
         if client.process.poll() is None:
             client.process.kill()
+
+
+# --- Doctor rg probe + vitool.toml ---
+
+
+def test_doctor_warns_when_rg_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Doctor emits a warning (not a check failure) when rg is not on PATH."""
+    from crucible.doctor import run_doctor
+
+    monkeypatch.setattr("shutil.which", lambda name: None if name == "rg" else "/usr/bin/git")
+    report = run_doctor(root=tmp_path, env={})
+    rg_warnings = [w for w in report.warnings if "rg" in w.lower() or "ripgrep" in w.lower()]
+    assert rg_warnings, "expected an rg-related warning when rg is absent"
+    # rg absence is a warning, not a check failure.
+    assert all(check.name != "rg_available" for check in report.checks)
+
+
+def test_doctor_no_rg_warning_when_present(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No rg warning when rg is on PATH."""
+    from crucible.doctor import run_doctor
+
+    monkeypatch.setattr(
+        "shutil.which", lambda name: f"/usr/bin/{name}" if name in ("git", "rg") else None
+    )
+    report = run_doctor(root=tmp_path, env={})
+    rg_warnings = [w for w in report.warnings if "rg" in w.lower() or "ripgrep" in w.lower()]
+    assert not rg_warnings
+
+
+def test_vitool_toml_declares_rg_optional_binary() -> None:
+    """vitool.toml declares rg under [runtime.system_dependencies]."""
+    import tomllib
+
+    vitool_path = Path(__file__).parent.parent / "vitool.toml"
+    with vitool_path.open("rb") as handle:
+        data = tomllib.load(handle)
+    sys_deps = data.get("runtime", {}).get("system_dependencies", {})
+    binaries = sys_deps.get("optional_binaries", [])
+    names = [entry["name"] for entry in binaries]
+    assert "rg" in names, f"rg not found in optional_binaries: {names}"

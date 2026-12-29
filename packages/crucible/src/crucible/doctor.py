@@ -292,6 +292,12 @@ def run_doctor(
             warnings.append(f"{check.name} failed: {check.detail}")
     if git_path is None:
         warnings.append("git not found on PATH; session-root discovery will fail")
+    rg_path = shutil.which("rg")
+    if rg_path is None:
+        warnings.append(
+            "rg (ripgrep) not found on PATH; crucible enrich --mode ingest-repo "
+            "directory ingestion will use the slower pure-Python fallback"
+        )
     if not any(environment.get(var, "").strip() for _name, var in PROVIDER_ENV_VARS):
         warnings.append(
             "no retrieval provider credential configured; crucible_search / "

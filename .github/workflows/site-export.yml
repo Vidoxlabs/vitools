@@ -73,10 +73,14 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vitools-site-bundle
+          # files/ is REQUIRED: checksums.json hashes every exported file
+          # under files/**, so downstream checksum verification fails without
+          # them (R2 fix, 2026-12-28; the bundle previously omitted files/).
           path: |
             /tmp/vitools-site-1/index.json
             /tmp/vitools-site-1/guides/
             /tmp/vitools-site-1/visuals/
+            /tmp/vitools-site-1/files/
             /tmp/vitools-site-1/checksums.json
           if-no-files-found: error
 

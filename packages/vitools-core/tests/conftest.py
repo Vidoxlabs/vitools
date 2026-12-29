@@ -13,6 +13,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from vitools_core.manifest import SCHEMA_NAMES, bundled_schema_bytes
+from vitools_core.png import brand_tile_png_bytes, parse_brand_color
 
 # Harness detection markers shared across all packages.
 _HARNESS_ENV_VARS: tuple[str, ...] = (
@@ -31,8 +33,6 @@ def _scrub_ambient_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for var in _HARNESS_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
 
-from vitools_core.manifest import SCHEMA_NAMES, bundled_schema_bytes
-from vitools_core.png import brand_tile_png_bytes, parse_brand_color
 
 CATALOG_TOML = """schema_version = "1.0"
 

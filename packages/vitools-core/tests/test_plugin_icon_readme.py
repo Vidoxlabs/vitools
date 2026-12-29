@@ -189,7 +189,7 @@ def test_readme_install_line_uses_real_catalog_values() -> None:
     files = compute_all_files(repo_root)
     for slug in ("yt-md", "vitools-meta"):
         readme = files[PurePosixPath("plugins", slug, "README.md")].decode("utf-8")
-        assert f"/plugin install {slug} --marketplace Vioxniv/vitools" in readme
+        assert f"/plugin install {slug} --marketplace Vidoxlabs/vitools" in readme
 
 
 # ---------------------------------------------------------------------------
@@ -209,18 +209,18 @@ def _catalog_with_repository(tmp_path: Path, repository: str):
 
 
 def test_marketplace_repo_slug_github_https(tmp_path: Path) -> None:
-    catalog = _catalog_with_repository(tmp_path, "https://github.com/Vioxniv/vitools")
-    assert marketplace_repo_slug(catalog) == "Vioxniv/vitools"
+    catalog = _catalog_with_repository(tmp_path, "https://github.com/Vidoxlabs/vitools")
+    assert marketplace_repo_slug(catalog) == "Vidoxlabs/vitools"
 
 
 def test_marketplace_repo_slug_strips_git_suffix(tmp_path: Path) -> None:
-    catalog = _catalog_with_repository(tmp_path, "https://github.com/Vioxniv/vitools.git")
-    assert marketplace_repo_slug(catalog) == "Vioxniv/vitools"
+    catalog = _catalog_with_repository(tmp_path, "https://github.com/Vidoxlabs/vitools.git")
+    assert marketplace_repo_slug(catalog) == "Vidoxlabs/vitools"
 
 
 def test_marketplace_repo_slug_ssh_form(tmp_path: Path) -> None:
-    catalog = _catalog_with_repository(tmp_path, "git@github.com:Vioxniv/vitools.git")
-    assert marketplace_repo_slug(catalog) == "Vioxniv/vitools"
+    catalog = _catalog_with_repository(tmp_path, "git@github.com:Vidoxlabs/vitools.git")
+    assert marketplace_repo_slug(catalog) == "Vidoxlabs/vitools"
 
 
 def test_marketplace_repo_slug_single_segment_uses_host(tmp_path: Path) -> None:

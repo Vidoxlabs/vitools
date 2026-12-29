@@ -113,7 +113,7 @@ def _make_site_repo(root: Path, *, include_tool_guide: bool = True) -> None:
         'display_name = "ViTools"\n'
         'description = "Demo ViTools marketplace."\n'
         'version = "0.1.0"\n'
-        'repository = "https://github.com/Vioxniv/vitools"\n'
+        'repository = "https://github.com/Vidoxlabs/vitools"\n'
         'enabled_harnesses = ["claude-code", "codex", "opencode", "mistral-vibe"]\n'
         "[owner]\n"
         'name = "Vioxniv"\n'
@@ -155,7 +155,7 @@ def _make_site_repo(root: Path, *, include_tool_guide: bool = True) -> None:
         'package_name = "vitools-demo-tool"\n'
         'package_dir = "packages/demo-tool"\n'
         'launch_strategy = "uvx-git"\n'
-        'git_repo = "https://github.com/Vioxniv/vitools.git"\n'
+        'git_repo = "https://github.com/Vidoxlabs/vitools.git"\n'
         'git_ref = "demo-tool-v0.1.0"\n'
         "[entrypoints.mcp]\n"
         'server_name = "demo-tool"\n'

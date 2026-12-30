@@ -23,7 +23,6 @@ from vitools_core.png import (
     parse_brand_color,
     png_dimensions,
 )
-
 from vt_helpers import make_base, make_bundle, make_skill, make_tool, tool_toml
 
 ICON_REL = PurePosixPath(".claude-plugin", "icon.png")

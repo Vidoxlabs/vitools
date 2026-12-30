@@ -14,7 +14,6 @@ import pytest
 from vitools_core.errors import CommandError
 from vitools_core.manifest import Unit
 from vitools_core.smoke import run_smoke, smoke_cli_command, smoke_mcp_command
-
 from vt_helpers import make_base, make_bundle, make_skill, make_tool, tool_toml
 
 FIXTURES = Path(__file__).parent / "fixtures" / "smoke"

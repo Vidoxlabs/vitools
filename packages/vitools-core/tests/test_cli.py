@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 from vitools_core.cli import main
-
 from vt_helpers import make_base, make_bundle, make_skill, make_tool, make_valid_repo, write_file
 
 

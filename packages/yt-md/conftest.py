@@ -1,8 +1,8 @@
 """Scrub ambient operator env vars so offline yt-md tests are deterministic.
 
-R4-M0 experimental fix (isolated worktree): self-contained package-level
-conftest.py. pytest loads this file for any test under packages/yt-md/
-regardless of rootdir, because it sits between rootdir and the test files.
+R4-M0 package-level env scrubbing: self-contained package-level conftest.py.
+pytest loads this file for any test under packages/yt-md/ regardless of
+rootdir, because it sits between rootdir and the test files.
 No imports from root conftest or shared modules — zero collision risk.
 
 Individual tests opt back in explicitly via monkeypatch.setenv.

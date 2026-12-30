@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 import vitools_core.validator as validator_module
 from vitools_core.validator import ValidationReport, _is_allowlisted, run_validation
-
 from vt_helpers import (
     DEMO_SKILL_CLAIM,
     EXTRAS_TOML,

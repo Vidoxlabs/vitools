@@ -25,7 +25,6 @@ from typing import Any
 
 import pytest
 from vitools_core.smoke import SmokeResult
-
 from vt_helpers import make_base, make_bundle, make_skill, make_tool
 
 REPO_ROOT = Path(__file__).parents[3]

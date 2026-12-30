@@ -194,8 +194,8 @@ def make_asr_result(segments: list[Segment] | None = None) -> AsrResult:
 
 
 # ---------------------------------------------------------------------------
-# Fixture helpers (registered as fixtures inside each test module; see
-# docs/decisions.md for why this package's tests carry no conftest.py)
+# Fixture helpers (registered as fixtures inside each test module; the
+# package-root conftest.py handles env scrubbing only — see docs/decisions.md)
 # ---------------------------------------------------------------------------
 
 

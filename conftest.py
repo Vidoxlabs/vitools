@@ -6,8 +6,10 @@ env var that any ViTools package reads at call time, so offline tests are
 deterministic regardless of the ambient shell. Individual tests opt back in
 explicitly via monkeypatch.setenv.
 
-A single root conftest.py avoids the module-name collision that per-package
-conftest.py files create for 'from conftest import ...' patterns.
+Root conftest.py covers root-CWD and cross-package test runs, while
+per-package conftest.py files provide defense-in-depth for package-CWD
+invocations. Shared vitools-core helpers live in ``vt_helpers.py`` so no
+``conftest`` module-name collision occurs during combined collection.
 """
 
 from __future__ import annotations

@@ -1,12 +1,12 @@
 """Regenerate the committed golden files under ``tests/fixtures/golden/``.
 
 Run from the repository root after changing an adapter or the canonical
-fixture (``conftest.make_golden_repo``)::
+fixture (``vt_helpers.make_golden_repo``)::
 
     uv run python packages/vitools-core/tests/regenerate_golden.py
 
 The golden comparison test (``test_generator.py::test_golden_files``) recomputes
-the same grouping via ``conftest.collect_golden_files`` and compares
+the same grouping via ``vt_helpers.collect_golden_files`` and compares
 byte-for-byte, so this script and the test can never disagree about layout.
 """
 

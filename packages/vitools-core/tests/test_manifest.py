@@ -14,7 +14,6 @@ from vitools_core.manifest import (
     load_tool_manifest,
     load_units,
 )
-
 from vt_helpers import (
     EXTRAS_TOML,
     bundle_toml,

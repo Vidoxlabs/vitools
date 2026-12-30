@@ -1,11 +1,10 @@
 """Shared repo-building helpers for the vitools-core test suite.
 
-Extracted verbatim from the test configuration module's helper block in the
-isolated env-scrub worktree so test modules import helpers from a normally
-named module (``vt_helpers``) instead of the test runner's special
-configuration module. This avoids the module-name collision that occurs
-when several packages each define their own configuration module and are
-collected together from the repository root.
+Extracted verbatim from ``tests/conftest.py``'s helper block so test modules
+import helpers from a normally named module (``vt_helpers``) instead of the
+test runner's special configuration module. This avoids the module-name
+collision that occurs when several packages each define their own
+configuration module and are collected together from the repository root.
 
 No environment access, no test-framework import, no fixtures: pure helper
 functions and constants only.

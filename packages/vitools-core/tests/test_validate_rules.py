@@ -15,7 +15,7 @@ import pytest
 import vitools_core.validator as validator_module
 from vitools_core.validator import ValidationReport, _is_allowlisted, run_validation
 
-from conftest import (
+from vt_helpers import (
     DEMO_SKILL_CLAIM,
     EXTRAS_TOML,
     make_base,

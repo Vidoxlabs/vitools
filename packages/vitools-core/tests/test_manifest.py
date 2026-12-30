@@ -15,7 +15,7 @@ from vitools_core.manifest import (
     load_units,
 )
 
-from conftest import (
+from vt_helpers import (
     EXTRAS_TOML,
     bundle_toml,
     make_base,

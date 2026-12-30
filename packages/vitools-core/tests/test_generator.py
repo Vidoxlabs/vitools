@@ -26,7 +26,7 @@ from vitools_core.generator import (
 from vitools_core.manifest import load_catalog, load_units
 from vitools_core.png import brand_tile_png_bytes, parse_brand_color
 
-from conftest import (
+from vt_helpers import (
     collect_golden_files,
     make_base,
     make_bundle,

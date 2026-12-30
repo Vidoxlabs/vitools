@@ -19,7 +19,7 @@ from vitools_core.manifest import load_bundle_manifest, load_tool_manifest
 from vitools_core.scaffold import bump, new_bundle, new_skill, new_tool
 from vitools_core.validator import run_validation
 
-from conftest import make_base, make_skill, write_file
+from vt_helpers import make_base, make_skill, write_file
 
 DESCRIPTION = "Demonstrates the scaffolded workflow for the ViTools test suite."
 SKILL_DESCRIPTION = "Provides the extra skill workflow for the ViTools test suite."

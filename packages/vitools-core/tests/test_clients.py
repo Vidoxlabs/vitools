@@ -30,7 +30,7 @@ from vitools_core.clients import (
 )
 from vitools_core.errors import CommandError
 
-from conftest import make_base, make_bundle, make_skill, make_tool, write_file
+from vt_helpers import make_base, make_bundle, make_skill, make_tool, write_file
 
 CLIENTS_TOML = """schema_version = "1.0"
 

@@ -20,7 +20,7 @@ from vitools_core.cli import main
 from vitools_core.errors import CommandError
 from vitools_core.generator import standalone_configs
 
-from conftest import (
+from vt_helpers import (
     EXTRAS_TOML,
     make_bundle,
     make_skill,

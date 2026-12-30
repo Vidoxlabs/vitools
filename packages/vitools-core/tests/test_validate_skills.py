@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from vitools_core.validator import ValidationReport, run_validation
 
-from conftest import (
+from vt_helpers import (
     make_base,
     make_bundle,
     make_skill,

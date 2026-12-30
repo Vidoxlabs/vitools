@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from conftest import collect_golden_files, make_golden_repo
+from vt_helpers import collect_golden_files, make_golden_repo
 
 GOLDEN_ROOT = Path(__file__).parent / "fixtures" / "golden"
 

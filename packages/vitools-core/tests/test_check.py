@@ -23,7 +23,7 @@ from vitools_core.check import (
 from vitools_core.cli import main
 from vitools_core.generator import sync
 
-from conftest import make_base, make_skill, write_file
+from vt_helpers import make_base, make_skill, write_file
 
 LICENSE_TEXT = "MIT License\n\nCopyright (c) 2026 ViTools Tests\n"
 
@@ -115,7 +115,7 @@ def test_check_drift_gate_fails_when_generated_files_stale(tmp_path: Path) -> No
 
 def test_check_smoke_gate_fails_with_bad_builder(tmp_path: Path) -> None:
     make_check_repo(tmp_path)
-    from conftest import make_tool, tool_toml
+    from vt_helpers import make_tool, tool_toml
 
     make_skill(tmp_path, "demo-skill")
     make_tool(

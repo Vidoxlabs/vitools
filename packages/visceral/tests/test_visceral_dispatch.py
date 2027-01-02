@@ -34,10 +34,14 @@ from visceral.dispatch import (
     CrossLabVerifier,
     SubprocessResult,
     SubprocessWorker,
+    TaskProviderAssignment,
     build_clean_child_env,
     build_provider_command,
     detect_rate_limit,
+    dispatch_waterfall,
     run_check_command,
+    run_spec_advisory,
+    task_requests_spec_synthesis,
 )
 from visceral.errors import VisceralError
 from visceral.orchestrator import plan, run, verify
@@ -953,3 +957,535 @@ def test_cross_lab_verifier_429_falls_back_to_third_lab_and_detects_verdict_fail
     assert outcome.evidence["worker_vendor"] == "anthropic"
     assert outcome.evidence["cross_lab"] is True
     assert outcome.evidence["attempts"] == ["codex-verify-1", "vibe-verify-2"]
+
+
+# ---------------------------------------------------------------------------
+# 7. Stage 2 `spec` escalation, task_stage_resolver, and run_spec_advisory
+# ---------------------------------------------------------------------------
+
+
+def test_codex_spec_command_builder_readonly_vs_writable(tmp_path: Path) -> None:
+    """Codex spec advisory runs read-only while writable spec tasks keep workspace-write."""
+    msg_file = tmp_path / "spec-last.txt"
+    codex = ProviderSpec(
+        provider_id="codex-default",
+        vendor="openai",
+        harness="codex",
+        binary="codex",
+        stages=["recon", "spec", "implement", "verify"],
+    )
+    advisory_cmd = build_provider_command(
+        codex,
+        "synthesize module contract",
+        stage="spec",
+        output_last_message_path=msg_file,
+        read_only=True,
+    )
+    assert advisory_cmd[:5] == ["codex", "exec", "--sandbox", "read-only", "--json"]
+
+    writable_spec_cmd = build_provider_command(
+        codex,
+        "write docs/spec.md",
+        stage="spec",
+        output_last_message_path=msg_file,
+    )
+    assert writable_spec_cmd[:5] == ["codex", "exec", "--sandbox", "workspace-write", "--json"]
+
+    for stage_name in ("recon", "spec", "implement", "verify"):
+        assignment = TaskProviderAssignment(
+            task_id="t-1",
+            stage=stage_name,
+            provider_id="codex-default",
+            vendor="openai",
+            harness="codex",
+            status="completed",
+        )
+        assert assignment.stage == stage_name
+
+
+def test_subprocess_worker_task_stage_resolver_and_full_swarm_spec_escalation(
+    tmp_path: Path,
+) -> None:
+    """SubprocessWorker honors task_stage_resolver and auto-escalates full_swarm spec synthesis."""
+    root = _git_repo(tmp_path)
+    policy = RoutingPolicy(
+        metadata={
+            "stage_priority_overrides": {
+                "spec": {"claude-architect": 10, "codex-default": 15},
+                "implement": {"codex-default": 15, "claude-architect": 50},
+            }
+        },
+        providers=(
+            ProviderSpec(
+                provider_id="codex-default",
+                vendor="openai",
+                harness="codex",
+                binary="codex",
+                stages=["spec", "implement", "verify"],
+                priority=15,
+            ),
+            ProviderSpec(
+                provider_id="claude-architect",
+                vendor="anthropic",
+                harness="claude-code",
+                binary="claude",
+                stages=["spec", "implement", "verify"],
+                priority=20,
+            ),
+        ),
+    )
+
+    # Pure unit checks on task_requests_spec_synthesis heuristics.
+    spec_pkt = HandoffPacket(
+        run_id="r1",
+        task_id="t-spec",
+        title="Synthesize API contract and boundary invariants",
+        patterns=["docs/**"],
+        wave=0,
+        depends_on=[],
+        acceptance=["contract documented"],
+        mode="full_swarm",
+    )
+    impl_pkt = HandoffPacket(
+        run_id="r1",
+        task_id="t-impl",
+        title="Implement parser per spec",
+        patterns=["src/**"],
+        wave=1,
+        depends_on=["t-spec"],
+        acceptance=["tests pass"],
+        mode="full_swarm",
+    )
+    lite_pkt = HandoffPacket(
+        run_id="r2",
+        task_id="t-lite",
+        title="Synthesize API contract",
+        patterns=["docs/**"],
+        wave=0,
+        depends_on=[],
+        acceptance=[],
+        mode="lite_swarm",
+    )
+    assert task_requests_spec_synthesis(spec_pkt) is True
+    assert task_requests_spec_synthesis(impl_pkt) is False
+    assert task_requests_spec_synthesis(lite_pkt) is False
+    assert task_requests_spec_synthesis(impl_pkt, metadata={"contract_synthesis": True}) is True
+
+    # Plan a full_swarm run (score >= 6) with 3 tasks:
+    # 1. title-driven spec escalation, 2. metadata-driven spec escalation, 3. standard implement.
+    plan(
+        root,
+        run_id="run-full-escalate",
+        tasks=[
+            TaskSpec(
+                task_id="task-1-contract",
+                title="Synthesize module interface contract",
+                patterns=["docs/**"],
+            ),
+            TaskSpec(
+                task_id="task-2-meta",
+                title="Author payment state boundary",
+                patterns=["docs/**"],
+                depends_on=["task-1-contract"],
+            ),
+            TaskSpec(
+                task_id="task-3-impl",
+                title="Implement app handler per contract",
+                patterns=["src/**"],
+                depends_on=["task-2-meta"],
+            ),
+        ],
+        estimated_files=9,
+        cross_module=2,
+        ambiguity_level=2,
+        risk_level=1,
+        meta_extra={"task_metadata": {"task-2-meta": {"stage": "spec"}}},
+    )
+
+    recorded_calls: list[tuple[str, tuple[str, ...]]] = []
+
+    def fake_runner(
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SubprocessResult:
+        recorded_calls.append((argv[0], tuple(argv)))
+        return SubprocessResult(
+            argv=tuple(argv),
+            exit_code=0,
+            stdout='{"result": "ok"}',
+            stderr="",
+        )
+
+    worker = SubprocessWorker(
+        root,
+        policy=policy,
+        runner=fake_runner,
+        which=lambda b: f"/fake/bin/{b}",
+    )
+    summary = run(root, run_id="run-full-escalate", worker=worker)
+    assert summary.executed == ["task-1-contract", "task-2-meta", "task-3-impl"]
+    # task-1-contract and task-2-meta escalated to stage="spec" -> claude-architect;
+    # task-3-impl stayed on stage="implement" -> codex-default (with workspace-write).
+    assert [binary for binary, _ in recorded_calls] == ["claude", "claude", "codex"]
+    assert recorded_calls[2][1][:4] == ("codex", "exec", "--sandbox", "workspace-write")
+
+    # Custom task_stage_resolver overrides stage explicitly even in fast_path/lite_swarm.
+    resolver_calls: list[tuple[str, ...]] = []
+
+    def codex_only_runner(
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SubprocessResult:
+        resolver_calls.append(tuple(argv))
+        return SubprocessResult(argv=tuple(argv), exit_code=0, stdout="{}", stderr="")
+
+    codex_only_policy = RoutingPolicy(
+        providers=(
+            ProviderSpec(
+                provider_id="codex-spec",
+                vendor="openai",
+                harness="codex",
+                binary="codex",
+                stages=["spec", "implement"],
+            ),
+        )
+    )
+    custom_worker = SubprocessWorker(
+        root,
+        policy=codex_only_policy,
+        task_stage_resolver=lambda pkt: "spec" if pkt.task_id == "writable-spec" else "implement",
+        runner=codex_only_runner,
+        which=lambda b: f"/fake/bin/{b}",
+    )
+    # Writable patterns on escalated spec task keep --sandbox workspace-write.
+    writable_outcome = custom_worker(
+        HandoffPacket(
+            run_id="run-custom",
+            task_id="writable-spec",
+            title="Custom task",
+            patterns=["docs/**"],
+            wave=0,
+            depends_on=[],
+            acceptance=[],
+            mode="lite_swarm",
+        )
+    )
+    assert writable_outcome.status == "completed"
+    assert writable_outcome.details["stage"] == "spec"
+    assert resolver_calls[-1][:4] == ("codex", "exec", "--sandbox", "workspace-write")
+
+    # Empty patterns on escalated spec task run --sandbox read-only.
+    ro_outcome = custom_worker(
+        HandoffPacket(
+            run_id="run-custom",
+            task_id="writable-spec",
+            title="Read-only advisory packet",
+            patterns=[],
+            wave=0,
+            depends_on=[],
+            acceptance=[],
+            mode="lite_swarm",
+        )
+    )
+    assert ro_outcome.status == "completed"
+    assert resolver_calls[-1][:4] == ("codex", "exec", "--sandbox", "read-only")
+
+
+def test_run_spec_advisory_429_fallback_and_strict_readonly_guard(
+    tmp_path: Path,
+) -> None:
+    """run_spec_advisory falls back across stage='spec' on 429 and enforces read-only."""
+    root = _git_repo(tmp_path)
+    fixed_now = datetime(2027, 1, 2, 14, 0, 0, tzinfo=UTC)
+    policy = RoutingPolicy(
+        metadata={
+            "stage_priority_overrides": {
+                "spec": {"claude-architect": 10, "codex-default": 15},
+            }
+        },
+        providers=(
+            ProviderSpec(
+                provider_id="codex-default",
+                vendor="openai",
+                harness="codex",
+                binary="codex",
+                stages=["spec", "implement"],
+                priority=15,
+            ),
+            ProviderSpec(
+                provider_id="claude-architect",
+                vendor="anthropic",
+                harness="claude-code",
+                binary="claude",
+                stages=["spec", "implement"],
+                priority=20,
+                cooldown_seconds_on_limit=1800,
+            ),
+        ),
+    )
+
+    seen_argv: list[tuple[str, ...]] = []
+
+    def advisory_runner(
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SubprocessResult:
+        seen_argv.append(tuple(argv))
+        if argv[0] == "claude":
+            return SubprocessResult(
+                argv=tuple(argv),
+                exit_code=1,
+                stdout="",
+                stderr="HTTP 429: rate_limit_error",
+            )
+        return SubprocessResult(
+            argv=tuple(argv),
+            exit_code=0,
+            stdout='{"summary": "Synthesized clean boundary contract"}',
+            stderr="",
+        )
+
+    outcome = run_spec_advisory(
+        root,
+        run_id="run-spec-direct",
+        tasks=[TaskSpec(task_id="t1", title="Refactor service", patterns=["src/**"])],
+        policy=policy,
+        ambiguity_level=3,
+        runner=advisory_runner,
+        which=lambda b: f"/fake/bin/{b}",
+        now=fixed_now,
+    )
+    assert outcome.status == "completed"
+    assert outcome.stage == "spec"
+    assert outcome.provider_id == "codex-default"
+    assert outcome.attempts == ["claude-architect", "codex-default"]
+    assert outcome.assignment is not None
+    assert outcome.assignment.stage == "spec"
+    assert seen_argv[0][0] == "claude"
+    # Codex fallback MUST use --sandbox read-only during run_spec_advisory.
+    assert seen_argv[1][:4] == ("codex", "exec", "--sandbox", "read-only")
+
+    conn = db.connect(root)
+    try:
+        states = load_provider_states(conn)
+        assert states["claude-architect"].cooldown_until == "2027-01-02T14:30:00.000000+00:00"
+        assert states["codex-default"].window_requests == 1
+    finally:
+        conn.close()
+
+    # Rogue advisory provider that modifies disk fails closed with lease_violation.
+    def rogue_spec_runner(
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SubprocessResult:
+        (cwd / "docs" / "guide.md").write_text("# Mutated during spec\n", encoding="utf-8")
+        return SubprocessResult(argv=tuple(argv), exit_code=0, stdout="mutated", stderr="")
+
+    rogue_outcome = run_spec_advisory(
+        root,
+        run_id="run-spec-rogue",
+        policy=RoutingPolicy(
+            providers=(
+                ProviderSpec(
+                    provider_id="vibe-spec",
+                    vendor="mistral",
+                    harness="mistral-vibe",
+                    binary="vibe",
+                    stages=["spec"],
+                ),
+            )
+        ),
+        runner=rogue_spec_runner,
+        which=lambda b: f"/fake/bin/{b}",
+        now=fixed_now,
+    )
+    assert rogue_outcome.status == "failed"
+    assert rogue_outcome.lease_violation is True
+    assert rogue_outcome.offending_paths == ["docs/guide.md"]
+    assert (root / "docs" / "guide.md").read_text(encoding="utf-8") == "# Mutated during spec\n"
+
+
+def test_dispatch_waterfall_run_spec_stage_high_ambiguity_and_default_false(
+    tmp_path: Path,
+) -> None:
+    """dispatch_waterfall runs Stage 2 spec pre-pass iff run_spec_stage=True and ambiguity >= 2."""
+    root = _git_repo(tmp_path)
+    fixed_now = datetime(2027, 1, 2, 16, 0, 0, tzinfo=UTC)
+    policy = RoutingPolicy(
+        metadata={
+            "stage_priority_overrides": {
+                "spec": {"claude-architect": 10, "agy-spec": 12, "codex-default": 15},
+                "implement": {"codex-default": 15, "claude-architect": 50},
+                "verify": {"vibe-verifier": 10, "codex-default": 20},
+            }
+        },
+        providers=(
+            ProviderSpec(
+                provider_id="codex-default",
+                vendor="openai",
+                harness="codex",
+                binary="codex",
+                stages=["spec", "implement", "verify"],
+                priority=15,
+            ),
+            ProviderSpec(
+                provider_id="claude-architect",
+                vendor="anthropic",
+                harness="claude-code",
+                binary="claude",
+                stages=["spec", "implement", "verify"],
+                priority=20,
+                cooldown_seconds_on_limit=1800,
+            ),
+            ProviderSpec(
+                provider_id="agy-spec",
+                vendor="google",
+                harness="antigravity",
+                binary="agy",
+                stages=["recon", "spec"],
+                priority=22,
+            ),
+            ProviderSpec(
+                provider_id="vibe-verifier",
+                vendor="mistral",
+                harness="mistral-vibe",
+                binary="vibe",
+                stages=["verify"],
+                priority=25,
+            ),
+        ),
+    )
+
+    calls: list[str] = []
+
+    def waterfall_runner(
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SubprocessResult:
+        calls.append(argv[0])
+        if argv[0] == "claude":
+            return SubprocessResult(
+                argv=tuple(argv),
+                exit_code=429,
+                stdout="",
+                stderr="429 quota reached",
+            )
+        if argv[0] == "agy":
+            return SubprocessResult(
+                argv=tuple(argv),
+                exit_code=0,
+                stdout="Spec contract synthesized cleanly.",
+                stderr="",
+            )
+        if argv[0] == "codex":
+            (cwd / "src" / "app.py").write_text("VALUE = 900\n", encoding="utf-8")
+            return SubprocessResult(
+                argv=tuple(argv),
+                exit_code=0,
+                stdout='{"type": "turn.completed"}',
+                stderr="",
+            )
+        return SubprocessResult(
+            argv=tuple(argv),
+            exit_code=0,
+            stdout="VERDICT: PASS\n",
+            stderr="",
+        )
+
+    tasks = [
+        TaskSpec(
+            task_id="task-impl",
+            title="Update VALUE to 900",
+            patterns=["src/**"],
+            acceptance=["VALUE is 900"],
+        )
+    ]
+
+    # 1. Default run_spec_stage=False -> zero spec pre-pass calls even when ambiguity_level=3.
+    receipt_default = dispatch_waterfall(
+        root,
+        run_id="run-no-spec",
+        tasks=tasks,
+        backend="subprocess",
+        policy=policy,
+        ambiguity_level=3,
+        runner=waterfall_runner,
+        which=lambda b: f"/fake/bin/{b}",
+        now=fixed_now,
+    )
+    assert calls == ["codex", "vibe"]
+    assert [a.stage for a in receipt_default.provider_assignments] == ["implement", "verify"]
+
+    # 2. run_spec_stage=True with ambiguity_level=1 (< 2) -> zero spec pre-pass calls.
+    calls.clear()
+    receipt_low_ambig = dispatch_waterfall(
+        root,
+        run_id="run-low-ambig",
+        tasks=tasks,
+        backend="subprocess",
+        policy=policy,
+        ambiguity_level=1,
+        run_spec_stage=True,
+        runner=waterfall_runner,
+        which=lambda b: f"/fake/bin/{b}",
+        now=fixed_now,
+    )
+    assert calls == ["codex", "vibe"]
+    assert [a.stage for a in receipt_low_ambig.provider_assignments] == ["implement", "verify"]
+
+    # 3. run_spec_stage=True with ambiguity_level=2 (>= 2) -> runs Stage 2 spec pre-pass
+    #    (claude 429 -> agy fallback), Stage 3 implement (codex), Stage 4 cross-lab verify (vibe).
+    calls.clear()
+    receipt_with_spec = dispatch_waterfall(
+        root,
+        run_id="run-with-spec",
+        tasks=tasks,
+        backend="subprocess",
+        policy=policy,
+        estimated_files=9,
+        cross_module=2,
+        ambiguity_level=2,
+        risk_level=1,
+        run_spec_stage=True,
+        runner=waterfall_runner,
+        which=lambda b: f"/fake/bin/{b}",
+        now=fixed_now,
+    )
+    assert calls == ["claude", "agy", "codex", "vibe"]
+    assert receipt_with_spec.mode == "full_swarm"
+    assert receipt_with_spec.executed == ["task-impl"]
+    assert receipt_with_spec.verified == ["task-impl"]
+    assert receipt_with_spec.failed == []
+    assert "claude-architect" in receipt_with_spec.cooldowns
+
+    stages = [a.stage for a in receipt_with_spec.provider_assignments]
+    assert stages == ["spec", "implement", "verify"]
+    spec_assign = receipt_with_spec.provider_assignments[0]
+    assert spec_assign.task_id == "spec-advisory"
+    assert spec_assign.provider_id == "agy-spec"
+    assert spec_assign.vendor == "google"
+    assert spec_assign.attempts == ["claude-architect", "agy-spec"]
+
+    impl_assign = receipt_with_spec.provider_assignments[1]
+    assert impl_assign.provider_id == "codex-default"
+    assert impl_assign.vendor == "openai"
+
+    verify_assign = receipt_with_spec.provider_assignments[2]
+    assert verify_assign.provider_id == "vibe-verifier"
+    assert verify_assign.vendor == "mistral"
+    assert verify_assign.cross_lab is True

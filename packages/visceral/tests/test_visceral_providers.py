@@ -24,6 +24,7 @@ from visceral.providers import (
     load_provider_states,
     load_routing_policy,
     record_provider_attempt,
+    resolve_effective_priority,
     select_provider,
 )
 
@@ -825,3 +826,297 @@ def test_missing_binary_is_skipped_cleanly_on_path(
         assert "skip(binary_not_installed)" in summary
     finally:
         conn.close()
+
+
+# --- Per-stage priority overrides & precedence -------------------------------
+
+
+STAGE_OVERRIDE_TOML = """
+version = 1
+
+[metadata]
+policy_name = "generic-stage-overrides"
+
+[metadata.stage_priority_overrides.recon]
+agy-recon = 10
+vibe-workhorse = 20
+opencode-router = 30
+
+[metadata.stage_priority_overrides.spec]
+claude-architect = 10
+codex-default = 15
+agy-recon = 22
+vibe-workhorse = 25
+opencode-router = 30
+
+[metadata.stage_priority_overrides.implement]
+codex-default = 15
+vibe-workhorse = 25
+opencode-router = 30
+grok-audit = 40
+claude-architect = 50
+
+[metadata.stage_priority_overrides.verify]
+codex-default = 15
+claude-architect = 18
+vibe-workhorse = 25
+opencode-router = 30
+grok-audit = 40
+
+[[providers]]
+provider_id = "codex-default"
+vendor = "openai"
+harness = "codex"
+binary = "codex"
+stages = ["spec", "implement", "verify"]
+priority = 15
+
+[[providers]]
+provider_id = "claude-architect"
+vendor = "anthropic"
+harness = "claude-code"
+binary = "claude"
+stages = ["spec", "implement", "verify"]
+priority = 20
+
+[[providers]]
+provider_id = "agy-recon"
+vendor = "google"
+harness = "antigravity"
+binary = "agy"
+stages = ["recon", "spec"]
+priority = 22
+
+[[providers]]
+provider_id = "vibe-workhorse"
+vendor = "mistral"
+harness = "mistral-vibe"
+binary = "vibe"
+stages = ["recon", "spec", "implement", "verify"]
+priority = 25
+
+[[providers]]
+provider_id = "opencode-router"
+vendor = "open-weight"
+harness = "opencode"
+binary = "opencode"
+stages = ["recon", "spec", "implement", "verify"]
+priority = 30
+
+[[providers]]
+provider_id = "grok-audit"
+vendor = "xai"
+harness = "grok-build"
+binary = "grok"
+stages = ["implement", "verify"]
+priority = 40
+"""
+
+
+def test_metadata_stage_priority_overrides_flip_selection_across_all_stages(
+    tmp_path: Path,
+) -> None:
+    """metadata.stage_priority_overrides flips ranking across recon, spec, implement, verify."""
+    conn = db.connect_at(tmp_path / "state.db")
+    policy = RoutingPolicy.from_toml_text(STAGE_OVERRIDE_TOML)
+    all_installed = lambda binary: f"/opt/bin/{binary}"  # noqa: E731
+    try:
+        # When stage is None, effective_priority == base priority for every provider.
+        unfiltered = inspect_providers(conn, policy, stage=None, which=all_installed, now=T0)
+        for status in unfiltered.providers:
+            assert status.effective_priority == status.priority
+        assert [p.provider_id for p in unfiltered.providers] == [
+            "codex-default",
+            "claude-architect",
+            "agy-recon",
+            "vibe-workhorse",
+            "opencode-router",
+            "grok-audit",
+        ]
+
+        # Stage 1 recon: agy-recon promoted from base 22 -> 10.
+        recon_report = inspect_providers(conn, policy, stage="recon", which=all_installed, now=T0)
+        assert recon_report.eligible_provider_ids == [
+            "agy-recon",
+            "vibe-workhorse",
+            "opencode-router",
+        ]
+        agy_recon_status = next(p for p in recon_report.providers if p.provider_id == "agy-recon")
+        assert agy_recon_status.priority == 22
+        assert agy_recon_status.effective_priority == 10
+        assert (
+            select_provider(conn, policy, stage="recon", which=all_installed, now=T0).provider_id
+            == "agy-recon"
+        )
+
+        # Stage 2 spec: claude-architect promoted from base 20 -> 10 ahead of codex-default (15).
+        spec_eligible = list_eligible_providers(
+            conn, policy, stage="spec", which=all_installed, now=T0
+        )
+        assert [p.provider_id for p in spec_eligible] == [
+            "claude-architect",
+            "codex-default",
+            "agy-recon",
+            "vibe-workhorse",
+            "opencode-router",
+        ]
+        assert (
+            select_provider(conn, policy, stage="spec", which=all_installed, now=T0).provider_id
+            == "claude-architect"
+        )
+
+        # Stage 3 implement: claude-architect demoted from base 20 -> 50 behind all implementers.
+        impl_report = inspect_providers(
+            conn, policy, stage="implement", which=all_installed, now=T0
+        )
+        assert impl_report.eligible_provider_ids == [
+            "codex-default",
+            "vibe-workhorse",
+            "opencode-router",
+            "grok-audit",
+            "claude-architect",
+        ]
+        claude_impl_status = next(
+            p for p in impl_report.providers if p.provider_id == "claude-architect"
+        )
+        assert claude_impl_status.priority == 20
+        assert claude_impl_status.effective_priority == 50
+        formatted = format_quota_report(impl_report)
+        assert "prio=50(base=20)" in formatted
+
+        # Stage 4 verify: codex-default (15) -> claude-architect (18) -> vibe-workhorse (25).
+        verify_eligible = list_eligible_providers(
+            conn, policy, stage="verify", which=all_installed, now=T0
+        )
+        assert [p.provider_id for p in verify_eligible] == [
+            "codex-default",
+            "claude-architect",
+            "vibe-workhorse",
+            "opencode-router",
+            "grok-audit",
+        ]
+    finally:
+        conn.close()
+
+
+def test_stage_priorities_precedence_over_metadata_and_base_priority(
+    tmp_path: Path,
+) -> None:
+    """Precedence: spec.stage_priorities > metadata.stage_priority_overrides > spec.priority."""
+    conn = db.connect_at(tmp_path / "state.db")
+    policy = RoutingPolicy(
+        metadata={
+            "stage_priority_overrides": {
+                "spec": {
+                    "provider-a": 12,
+                    "provider-b": 8,
+                    "provider-bool": True,
+                    "provider-str": "5",
+                },
+                "implement": {
+                    "provider-a": 5,
+                },
+            }
+        },
+        providers=(
+            ProviderSpec(
+                provider_id="provider-a",
+                vendor="anthropic",
+                harness="claude-code",
+                binary="claude",
+                stages=["spec", "implement", "verify"],
+                priority=30,
+                stage_priorities={"spec": 3},
+            ),
+            ProviderSpec(
+                provider_id="provider-b",
+                vendor="openai",
+                harness="codex",
+                binary="codex",
+                stages=["spec", "implement", "verify"],
+                priority=20,
+            ),
+            ProviderSpec(
+                provider_id="provider-bool",
+                vendor="mistral",
+                harness="mistral-vibe",
+                binary="vibe",
+                stages=["spec", "implement", "verify"],
+                priority=25,
+            ),
+            ProviderSpec(
+                provider_id="provider-str",
+                vendor="open-weight",
+                harness="opencode",
+                binary="opencode",
+                stages=["spec", "implement", "verify"],
+                priority=40,
+            ),
+        ),
+    )
+    try:
+        spec_a = policy.get_provider("provider-a")
+        spec_b = policy.get_provider("provider-b")
+        spec_bool = policy.get_provider("provider-bool")
+        spec_str = policy.get_provider("provider-str")
+        assert spec_a and spec_b and spec_bool and spec_str
+
+        # (a) spec.stage_priorities["spec"] == 3 beats metadata override 12 and base 30.
+        assert resolve_effective_priority(spec_a, policy, "spec") == 3
+        # (b) metadata override 5 beats base 30 when spec.stage_priorities lacks "implement".
+        assert resolve_effective_priority(spec_a, policy, "implement") == 5
+        # (c) falls back to base 30 on "verify" and when stage is None.
+        assert resolve_effective_priority(spec_a, policy, "verify") == 30
+        assert resolve_effective_priority(spec_a, policy, None) == 30
+
+        # Non-int / bool entries in metadata.stage_priority_overrides are ignored safely.
+        assert resolve_effective_priority(spec_b, policy, "spec") == 8
+        assert resolve_effective_priority(spec_bool, policy, "spec") == 25
+        assert resolve_effective_priority(spec_str, policy, "spec") == 40
+
+        ordered_spec = list_eligible_providers(
+            conn, policy, stage="spec", require_installed=False, now=T0
+        )
+        assert [p.provider_id for p in ordered_spec] == [
+            "provider-a",
+            "provider-b",
+            "provider-bool",
+            "provider-str",
+        ]
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(
+    "bad_stage_priorities_toml",
+    [
+        (
+            "version = 1\n[[providers]]\nprovider_id='a'\nvendor='openai'\n"
+            "harness='codex'\nbinary='codex'\nstages=['spec']\n"
+            "stage_priorities = { deploy = 10 }\n"
+        ),
+        (
+            "version = 1\n[[providers]]\nprovider_id='a'\nvendor='openai'\n"
+            "harness='codex'\nbinary='codex'\nstages=['spec']\n"
+            "stage_priorities = { spec = true }\n"
+        ),
+        (
+            "version = 1\n[[providers]]\nprovider_id='a'\nvendor='openai'\n"
+            "harness='codex'\nbinary='codex'\nstages=['spec']\n"
+            "stage_priorities = { spec = '10' }\n"
+        ),
+        (
+            "version = 1\n[[providers]]\nprovider_id='a'\nvendor='openai'\n"
+            "harness='codex'\nbinary='codex'\nstages=['spec']\n"
+            "stage_priorities = [10]\n"
+        ),
+    ],
+)
+def test_invalid_stage_priorities_schema_raises_config_invalid(
+    bad_stage_priorities_toml: str,
+) -> None:
+    """Invalid stage_priorities keys or non-StrictInt values raise VISCERAL_CONFIG_INVALID."""
+    with pytest.raises(VisceralError) as excinfo:
+        RoutingPolicy.from_toml_text(bad_stage_priorities_toml)
+    assert excinfo.value.code == "VISCERAL_CONFIG_INVALID"
+    assert excinfo.value.exit_code == 2

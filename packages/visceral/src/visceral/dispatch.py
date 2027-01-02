@@ -11,21 +11,26 @@ Provides concrete subprocess-backed :data:`visceral.orchestrator.WorkerFn` and
   preserving ``PATH``, ``HOME``, ``USER``, ``LANG``, ``TMPDIR``, and OAuth/XDG
   environment variables.
 - :func:`build_provider_command` — headless non-interactive argv builder for
-  ``claude-code``, ``codex`` (``--sandbox read-only`` for ``recon``/``verify``,
-  ``--sandbox workspace-write`` otherwise), ``mistral-vibe``, ``antigravity``
+  ``claude-code``, ``codex`` (``--sandbox read-only`` for ``recon``/``verify``
+  and read-only ``spec`` advisory passes, ``--sandbox workspace-write`` for
+  writable worker tasks), ``mistral-vibe``, ``antigravity``
   (``-p --mode accept-edits``, never ``--mode plan``), ``grok-build``, and
   ``opencode``.
-- :class:`SubprocessWorker` — executes a :class:`HandoffPacket` with automatic
-  HTTP 429 / quota-exhaustion cooldown recording and fallback across eligible
-  providers, plus a git-porcelain lease-containment guard that fails tasks
-  modifying unleased paths while leaving the working tree untouched.
+- :class:`SubprocessWorker` — executes a :class:`HandoffPacket` with optional
+  ``task_stage_resolver`` and ``full_swarm`` ``spec``/contract synthesis
+  escalation, automatic HTTP 429 / quota-exhaustion cooldown recording and
+  fallback across eligible providers, plus a git-porcelain lease-containment
+  guard that fails tasks modifying unleased paths while leaving the working tree
+  untouched.
+- :func:`run_spec_advisory` — strictly read-only Stage 2 ``spec`` synthesis
+  pre-pass with 429 cooldown fallback across ``stage="spec"`` providers.
 - :class:`CrossLabVerifier` — verifies completed tasks using a provider whose
   ``vendor`` differs from the task worker's ``vendor`` whenever a second lab is
   available, combined with optional ``shlex.split`` (``shell=False``) check
   commands.
 - :func:`dispatch_waterfall` — runs the full 4-stage Visceral waterfall
-  (``recon`` -> ``plan`` -> ``run`` -> ``verify`` -> ``learn``) and returns a
-  structured :class:`DispatchReceipt`.
+  (``recon`` -> ``plan`` -> optional Stage 2 ``spec`` pre-pass -> ``run`` ->
+  ``verify`` -> ``learn``) and returns a structured :class:`DispatchReceipt`.
 """
 
 from __future__ import annotations
@@ -67,6 +72,7 @@ from visceral.orchestrator import (
 from visceral.paths import fold_folder_name
 from visceral.planner import HandoffPacket, TaskSpec
 from visceral.providers import (
+    PROVIDER_STAGES,
     BinaryResolver,
     ProviderHarness,
     ProviderSpec,
@@ -77,6 +83,12 @@ from visceral.providers import (
     record_provider_attempt,
     select_provider,
 )
+
+#: Alias for worker task handoff packets passed to stage resolvers.
+TaskPacket = HandoffPacket
+
+#: Optional per-task stage resolver seam for :class:`SubprocessWorker`.
+type TaskStageResolver = Callable[[HandoffPacket], ProviderStage]
 
 #: Execution backend choices shared by CLI and MCP surfaces.
 DispatchBackend = Literal["noop", "subprocess"]
@@ -114,6 +126,38 @@ _RATE_LIMIT_RE = re.compile(
 
 _VERDICT_FAIL_RE = re.compile(r"^\s*VERDICT\s*:\s*FAIL(?:ED)?\b", re.IGNORECASE | re.MULTILINE)
 _FENCED_JSON_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
+
+_SPEC_TAG_PREFIX_RE = re.compile(
+    r"^\s*(?:\[\s*(?:spec|specification|contract)\s*\]|(?:spec|specification|contract)\s*:)",
+    re.IGNORECASE,
+)
+_SPEC_NOUN_RE = re.compile(
+    r"\b(?:spec|specs|specification|specifications|contract|contracts)\b",
+    re.IGNORECASE,
+)
+_SPEC_INTENT_RE = re.compile(
+    r"\b(?:synthesi[sz]\w*|draft\w*|design\w*|defin\w*|author\w*|architect\w*"
+    r"|interface\w*|schema\w*|boundary|boundaries|protocol\w*|rfc|adr|formaliz\w*)\b",
+    re.IGNORECASE,
+)
+_SPEC_WRITE_VERB_RE = re.compile(
+    r"^\s*(?:write|create|produce|document|build|outline)\b",
+    re.IGNORECASE,
+)
+_SPEC_REFERENCE_ONLY_RE = re.compile(
+    r"\b(?:per|from|against|according\s+to|matching)\s+(?:the\s+)?(?:spec|specification|contract)s?\b",
+    re.IGNORECASE,
+)
+_SPEC_META_VALUES: frozenset[str] = frozenset(
+    {
+        "spec",
+        "contract",
+        "specification",
+        "spec_synthesis",
+        "contract_synthesis",
+        "architecture_spec",
+    }
+)
 
 _GIT_TIMEOUT_SECONDS = 30.0
 _EXIT_GRACE_SECONDS = 5.0
@@ -187,7 +231,7 @@ class TaskProviderAssignment(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     task_id: str
-    stage: Literal["implement", "verify"]
+    stage: ProviderStage
     provider_id: str
     vendor: str
     harness: ProviderHarness
@@ -195,6 +239,27 @@ class TaskProviderAssignment(BaseModel):
     status: str
     cross_lab: bool | None = None
     attempts: list[str] = Field(default_factory=list)
+
+
+class SpecAdvisoryOutcome(BaseModel):
+    """Outcome of a strictly read-only Stage 2 ``spec`` advisory pass."""
+
+    model_config = ConfigDict(frozen=True)
+
+    run_id: str
+    task_id: str = "spec-advisory"
+    stage: Literal["spec"] = "spec"
+    status: Literal["completed", "failed"]
+    provider_id: str | None = None
+    vendor: str | None = None
+    harness: ProviderHarness | None = None
+    model: str | None = None
+    exit_code: int | None = None
+    summary: str = ""
+    attempts: list[str] = Field(default_factory=list)
+    lease_violation: bool = False
+    offending_paths: list[str] = Field(default_factory=list)
+    assignment: TaskProviderAssignment | None = None
 
 
 class LeaseViolationRecord(BaseModel):
@@ -287,6 +352,7 @@ def build_provider_command(
     *,
     stage: ProviderStage = "implement",
     output_last_message_path: Path | None = None,
+    read_only: bool | None = None,
 ) -> list[str]:
     """Build the non-interactive CLI argument vector for ``spec``.
 
@@ -308,7 +374,8 @@ def build_provider_command(
         return cmd
 
     if harness == "codex":
-        sandbox = "read-only" if stage in ("recon", "verify") else "workspace-write"
+        is_read_only = stage in ("recon", "verify") if read_only is None else read_only
+        sandbox = "read-only" if is_read_only else "workspace-write"
         cmd = [spec.binary, "exec", "--sandbox", sandbox, "--json"]
         if output_last_message_path is not None:
             cmd.extend(["-o", str(output_last_message_path)])
@@ -370,6 +437,77 @@ def build_worker_prompt(packet: HandoffPacket) -> str:
         f"Acceptance criteria:\n{acceptance_lines}\n"
         "Summarize the changes made when finished."
     )
+
+
+def build_spec_advisory_prompt(
+    *,
+    run_id: str,
+    tasks: Sequence[TaskSpec] = (),
+    ambiguity_level: int = 2,
+) -> str:
+    """Format a strictly read-only Stage 2 ``spec`` synthesis advisory prompt."""
+    task_lines = (
+        "\n".join(
+            f"- {task.task_id}: {task.title} "
+            f"(patterns: {', '.join(task.patterns) if task.patterns else '(none)'})"
+            for task in tasks
+        )
+        if tasks
+        else "- (no tasks specified)"
+    )
+    return (
+        f"Visceral Stage 2 Read-Only Spec Synthesis (run_id={run_id}, "
+        f"ambiguity_level={ambiguity_level})\n"
+        "STRICT READ-ONLY ADVISORY PASS: Do NOT create, modify, or delete any files.\n"
+        f"Planned tasks:\n{task_lines}\n"
+        "Synthesize interface contracts, boundary invariants, and risk notes for these tasks."
+    )
+
+
+def _metadata_requests_spec_synthesis(meta: Mapping[str, Any]) -> bool:
+    """Check whether a task/run metadata mapping explicitly requests ``spec`` synthesis."""
+    for bool_key in ("spec_synthesis", "contract_synthesis", "escalate_spec", "is_spec"):
+        if meta.get(bool_key) is True:
+            return True
+    for str_key in ("stage", "phase", "kind", "role", "task_type", "category"):
+        raw = meta.get(str_key)
+        if isinstance(raw, str) and raw.strip().lower() in _SPEC_META_VALUES:
+            return True
+    nested = meta.get("metadata")
+    if isinstance(nested, Mapping):
+        return _metadata_requests_spec_synthesis(nested)
+    return False
+
+
+def _title_requests_spec_synthesis(title: str) -> bool:
+    """Check whether a ``full_swarm`` task title requests contract/spec synthesis."""
+    if _SPEC_TAG_PREFIX_RE.search(title) is not None:
+        return True
+    if _SPEC_NOUN_RE.search(title) is None:
+        return False
+    if _SPEC_REFERENCE_ONLY_RE.search(title) is not None:
+        return False
+    if _SPEC_INTENT_RE.search(title) is not None:
+        return True
+    return _SPEC_WRITE_VERB_RE.search(title) is not None
+
+
+def task_requests_spec_synthesis(
+    packet: HandoffPacket,
+    *,
+    metadata: Mapping[str, Any] | None = None,
+) -> bool:
+    """Return ``True`` when ``packet`` in ``full_swarm`` mode requests ``spec`` synthesis."""
+    if packet.mode != "full_swarm":
+        return False
+    if metadata is not None and _metadata_requests_spec_synthesis(metadata):
+        return True
+    packet_meta = getattr(packet, "metadata", None)
+    if isinstance(packet_meta, Mapping) and _metadata_requests_spec_synthesis(packet_meta):
+        return True
+    if packet.model_extra and _metadata_requests_spec_synthesis(packet.model_extra):
+        return True
+    return _title_requests_spec_synthesis(packet.title)
 
 
 def build_verifier_prompt(
@@ -821,6 +959,7 @@ def _invoke_provider_cli(
     cwd: Path,
     base_env: Mapping[str, str] | None,
     runner: CommandRunner,
+    read_only: bool | None = None,
 ) -> SubprocessResult:
     """Spawn one provider CLI invocation in a clean child environment."""
     child_env = build_clean_child_env(base_env, spec=spec)
@@ -832,6 +971,7 @@ def _invoke_provider_cli(
                 prompt,
                 stage=stage,
                 output_last_message_path=msg_path,
+                read_only=read_only,
             )
             res = runner(
                 argv,
@@ -852,7 +992,7 @@ def _invoke_provider_cli(
                 last_message=last_msg or res.last_message,
             )
 
-    argv = build_provider_command(spec, prompt, stage=stage)
+    argv = build_provider_command(spec, prompt, stage=stage, read_only=read_only)
     return runner(
         argv,
         cwd=cwd,
@@ -876,6 +1016,7 @@ class SubprocessWorker:
         policy: RoutingPolicy | None = None,
         providers_config: Path | str | None = None,
         stage: ProviderStage = "implement",
+        task_stage_resolver: TaskStageResolver | None = None,
         env: Mapping[str, str] | None = None,
         runner: CommandRunner | None = None,
         which: BinaryResolver | None = None,
@@ -890,11 +1031,72 @@ class SubprocessWorker:
             else load_routing_policy(self.root, config_path=providers_config, which=self._which)
         )
         self.stage: ProviderStage = stage
+        self.task_stage_resolver: TaskStageResolver | None = task_stage_resolver
         self._runner: CommandRunner = runner if runner is not None else run_subprocess_command
         self._now_fn = now_fn
 
     def _now(self) -> datetime | None:
         return self._now_fn() if self._now_fn is not None else None
+
+    def _load_packet_metadata(
+        self,
+        conn: sqlite3.Connection,
+        packet: HandoffPacket,
+    ) -> dict[str, Any]:
+        """Gather optional task/run metadata persisted alongside ``packet``."""
+        merged: dict[str, Any] = {}
+        run_row = conn.execute(
+            "SELECT meta_json FROM runs WHERE run_id = ?",
+            (packet.run_id,),
+        ).fetchone()
+        if run_row is not None and run_row["meta_json"]:
+            with contextlib.suppress(json.JSONDecodeError):
+                run_meta = json.loads(cast(str, run_row["meta_json"]))
+                if isinstance(run_meta, dict):
+                    task_stages = run_meta.get("task_stages")
+                    if isinstance(task_stages, Mapping):
+                        mapped_stage = task_stages.get(packet.task_id)
+                        if isinstance(mapped_stage, str):
+                            merged["stage"] = mapped_stage
+                    spec_tasks = run_meta.get("spec_tasks")
+                    if isinstance(spec_tasks, list) and packet.task_id in spec_tasks:
+                        merged["spec_synthesis"] = True
+                    task_metadata = run_meta.get("task_metadata")
+                    if isinstance(task_metadata, Mapping):
+                        per_task = task_metadata.get(packet.task_id)
+                        if isinstance(per_task, Mapping):
+                            merged.update(per_task)
+
+        task_row = conn.execute(
+            "SELECT meta_json FROM tasks WHERE run_id = ? AND task_id = ?",
+            (packet.run_id, packet.task_id),
+        ).fetchone()
+        if task_row is not None and task_row["meta_json"]:
+            with contextlib.suppress(json.JSONDecodeError):
+                task_meta = json.loads(cast(str, task_row["meta_json"]))
+                if isinstance(task_meta, dict):
+                    merged.update(task_meta)
+        return merged
+
+    def _resolve_packet_stage(
+        self,
+        conn: sqlite3.Connection,
+        packet: HandoffPacket,
+    ) -> ProviderStage:
+        """Resolve execution stage via ``task_stage_resolver`` or ``full_swarm`` escalation."""
+        if self.task_stage_resolver is not None:
+            resolved = self.task_stage_resolver(packet)
+            if resolved not in PROVIDER_STAGES:
+                valid = ", ".join(PROVIDER_STAGES)
+                raise VisceralError.config_invalid(
+                    f"task_stage_resolver returned unknown stage {resolved!r}; valid: {valid}"
+                )
+            return resolved
+        if self.stage == "implement" and packet.mode == "full_swarm":
+            stored_meta = self._load_packet_metadata(conn, packet)
+            if task_requests_spec_synthesis(packet, metadata=stored_meta):
+                return "spec"
+        return self.stage
 
     def __call__(self, packet: HandoffPacket) -> WorkerOutcome:
         """Execute ``packet`` against the highest-priority eligible CLI provider."""
@@ -906,6 +1108,10 @@ class SubprocessWorker:
 
         conn = db.connect(self.root)
         try:
+            active_stage = self._resolve_packet_stage(conn, packet)
+            read_only = active_stage in ("recon", "verify") or (
+                active_stage == "spec" and not packet.patterns
+            )
             while True:
                 now = self._now()
                 candidate_policy = _filter_policy_excluding_ids(self.policy, attempted_ids)
@@ -913,7 +1119,7 @@ class SubprocessWorker:
                     spec = select_provider(
                         conn,
                         candidate_policy,
-                        stage=self.stage,
+                        stage=active_stage,
                         which=self._which,
                         now=now,
                     )
@@ -929,7 +1135,7 @@ class SubprocessWorker:
                         kind="task_dispatched",
                         payload={
                             "task_id": packet.task_id,
-                            "stage": self.stage,
+                            "stage": active_stage,
                             "provider_id": None,
                             "vendor": None,
                             "harness": None,
@@ -947,6 +1153,7 @@ class SubprocessWorker:
                         status="failed",
                         summary=f"[{exc.code}] {summary}",
                         details={
+                            "stage": active_stage,
                             "error_code": exc.code,
                             "attempts": list(attempt_chain),
                             "lease_violation": False,
@@ -959,10 +1166,11 @@ class SubprocessWorker:
                 result = _invoke_provider_cli(
                     spec,
                     prompt,
-                    stage=self.stage,
+                    stage=active_stage,
                     cwd=self.root,
                     base_env=self._env,
                     runner=self._runner,
+                    read_only=read_only,
                 )
 
                 now_after = self._now()
@@ -991,7 +1199,7 @@ class SubprocessWorker:
                         kind="provider_fallback",
                         payload={
                             "task_id": packet.task_id,
-                            "stage": self.stage,
+                            "stage": active_stage,
                             "from_provider_id": spec.provider_id,
                             "from_vendor": spec.vendor,
                             "reason": "rate_limited",
@@ -1052,7 +1260,7 @@ class SubprocessWorker:
                         kind="task_dispatched",
                         payload={
                             "task_id": packet.task_id,
-                            "stage": self.stage,
+                            "stage": active_stage,
                             "provider_id": spec.provider_id,
                             "vendor": spec.vendor,
                             "harness": spec.harness,
@@ -1071,6 +1279,7 @@ class SubprocessWorker:
                         status="failed",
                         summary=violation_summary,
                         details={
+                            "stage": active_stage,
                             "provider_id": spec.provider_id,
                             "vendor": spec.vendor,
                             "harness": spec.harness,
@@ -1098,7 +1307,7 @@ class SubprocessWorker:
                     kind="task_dispatched",
                     payload={
                         "task_id": packet.task_id,
-                        "stage": self.stage,
+                        "stage": active_stage,
                         "provider_id": spec.provider_id,
                         "vendor": spec.vendor,
                         "harness": spec.harness,
@@ -1117,6 +1326,7 @@ class SubprocessWorker:
                     status=final_status,
                     summary=summary,
                     details={
+                        "stage": active_stage,
                         "provider_id": spec.provider_id,
                         "vendor": spec.vendor,
                         "harness": spec.harness,
@@ -1130,6 +1340,289 @@ class SubprocessWorker:
                 )
         finally:
             conn.close()
+
+
+def run_spec_advisory(
+    root: Path,
+    *,
+    run_id: str,
+    tasks: Sequence[TaskSpec] = (),
+    prompt: str | None = None,
+    policy: RoutingPolicy | None = None,
+    providers_config: Path | str | None = None,
+    ambiguity_level: int = 2,
+    task_id: str = "spec-advisory",
+    env: Mapping[str, str] | None = None,
+    runner: CommandRunner | None = None,
+    which: BinaryResolver | None = None,
+    now: datetime | None = None,
+    now_fn: Callable[[], datetime] | None = None,
+) -> SpecAdvisoryOutcome:
+    """Run a strictly read-only Stage 2 ``spec`` provider pass with 429 fallback."""
+    resolved_root = root.expanduser().resolve()
+    clean_env = dict(env) if env is not None else None
+    resolver = _make_binary_resolver(which, clean_env)
+    resolved_policy = (
+        policy
+        if policy is not None
+        else load_routing_policy(resolved_root, config_path=providers_config, which=resolver)
+    )
+    exec_runner: CommandRunner = runner if runner is not None else run_subprocess_command
+    advisory_prompt = (
+        prompt
+        if prompt is not None
+        else build_spec_advisory_prompt(
+            run_id=run_id,
+            tasks=tasks,
+            ambiguity_level=ambiguity_level,
+        )
+    )
+
+    def resolve_ts() -> datetime | None:
+        if now_fn is not None:
+            return now_fn()
+        return now
+
+    before_snapshot = snapshot_workspace(resolved_root, env=clean_env)
+    attempted_ids: set[str] = set()
+    attempt_chain: list[str] = []
+    last_rate_limit_detail = ""
+
+    conn = db.connect(resolved_root)
+    try:
+        while True:
+            ts_before = resolve_ts()
+            candidate_policy = _filter_policy_excluding_ids(resolved_policy, attempted_ids)
+            try:
+                spec = select_provider(
+                    conn,
+                    candidate_policy,
+                    stage="spec",
+                    which=resolver,
+                    now=ts_before,
+                )
+            except VisceralError as exc:
+                summary = exc.message
+                if last_rate_limit_detail:
+                    summary = f"{exc.message} (after rate-limit fallback: {last_rate_limit_detail})"
+                _record_dispatch_event(
+                    conn,
+                    run_id=run_id,
+                    kind="spec_dispatched",
+                    payload={
+                        "task_id": task_id,
+                        "stage": "spec",
+                        "provider_id": None,
+                        "vendor": None,
+                        "harness": None,
+                        "model": None,
+                        "status": "failed",
+                        "error_code": exc.code,
+                        "attempts": attempt_chain,
+                        "lease_violation": False,
+                        "offending_paths": [],
+                    },
+                    now=ts_before,
+                )
+                return SpecAdvisoryOutcome(
+                    run_id=run_id,
+                    task_id=task_id,
+                    status="failed",
+                    summary=f"[{exc.code}] {summary}",
+                    attempts=list(attempt_chain),
+                )
+
+            attempted_ids.add(spec.provider_id)
+            attempt_chain.append(spec.provider_id)
+
+            result = _invoke_provider_cli(
+                spec,
+                advisory_prompt,
+                stage="spec",
+                cwd=resolved_root,
+                base_env=clean_env,
+                runner=exec_runner,
+                read_only=True,
+            )
+
+            ts_after = resolve_ts()
+            rate_limited, rl_detail = detect_rate_limit(
+                result.exit_code,
+                result.stdout,
+                result.stderr,
+                result.last_message,
+            )
+            if rate_limited:
+                last_rate_limit_detail = f"{spec.provider_id}: {rl_detail}"
+                record_provider_attempt(
+                    conn,
+                    provider_id=spec.provider_id,
+                    vendor=spec.vendor,
+                    succeeded=False,
+                    rate_limited=True,
+                    exit_code=result.exit_code,
+                    error_summary=rl_detail,
+                    cooldown_seconds=spec.cooldown_seconds_on_limit,
+                    now=ts_after,
+                )
+                _record_dispatch_event(
+                    conn,
+                    run_id=run_id,
+                    kind="provider_fallback",
+                    payload={
+                        "task_id": task_id,
+                        "stage": "spec",
+                        "from_provider_id": spec.provider_id,
+                        "from_vendor": spec.vendor,
+                        "reason": "rate_limited",
+                        "exit_code": result.exit_code,
+                        "detail": rl_detail,
+                    },
+                    now=ts_after,
+                )
+                continue
+
+            structured_err, structured_msg = _has_structured_cli_error(result)
+            transport_ok = result.exit_code == 0 and not result.timed_out and not structured_err
+            err_summary = ""
+            if not transport_ok:
+                err_summary = (
+                    structured_msg
+                    or _compact_text(result.stderr or result.stdout)
+                    or f"exit_code={result.exit_code}"
+                )
+
+            record_provider_attempt(
+                conn,
+                provider_id=spec.provider_id,
+                vendor=spec.vendor,
+                succeeded=transport_ok,
+                rate_limited=False,
+                exit_code=result.exit_code,
+                error_summary=err_summary,
+                cooldown_seconds=spec.cooldown_seconds_on_limit,
+                now=ts_after,
+            )
+
+            after_snapshot = snapshot_workspace(resolved_root, env=clean_env)
+            changed_paths = detect_changed_paths(before_snapshot, after_snapshot)
+            offending_paths = find_lease_violations(changed_paths, ())
+
+            if offending_paths:
+                violation_summary = (
+                    f"lease_violation: read-only spec advisory {task_id!r} modified path(s): "
+                    f"{', '.join(offending_paths)}"
+                )
+                _record_dispatch_event(
+                    conn,
+                    run_id=run_id,
+                    kind="lease_violation",
+                    payload={
+                        "task_id": task_id,
+                        "provider_id": spec.provider_id,
+                        "vendor": spec.vendor,
+                        "leased_patterns": [],
+                        "offending_paths": offending_paths,
+                    },
+                    now=ts_after,
+                )
+                _record_dispatch_event(
+                    conn,
+                    run_id=run_id,
+                    kind="spec_dispatched",
+                    payload={
+                        "task_id": task_id,
+                        "stage": "spec",
+                        "provider_id": spec.provider_id,
+                        "vendor": spec.vendor,
+                        "harness": spec.harness,
+                        "model": spec.model,
+                        "status": "failed",
+                        "exit_code": result.exit_code,
+                        "attempts": attempt_chain,
+                        "summary": violation_summary,
+                        "lease_violation": True,
+                        "offending_paths": offending_paths,
+                    },
+                    now=ts_after,
+                )
+                failed_assignment = TaskProviderAssignment(
+                    task_id=task_id,
+                    stage="spec",
+                    provider_id=spec.provider_id,
+                    vendor=spec.vendor,
+                    harness=spec.harness,
+                    model=spec.model,
+                    status="failed",
+                    attempts=list(attempt_chain),
+                )
+                return SpecAdvisoryOutcome(
+                    run_id=run_id,
+                    task_id=task_id,
+                    status="failed",
+                    provider_id=spec.provider_id,
+                    vendor=spec.vendor,
+                    harness=spec.harness,
+                    model=spec.model,
+                    exit_code=result.exit_code,
+                    summary=violation_summary,
+                    attempts=list(attempt_chain),
+                    lease_violation=True,
+                    offending_paths=offending_paths,
+                    assignment=failed_assignment,
+                )
+
+            final_status: Literal["completed", "failed"] = "completed" if transport_ok else "failed"
+            summary = (
+                _extract_response_summary(result)
+                if transport_ok
+                else f"{spec.provider_id} failed (exit {result.exit_code}): {err_summary}"
+            )
+            _record_dispatch_event(
+                conn,
+                run_id=run_id,
+                kind="spec_dispatched",
+                payload={
+                    "task_id": task_id,
+                    "stage": "spec",
+                    "provider_id": spec.provider_id,
+                    "vendor": spec.vendor,
+                    "harness": spec.harness,
+                    "model": spec.model,
+                    "status": final_status,
+                    "exit_code": result.exit_code,
+                    "attempts": attempt_chain,
+                    "summary": summary,
+                    "lease_violation": False,
+                    "offending_paths": [],
+                },
+                now=ts_after,
+            )
+            assignment = TaskProviderAssignment(
+                task_id=task_id,
+                stage="spec",
+                provider_id=spec.provider_id,
+                vendor=spec.vendor,
+                harness=spec.harness,
+                model=spec.model,
+                status=final_status,
+                attempts=list(attempt_chain),
+            )
+            return SpecAdvisoryOutcome(
+                run_id=run_id,
+                task_id=task_id,
+                status=final_status,
+                provider_id=spec.provider_id,
+                vendor=spec.vendor,
+                harness=spec.harness,
+                model=spec.model,
+                exit_code=result.exit_code,
+                summary=summary,
+                attempts=list(attempt_chain),
+                assignment=assignment,
+            )
+    finally:
+        conn.close()
 
 
 # ---------------------------------------------------------------------------
@@ -1555,7 +2048,12 @@ def _collect_dispatch_telemetry(
     ).fetchall()
     for row in rows:
         kind = cast(str, row["kind"])
-        if kind not in ("task_dispatched", "task_verify_dispatched", "lease_violation"):
+        if kind not in (
+            "spec_dispatched",
+            "task_dispatched",
+            "task_verify_dispatched",
+            "lease_violation",
+        ):
             continue
         with contextlib.suppress(json.JSONDecodeError):
             payload = json.loads(cast(str, row["payload_json"]))
@@ -1591,9 +2089,15 @@ def _collect_dispatch_telemetry(
                 provider_id = payload.get("provider_id")
                 vendor = payload.get("vendor")
                 harness = payload.get("harness")
-                stage_val: Literal["implement", "verify"] = (
-                    "verify" if kind == "task_verify_dispatched" else "implement"
-                )
+                raw_stage = payload.get("stage")
+                if isinstance(raw_stage, str) and raw_stage in PROVIDER_STAGES:
+                    stage_val: ProviderStage = raw_stage
+                elif kind == "task_verify_dispatched":
+                    stage_val = "verify"
+                elif kind == "spec_dispatched":
+                    stage_val = "spec"
+                else:
+                    stage_val = "implement"
                 if (
                     isinstance(task_id, str)
                     and isinstance(provider_id, str)
@@ -1641,13 +2145,15 @@ def dispatch_waterfall(
     holder_prefix: str = "worker",
     verifier_id: str = "visceral-verifier",
     export_learnings: bool = False,
+    run_spec_stage: bool = False,
+    task_stage_resolver: TaskStageResolver | None = None,
     meta_extra: dict[str, object] | None = None,
     env: Mapping[str, str] | None = None,
     runner: CommandRunner | None = None,
     which: BinaryResolver | None = None,
     now: datetime | None = None,
 ) -> DispatchReceipt:
-    """Execute the full Visceral waterfall (recon -> plan -> run -> verify -> learn)."""
+    """Execute the full Visceral waterfall (recon -> plan -> [spec] -> run -> verify -> learn)."""
     if backend not in BACKEND_MODES:
         raise VisceralError.config_invalid(
             f"unknown backend {backend!r}; expected one of {', '.join(BACKEND_MODES)}"
@@ -1684,9 +2190,22 @@ def dispatch_waterfall(
     now_fn = (lambda: now) if now is not None else None
     if backend == "subprocess":
         assert resolved_policy is not None
+        if run_spec_stage and ambiguity_level >= 2:
+            run_spec_advisory(
+                resolved_root,
+                run_id=run_id,
+                tasks=tasks,
+                policy=resolved_policy,
+                ambiguity_level=ambiguity_level,
+                env=env,
+                runner=runner,
+                which=resolver,
+                now=now,
+            )
         worker_fn = SubprocessWorker(
             resolved_root,
             policy=resolved_policy,
+            task_stage_resolver=task_stage_resolver,
             env=env,
             runner=runner,
             which=resolver,

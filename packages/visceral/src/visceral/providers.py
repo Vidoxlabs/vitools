@@ -5,13 +5,14 @@ Zero-daemon multi-harness routing over stdlib ``tomllib`` + ``sqlite3``
 
 - :class:`ProviderSpec` — immutable configuration for one CLI provider
   (``provider_id``, ``vendor``, ``harness``, ``binary``, ``model``,
-  ``fallback_models``, ``stages``, ``priority``,
+  ``fallback_models``, ``stages``, ``priority``, ``stage_priorities``,
   ``window_5h_cap_requests``, ``cooldown_seconds_on_limit``,
   ``timeout_seconds``, ``extra_args``, ``zero_retention``,
   ``preserve_env``, ``description``).
 - :class:`RoutingPolicy` — loaded from ``<root>/.visceral/providers.toml``
   or an explicit ``--providers-config`` path (top-level ``version = 1``,
-  optional ``[metadata]`` table, and ``[[providers]]`` entries), falling
+  optional ``[metadata]`` table including ``stage_priority_overrides``, and
+  ``[[providers]]`` entries), falling
   back to safe built-in binary discovery on ``PATH`` when no TOML file
   exists. Malformed paths, invalid TOML, or schema violations raise
   :meth:`VisceralError.config_invalid` (``VISCERAL_CONFIG_INVALID``,
@@ -21,7 +22,7 @@ Zero-daemon multi-harness routing over stdlib ``tomllib`` + ``sqlite3``
   (for cross-lab verification), binary presence via :func:`shutil.which`,
   active rate-limit cooldown, and rolling 5-hour request cap (auto-resetting
   windows ``>= 5 hours`` old), ordering deterministically by
-  ``(priority, consecutive_failures, provider_id)``.
+  ``(effective_priority, consecutive_failures, provider_id)``.
 - :func:`record_provider_attempt` — atomic ``BEGIN IMMEDIATE`` ledger
   update via :func:`visceral.db.write_transaction`.
 
@@ -37,7 +38,7 @@ import json
 import shutil
 import sqlite3
 import tomllib
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -136,6 +137,7 @@ class ProviderSpec(BaseModel):
     fallback_models: list[str] = Field(default_factory=list)
     stages: list[ProviderStage]
     priority: StrictInt = 100
+    stage_priorities: dict[ProviderStage, StrictInt] = Field(default_factory=dict)
     window_5h_cap_requests: StrictInt | None = Field(default=None, ge=0)
     cooldown_seconds_on_limit: StrictInt = Field(default=DEFAULT_COOLDOWN_SECONDS, ge=0)
     timeout_seconds: StrictInt = Field(default=DEFAULT_TIMEOUT_SECONDS, ge=1)
@@ -187,6 +189,15 @@ class ProviderSpec(BaseModel):
             if item not in deduped:
                 deduped.append(item)
         return deduped
+
+    @field_validator("stage_priorities", mode="before")
+    @classmethod
+    def _check_stage_priorities(cls, value: object) -> dict[object, object]:
+        if value is None:
+            return {}
+        if not isinstance(value, Mapping):
+            raise ValueError("stage_priorities must be a mapping of stage to integer priority")
+        return dict(value)
 
     @field_validator("extra_args", mode="before")
     @classmethod
@@ -442,6 +453,7 @@ class ProviderStatus(BaseModel):
     fallback_models: list[str] = Field(default_factory=list)
     stages: list[ProviderStage]
     priority: int
+    effective_priority: int
     zero_retention: bool = False
     window_5h_cap_requests: int | None = None
     window_started_at: str | None = None
@@ -578,6 +590,35 @@ def _validate_stage(stage: str) -> ProviderStage:
     return stage
 
 
+def resolve_effective_priority(
+    spec: ProviderSpec,
+    policy: RoutingPolicy,
+    stage: ProviderStage | None = None,
+) -> int:
+    """Resolve the effective priority of ``spec`` for ``stage`` under ``policy``.
+
+    Precedence when ``stage`` is provided:
+    1. ``spec.stage_priorities[stage]`` if present,
+    2. ``policy.metadata["stage_priority_overrides"][stage][spec.provider_id]``
+       if it is an ``int`` (and not ``bool``),
+    3. ``spec.priority``.
+
+    When ``stage`` is ``None``, ``effective_priority == spec.priority``.
+    """
+    if stage is None:
+        return spec.priority
+    if stage in spec.stage_priorities:
+        return spec.stage_priorities[stage]
+    raw_overrides = policy.metadata.get("stage_priority_overrides")
+    if isinstance(raw_overrides, Mapping):
+        stage_overrides = raw_overrides.get(stage)
+        if isinstance(stage_overrides, Mapping):
+            candidate = stage_overrides.get(spec.provider_id)
+            if isinstance(candidate, int) and not isinstance(candidate, bool):
+                return candidate
+    return spec.priority
+
+
 def _row_to_state_record(row: sqlite3.Row) -> ProviderStateRecord:
     raw_meta = cast(str, row["meta_json"]) if row["meta_json"] is not None else "{}"
     try:
@@ -705,6 +746,8 @@ def _evaluate_policy(
         if spec.window_5h_cap_requests is not None:
             remaining = max(0, spec.window_5h_cap_requests - effective_requests)
 
+        effective_priority = resolve_effective_priority(spec, policy, stage)
+
         status = ProviderStatus(
             provider_id=spec.provider_id,
             vendor=spec.vendor,
@@ -716,6 +759,7 @@ def _evaluate_policy(
             fallback_models=list(spec.fallback_models),
             stages=list(spec.stages),
             priority=spec.priority,
+            effective_priority=effective_priority,
             zero_retention=spec.zero_retention,
             window_5h_cap_requests=spec.window_5h_cap_requests,
             window_started_at=effective_started,
@@ -730,7 +774,7 @@ def _evaluate_policy(
             eligible=not reasons,
             ineligible_reasons=reasons,
         )
-        sort_key = (spec.priority, consecutive_failures, spec.provider_id)
+        sort_key = (effective_priority, consecutive_failures, spec.provider_id)
         evaluated.append((sort_key, spec, status))
 
     if persist_window_resets and conn is not None and expired_to_reset:
@@ -791,9 +835,10 @@ def list_eligible_providers(
 ) -> list[ProviderSpec]:
     """Return all eligible :class:`ProviderSpec` candidates in deterministic priority order.
 
-    Orders by ``(priority, consecutive_failures, provider_id)`` and auto-resets
-    any expired 5-hour rolling windows (``now - window_started_at >= 5 hours``).
-    Returns ``[]`` when no candidate qualifies.
+    Orders by ``(effective_priority, consecutive_failures, provider_id)`` and
+    auto-resets any expired 5-hour rolling windows
+    (``now - window_started_at >= 5 hours``). Returns ``[]`` when no candidate
+    qualifies.
     """
     validated_stage = _validate_stage(stage)
     now_dt, now_iso = _resolve_now(now)
@@ -829,7 +874,7 @@ def select_provider(
     ``cooldown_until`` NULL or ``<= now_iso``, and active 5-hour rolling
     ``window_requests`` below ``window_5h_cap_requests`` (auto-resetting the 5h
     counter when ``now - window_started_at >= 5 hours``). Orders
-    deterministically by ``(priority, consecutive_failures, provider_id)``.
+    deterministically by ``(effective_priority, consecutive_failures, provider_id)``.
 
     Raises :meth:`VisceralError.provider_unavailable`
     (``VISCERAL_PROVIDER_UNAVAILABLE``, exit 3) when no provider is eligible.
@@ -1004,9 +1049,14 @@ def format_quota_report(report: QuotaReport) -> str:
         state = "eligible" if item.eligible else f"skip({','.join(item.ineligible_reasons)})"
         install_tag = "installed" if item.installed else "missing"
         cooldown_tag = f" cooldown_until={item.cooldown_until}" if item.cooldown_active else ""
+        prio_tag = (
+            f"{item.effective_priority}(base={item.priority})"
+            if item.effective_priority != item.priority
+            else f"{item.priority}"
+        )
         lines.append(
             f"  {item.provider_id} [{item.vendor}/{item.harness}] "
-            f"prio={item.priority} bin={item.binary}({install_tag}) "
+            f"prio={prio_tag} bin={item.binary}({install_tag}) "
             f"5h={cap} fails={item.consecutive_failures}{cooldown_tag} -> {state}"
         )
     return "\n".join(lines)

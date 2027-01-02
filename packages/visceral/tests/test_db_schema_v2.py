@@ -70,15 +70,15 @@ def _make_v1_db(db_path: Path) -> None:
 
 
 def test_schema_version_is_two() -> None:
-    """WO-V1a deliberately bumped the schema to version 2."""
-    assert db.SCHEMA_VERSION == 2
+    """Schema version bumped from 2 (WO-V1a) to 3 (provider_state)."""
+    assert db.SCHEMA_VERSION == 3
 
 
 def test_fresh_db_has_v2_columns(tmp_path: Path) -> None:
-    """A fresh database carries resolved_at and meta_json plus user_version=2."""
+    """A fresh database carries resolved_at and meta_json plus user_version=3."""
     conn = db.connect_at(tmp_path / "state.db")
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
         assert "resolved_at" in _column_names(conn, "plan_critiques")
         assert "meta_json" in _column_names(conn, "tasks")
     finally:
@@ -91,7 +91,7 @@ def test_v1_database_migrates_preserving_rows(tmp_path: Path) -> None:
     _make_v1_db(db_path)
     conn = db.connect_at(db_path)
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
         assert "resolved_at" in _column_names(conn, "plan_critiques")
         assert "meta_json" in _column_names(conn, "tasks")
         critique = conn.execute(
@@ -115,7 +115,7 @@ def test_migration_is_idempotent_on_reconnect(tmp_path: Path) -> None:
     db.connect_at(db_path).close()
     conn = db.connect_at(db_path)
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
         count = conn.execute("SELECT COUNT(*) FROM plan_critiques").fetchone()
         assert count is not None and count[0] == 1
     finally:

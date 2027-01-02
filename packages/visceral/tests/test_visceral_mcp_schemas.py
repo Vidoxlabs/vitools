@@ -85,3 +85,18 @@ def test_visceral_plan_schema_has_r4m2_params() -> None:
     required = plan_schema.get("required", [])
     assert "tasks" not in required
     assert "run_id" in required
+
+
+def test_visceral_run_and_verify_expose_backend_and_providers_config() -> None:
+    """visceral_run and visceral_verify expose optional backend/providers_config params."""
+    tools = {tool.name: tool for tool in _tools()}  # type: ignore[attr-defined]
+    run_props = tools["visceral_run"].input_schema.get("properties", {})  # type: ignore[attr-defined]
+    assert "backend" in run_props
+    assert "providers_config" in run_props
+    assert "backend" not in tools["visceral_run"].input_schema.get("required", [])  # type: ignore[attr-defined]
+
+    verify_props = tools["visceral_verify"].input_schema.get("properties", {})  # type: ignore[attr-defined]
+    assert "backend" in verify_props
+    assert "providers_config" in verify_props
+    assert "check_cmd" in verify_props
+    assert "backend" not in tools["visceral_verify"].input_schema.get("required", [])  # type: ignore[attr-defined]

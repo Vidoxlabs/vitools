@@ -2,7 +2,8 @@
 
 Subcommands: ``doctor``, ``status``, ``init-agents``, ``unlock-stale``,
 ``recon``, ``plan``, ``run``, ``claim``, ``checkpoint``, ``verify``,
-``learn``, ``resolve-critique``; plus ``--version``. Exit codes follow
+``learn``, ``resolve-critique``, ``quota``, ``dispatch``; plus ``--version``.
+Exit codes follow
 :mod:`visceral.errors` (0 success, 1 internal, 2 usage-class, 3 domain
 blocked state, 4 lease contention, 5 doctor failures); argparse usage
 errors exit 2. All diagnostics go to stderr; stdout carries only command
@@ -15,9 +16,9 @@ are stdlib-only plus the light visceral modules (``visceral``,
 ``visceral.errors``, ``visceral.paths`` — all stdlib-only themselves), so
 ``visceral --version`` / ``--help`` stay fast and work even in a bare
 install; every heavy module (orchestrator/planner/learning/bootstrap/
-doctor, and through them pydantic) is imported INSIDE the command
-functions. ``tests/test_visceral_lazy_imports.py`` proves it in a
-subprocess with a meta-path import blocker.
+doctor/providers/dispatch, and through them pydantic) is imported INSIDE
+the command functions. ``tests/test_visceral_lazy_imports.py`` proves it
+in a subprocess with a meta-path import blocker.
 
 argv choices (documented)
 -------------------------
@@ -29,8 +30,13 @@ argv choices (documented)
   task_id/title/patterns/depends_on/acceptance). Triage inputs default to
   ``--estimated-files 5 --cross-module 1 --ambiguity-level 1 --risk-level 1``
   (complexity score 4 -> ``lite_swarm``).
-- ``run`` executes stage 3 with the no-op WorkerFn seam (plug a real seam
-  via the Python API); ``verify`` likewise uses the no-op VerifierFn.
+- ``run`` and ``verify`` default to ``--backend noop`` (deterministic offline
+  seam) and accept ``--backend subprocess`` + ``--providers-config PATH``
+  for headless CLI worker dispatch and cross-lab verification.
+- ``quota`` inspects provider eligibility, rolling 5-hour request windows,
+  installed binaries, and active cooldowns read-only.
+- ``dispatch`` executes the full 4-stage waterfall (``recon`` -> ``plan`` ->
+  ``run`` -> ``verify`` -> ``learn``) and emits a structured receipt.
 - ``init-agents --target`` defaults to ``auto`` (detect from env/config
   markers; see :mod:`visceral.bootstrap`).
 """
@@ -72,6 +78,12 @@ CHECKPOINT_STATUSES: tuple[str, ...] = (
     "skipped",
     "verified",
 )
+
+#: ``--backend`` choices (drift-guarded against dispatch.BACKEND_MODES).
+BACKEND_CHOICES: tuple[str, ...] = ("noop", "subprocess")
+
+#: ``quota --stage`` choices (drift-guarded against providers.PROVIDER_STAGES).
+QUOTA_STAGES: tuple[str, ...] = ("recon", "spec", "implement", "verify")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -154,6 +166,18 @@ def _build_parser() -> argparse.ArgumentParser:
     run = subparsers.add_parser("run", help="stage 3: execute waves with the worker seam")
     run.add_argument("--run-id", required=True)
     run.add_argument("--holder-prefix", default="worker")
+    run.add_argument(
+        "--backend",
+        choices=list(BACKEND_CHOICES),
+        default="noop",
+        help="worker execution backend (default: noop)",
+    )
+    run.add_argument(
+        "--providers-config",
+        default=None,
+        metavar="PATH",
+        help="path to providers.toml routing policy",
+    )
     add_root_and_json(run)
 
     claim = subparsers.add_parser("claim", help="stage 3: lease a task's patterns")
@@ -175,6 +199,24 @@ def _build_parser() -> argparse.ArgumentParser:
     verify = subparsers.add_parser("verify", help="stage 4: verify completed tasks")
     verify.add_argument("--run-id", required=True)
     verify.add_argument("--verifier-id", default="visceral-verifier")
+    verify.add_argument(
+        "--backend",
+        choices=list(BACKEND_CHOICES),
+        default="noop",
+        help="verification backend (default: noop)",
+    )
+    verify.add_argument(
+        "--providers-config",
+        default=None,
+        metavar="PATH",
+        help="path to providers.toml routing policy",
+    )
+    verify.add_argument(
+        "--check-cmd",
+        default=None,
+        metavar="CMD",
+        help="optional deterministic check command executed without a shell",
+    )
     add_root_and_json(verify)
 
     learn = subparsers.add_parser("learn", help="stage 4: record outcome-derived learnings")
@@ -203,6 +245,81 @@ def _build_parser() -> argparse.ArgumentParser:
         help="resolve without finalizing the plan",
     )
     add_root_and_json(resolve_critique)
+
+    quota = subparsers.add_parser(
+        "quota",
+        help="inspect provider eligibility, 5h windows, binaries, and cooldowns",
+    )
+    quota.add_argument(
+        "--providers-config",
+        default=None,
+        metavar="PATH",
+        help="path to providers.toml routing policy",
+    )
+    quota.add_argument(
+        "--stage",
+        choices=list(QUOTA_STAGES),
+        default=None,
+        help="filter provider eligibility to one waterfall stage",
+    )
+    add_root_and_json(quota)
+
+    dispatch = subparsers.add_parser(
+        "dispatch",
+        help="execute full waterfall (recon -> plan -> run -> verify -> learn)",
+    )
+    dispatch.add_argument("--run-id", required=True)
+    dispatch.add_argument(
+        "--task",
+        action="append",
+        default=None,
+        metavar="JSON",
+        help="one task spec as a JSON object (repeatable)",
+    )
+    dispatch.add_argument("--tasks-file", default=None, help="JSON file with a list of task specs")
+    dispatch.add_argument(
+        "--from-handoff",
+        default=None,
+        metavar="PATH",
+        help="crucible handoff.json to load task specs from (composable with --task/--tasks-file)",
+    )
+    dispatch.add_argument(
+        "--pattern",
+        action="append",
+        default=None,
+        metavar="GLOB",
+        help="restrict recon scan to matching repo-relative globs (repeatable)",
+    )
+    dispatch.add_argument("--estimated-files", type=int, default=5)
+    dispatch.add_argument("--cross-module", type=int, default=1)
+    dispatch.add_argument("--ambiguity-level", type=int, default=1)
+    dispatch.add_argument("--risk-level", type=int, default=1)
+    dispatch.add_argument(
+        "--providers-config",
+        default=None,
+        metavar="PATH",
+        help="path to providers.toml routing policy",
+    )
+    dispatch.add_argument(
+        "--backend",
+        choices=list(BACKEND_CHOICES),
+        default="noop",
+        help="worker and verifier backend (default: noop)",
+    )
+    dispatch.add_argument(
+        "--check-cmd",
+        default=None,
+        metavar="CMD",
+        help="optional deterministic check command executed without a shell",
+    )
+    dispatch.add_argument("--holder-prefix", default="worker")
+    dispatch.add_argument("--verifier-id", default="visceral-verifier")
+    dispatch.add_argument(
+        "--export-learnings",
+        action="store_true",
+        help="also export .visceral/learnings.jsonl after stage 4",
+    )
+    add_root_and_json(dispatch)
 
     return parser
 
@@ -400,12 +517,25 @@ def _cmd_plan(args: argparse.Namespace) -> int:
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
-    from visceral.orchestrator import noop_worker, run
+    from visceral.orchestrator import WorkerFn, noop_worker, run
+
+    root = _resolve_root(args.root)
+    worker_fn: WorkerFn = noop_worker
+    if args.backend == "subprocess":
+        from visceral.dispatch import SubprocessWorker
+        from visceral.providers import load_routing_policy
+
+        policy = load_routing_policy(root, config_path=args.providers_config)
+        worker_fn = SubprocessWorker(root, policy=policy)
+    elif args.providers_config is not None:
+        from visceral.providers import load_routing_policy
+
+        load_routing_policy(root, config_path=args.providers_config)
 
     summary = run(
-        _resolve_root(args.root),
+        root,
         run_id=args.run_id,
-        worker=noop_worker,
+        worker=worker_fn,
         holder_prefix=args.holder_prefix,
     )
     if args.json:
@@ -454,12 +584,30 @@ def _cmd_checkpoint(args: argparse.Namespace) -> int:
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
-    from visceral.orchestrator import noop_verifier, verify
+    from visceral.orchestrator import VerifierFn, noop_verifier, verify
+
+    root = _resolve_root(args.root)
+    verifier_fn: VerifierFn = noop_verifier
+    if args.backend == "subprocess":
+        from visceral.dispatch import CrossLabVerifier
+        from visceral.providers import load_routing_policy
+
+        policy = load_routing_policy(root, config_path=args.providers_config)
+        verifier_fn = CrossLabVerifier(root, policy=policy, check_cmd=args.check_cmd)
+    else:
+        if args.providers_config is not None:
+            from visceral.providers import load_routing_policy
+
+            load_routing_policy(root, config_path=args.providers_config)
+        if args.check_cmd is not None:
+            from visceral.dispatch import DeterministicCheckVerifier
+
+            verifier_fn = DeterministicCheckVerifier(root, check_cmd=args.check_cmd)
 
     summary = verify(
-        _resolve_root(args.root),
+        root,
         run_id=args.run_id,
-        verifier=noop_verifier,
+        verifier=verifier_fn,
         verifier_id=args.verifier_id,
     )
     if args.json:
@@ -506,6 +654,72 @@ def _cmd_resolve_critique(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_quota(args: argparse.Namespace) -> int:
+    from visceral import db
+    from visceral.providers import format_quota_report, inspect_providers, load_routing_policy
+
+    root: Path | None = None
+    if args.root is not None:
+        root = _resolve_root(args.root)
+    else:
+        try:
+            root = _resolve_root(None)
+        except VisceralPathError:
+            if args.providers_config is None:
+                raise
+
+    policy = load_routing_policy(root, config_path=args.providers_config)
+    conn = None
+    try:
+        if root is not None and db.state_db_path(root).exists():
+            conn = db.connect(root)
+        report = inspect_providers(conn, policy, stage=args.stage)
+    finally:
+        if conn is not None:
+            conn.close()
+
+    if args.json:
+        _emit_json(report)
+    else:
+        print(format_quota_report(report))
+    return 0
+
+
+def _cmd_dispatch(args: argparse.Namespace) -> int:
+    from visceral.dispatch import DispatchBackend, dispatch_waterfall, format_dispatch_receipt
+    from visceral.providers import RoutingPolicy, load_routing_policy
+
+    root = _resolve_root(args.root)
+    tasks, meta_extra = _parse_tasks(args, root)
+    policy: RoutingPolicy | None = None
+    if args.backend == "subprocess" or args.providers_config is not None:
+        policy = load_routing_policy(root, config_path=args.providers_config)
+    backend: DispatchBackend = "subprocess" if args.backend == "subprocess" else "noop"
+    receipt = dispatch_waterfall(
+        root,
+        run_id=args.run_id,
+        tasks=tasks,
+        backend=backend,
+        providers_config=args.providers_config,
+        policy=policy,
+        check_cmd=args.check_cmd,
+        recon_patterns=args.pattern,
+        estimated_files=args.estimated_files,
+        cross_module=args.cross_module,
+        ambiguity_level=args.ambiguity_level,
+        risk_level=args.risk_level,
+        holder_prefix=args.holder_prefix,
+        verifier_id=args.verifier_id,
+        export_learnings=args.export_learnings,
+        meta_extra=meta_extra,
+    )
+    if args.json:
+        _emit_json(receipt)
+    else:
+        print(format_dispatch_receipt(receipt))
+    return 0
+
+
 _COMMANDS = {
     "doctor": _cmd_doctor,
     "status": _cmd_status,
@@ -519,6 +733,8 @@ _COMMANDS = {
     "verify": _cmd_verify,
     "learn": _cmd_learn,
     "resolve-critique": _cmd_resolve_critique,
+    "quota": _cmd_quota,
+    "dispatch": _cmd_dispatch,
 }
 
 

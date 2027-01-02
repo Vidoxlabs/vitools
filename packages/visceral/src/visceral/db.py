@@ -70,6 +70,11 @@ see :mod:`visceral.planner` and :mod:`visceral.learning`):
   kept in sync by the ``learnings_ai``/``learnings_ad``/``learnings_au``
   triggers, so keyword search over learnings needs no application-side
   index maintenance.
+- ``provider_state(provider_id PK, vendor, window_started_at,
+  window_requests, cooldown_until, consecutive_failures, last_exit_code,
+  last_error, meta_json, updated_at)`` — per-provider rolling 5-hour
+  request window, rate-limit cooldown, and consecutive-failure ledger
+  (added in schema v3; see :mod:`visceral.providers`).
 
 All runtime SQL lives in this package (``SCHEMA_STATEMENTS`` below):
 standalone ``uvx --from git+...#subdirectory=packages/visceral`` installs
@@ -97,7 +102,20 @@ DB_FILENAME = "state.db"
 GITIGNORE_FILENAME = ".gitignore"
 
 #: Current schema version, stored in ``PRAGMA user_version``.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+
+_PROVIDER_STATE_DDL = """CREATE TABLE IF NOT EXISTS provider_state (
+        provider_id TEXT PRIMARY KEY,
+        vendor TEXT NOT NULL,
+        window_started_at TEXT,
+        window_requests INTEGER NOT NULL DEFAULT 0,
+        cooldown_until TEXT,
+        consecutive_failures INTEGER NOT NULL DEFAULT 0,
+        last_exit_code INTEGER,
+        last_error TEXT NOT NULL DEFAULT '',
+        meta_json TEXT NOT NULL DEFAULT '{}',
+        updated_at TEXT NOT NULL
+    )"""
 
 #: Incremental migrations keyed by the version being upgraded FROM. Each
 #: entry holds the statements that bring a database from version N to
@@ -108,11 +126,14 @@ SCHEMA_VERSION = 2
 #: v1 -> v2 (WO-V1a): plan_critiques gains ``resolved_at`` (NULL while a
 #: critique is unresolved) and tasks gains ``meta_json`` (Worker Handoff
 #: Packet JSON persisted by visceral.planner).
+#: v2 -> v3: adds ``provider_state`` for rolling quota windows, rate-limit
+#: cooldowns, and provider failure tracking (visceral.providers).
 MIGRATIONS: dict[int, tuple[str, ...]] = {
     1: (
         "ALTER TABLE plan_critiques ADD COLUMN resolved_at TEXT",
         "ALTER TABLE tasks ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
     ),
+    2: (_PROVIDER_STATE_DDL,),
 }
 
 #: ``busy_timeout`` pragma value in milliseconds (owner contract: 5000).
@@ -232,6 +253,7 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         INSERT INTO learnings_fts(rowid, pattern, note)
         VALUES (new.rowid, new.pattern, new.note);
     END""",
+    _PROVIDER_STATE_DDL,
 )
 
 

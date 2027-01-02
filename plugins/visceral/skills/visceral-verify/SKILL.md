@@ -30,9 +30,12 @@ read-only plus run checks, never Write/Edit).
 
 ## How `visceral_verify` works
 
-- Call `visceral_verify` with `run_id` and an optional `verifier_id`
-  (default `visceral-verifier`); CLI equivalent: `visceral verify --run-id
-  ID [--verifier-id ID] [--json]`.
+- Call `visceral_verify` with `run_id`, optional `verifier_id` (default
+  `visceral-verifier`), optional `backend` (`"noop"` default or
+  `"subprocess"`), optional `providers_config`, and optional `check_cmd`;
+  CLI equivalent: `visceral verify --run-id ID [--verifier-id ID]
+  [--backend noop|subprocess] [--providers-config PATH] [--check-cmd CMD]
+  [--json]`.
 - The stage runs the VerifierFn seam over the run's **`completed` tasks
   only**; tasks in any other status are reported in the summary's `skipped`
   list and are never verified.
@@ -44,12 +47,15 @@ read-only plus run checks, never Write/Edit).
   `completed` — it is not retried or rolled back automatically.
 - A raising VerifierFn is contained: the exception is recorded as a
   `failed` outcome with the error in the evidence, and the pass continues.
-- Over MCP and CLI the stage uses the documented **no-op verifier seam**,
-  which passes every completed task without running checks (labeled as a
-  no-op in its evidence). A real verifier plugs in via the Python API
-  (`visceral.orchestrator.VerifierFn`, a plain callable over the task's
-  Handoff Packet returning a `VerificationOutcome` with `status`
-  `passed`/`failed` and an `evidence` dict).
+- By default (`backend="noop"`), MCP and CLI verification use the documented
+  **no-op verifier seam**, passing every completed task without running
+  external checks (unless `check_cmd` is provided, which runs via
+  `shlex.split` with `shell=False`). When `backend="subprocess"` is passed,
+  `CrossLabVerifier` reads each task's worker `vendor` from dispatch metadata
+  and selects a read-only verifier provider with `exclude_vendors={worker_vendor}`
+  so a task is never verified by the same model lab that implemented it when
+  a second lab is available, combining optional `check_cmd` execution with a
+  read-only diff and acceptance audit.
 - The returned `VerifySummary` lists `verified`, `failed`, and `skipped`
   task ids.
 
@@ -120,6 +126,8 @@ tasks it verifies must have been planned and executed first.
 | `VISCERAL_UNRESOLVED_BLOCKERS` | 3 | The plan never finalized: unresolved full_swarm blocker critiques (verification cannot start from an unfinalized plan) |
 | `VISCERAL_DOCTOR_FAILED` | 5 | One or more offline doctor checks failed (CLI; the MCP tool returns the report instead) |
 | `VISCERAL_PLAN_INVALID` | 2 | The run has no valid plan metadata (a recon-only run cannot be verified against a plan) |
+| `VISCERAL_CONFIG_INVALID` | 2 | Invalid `providers.toml` path, schema, or `check_cmd` quoting |
+| `VISCERAL_PROVIDER_UNAVAILABLE` | 3 | No eligible verifier CLI provider available for stage `verify` |
 | (internal) | 1 | Unexpected internal error |
 
 Every `VisceralError` carries a `remediation` string; the CLI prints

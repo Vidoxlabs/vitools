@@ -35,6 +35,9 @@ ERROR_EXIT_CODES: dict[str, int] = {
     "VISCERAL_DOCTOR_FAILED": 5,
     # R4-M2 additions:
     "VISCERAL_INVALID_HANDOFF": 2,
+    # Provider routing & quota ledger additions:
+    "VISCERAL_CONFIG_INVALID": 2,
+    "VISCERAL_PROVIDER_UNAVAILABLE": 3,
 }
 
 #: Default remediation guidance per error code.
@@ -90,6 +93,18 @@ DEFAULT_REMEDIATIONS: dict[str, str] = {
         "and every file pattern must be a safe relative POSIX path inside "
         "the coordination root (no traversal, absolute paths, or symlink "
         "escapes)."
+    ),
+    "VISCERAL_CONFIG_INVALID": (
+        "Fix the provider routing policy (.visceral/providers.toml or "
+        "--providers-config): supply a readable TOML file with version = 1 "
+        "and [[providers]] entries declaring valid provider_id, vendor, "
+        "harness, binary, and stages."
+    ),
+    "VISCERAL_PROVIDER_UNAVAILABLE": (
+        "No eligible provider is available for the requested stage: ensure at "
+        "least one configured CLI binary is installed on PATH, wait for active "
+        "rate-limit cooldowns or 5-hour rolling request windows to reset, or "
+        "adjust providers.toml."
     ),
 }
 
@@ -167,3 +182,13 @@ class VisceralError(Exception):
     def invalid_handoff(cls, message: str) -> VisceralError:
         """Invalid crucible handoff.json input (R4-M2)."""
         return cls.of("VISCERAL_INVALID_HANDOFF", message)
+
+    @classmethod
+    def config_invalid(cls, message: str) -> VisceralError:
+        """Invalid provider routing TOML path, syntax, or schema."""
+        return cls.of("VISCERAL_CONFIG_INVALID", message)
+
+    @classmethod
+    def provider_unavailable(cls, message: str) -> VisceralError:
+        """No eligible CLI provider available for the requested stage."""
+        return cls.of("VISCERAL_PROVIDER_UNAVAILABLE", message)

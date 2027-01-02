@@ -15,9 +15,17 @@ from pathlib import Path
 import pytest
 from visceral import __version__, db
 from visceral.bootstrap import HARNESSES
-from visceral.cli import CHECKPOINT_STATUSES, INIT_AGENTS_TARGETS, main
+from visceral.cli import (
+    BACKEND_CHOICES,
+    CHECKPOINT_STATUSES,
+    INIT_AGENTS_TARGETS,
+    QUOTA_STAGES,
+    main,
+)
+from visceral.dispatch import BACKEND_MODES
 from visceral.leases import acquire_lease
 from visceral.orchestrator import TASK_STATUSES
+from visceral.providers import PROVIDER_STAGES
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -71,6 +79,8 @@ def test_help_flag(capsys: pytest.CaptureFixture[str]) -> None:
         "verify",
         "learn",
         "resolve-critique",
+        "quota",
+        "dispatch",
     ):
         assert command in out
 
@@ -717,3 +727,73 @@ def test_init_agents_targets_match_bootstrap_harnesses() -> None:
 def test_checkpoint_statuses_match_orchestrator() -> None:
     """The CLI's hardcoded status choices stay in sync with TASK_STATUSES."""
     assert list(CHECKPOINT_STATUSES) == list(TASK_STATUSES)
+
+
+def test_backend_and_quota_stage_choices_match_dispatch_and_providers() -> None:
+    """The CLI's backend and quota stage tuples match dispatch/providers constants."""
+    assert list(BACKEND_CHOICES) == list(BACKEND_MODES)
+    assert list(QUOTA_STAGES) == list(PROVIDER_STAGES)
+
+
+def test_quota_json_on_fresh_root_creates_no_state_dir(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`visceral quota --json` is read-only on a fresh root (no .visceral created)."""
+    root = _repo(tmp_path)
+    code = main(["quota", "--stage", "implement", "--root", str(root), "--json"])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["policy_source"] == "builtin"
+    assert payload["stage"] == "implement"
+    assert isinstance(payload["providers"], list)
+    assert not (root / ".visceral").exists()
+
+
+def test_quota_invalid_providers_config_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Missing --providers-config file exits 2 with VISCERAL_CONFIG_INVALID."""
+    root = _repo(tmp_path)
+    code = main(
+        [
+            "quota",
+            "--providers-config",
+            str(root / "missing-providers.toml"),
+            "--root",
+            str(root),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "VISCERAL_CONFIG_INVALID" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_dispatch_noop_pipeline_through_cli(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`visceral dispatch` with default --backend noop runs full waterfall offline."""
+    root = _repo(tmp_path)
+    code = main(
+        [
+            "dispatch",
+            "--run-id",
+            "run-dispatch-noop",
+            "--task",
+            _task_json(),
+            "--export-learnings",
+            "--root",
+            str(root),
+            "--json",
+        ]
+    )
+    assert code == 0
+    receipt = json.loads(capsys.readouterr().out)
+    assert receipt["run_id"] == "run-dispatch-noop"
+    assert receipt["backend"] == "noop"
+    assert receipt["executed"] == ["task-a"]
+    assert receipt["verified"] == ["task-a"]
+    assert receipt["failed"] == []
+    assert receipt["provider_assignments"] == []
+    assert receipt["lease_violations"] == []
+    assert (root / ".visceral" / "learnings.jsonl").is_file()

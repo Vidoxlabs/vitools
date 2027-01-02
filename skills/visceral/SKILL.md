@@ -33,9 +33,10 @@ every harness subagent opens the same database file directly.
 - `<root>/.visceral/` holds `state.db` (the auto-written `.gitignore`
   ignores only `state.db*`), `plans/<run_id>.md` (rendered plan documents),
   and `learnings.jsonl` (the trackable export).
-- The database schema version is 2 (`PRAGMA user_version`); `visceral
-  doctor` reports it and warns on a mismatch (newer databases stay
-  forward-compatible).
+- The database schema version is 3 (`PRAGMA user_version`), adding the
+  `provider_state` table for rolling 5-hour quota windows and rate-limit
+  cooldowns; `visceral doctor` reports it and warns on a mismatch (newer
+  databases stay forward-compatible, older v1/v2 databases migrate in place).
 
 ## When to use Visceral vs fast paths
 
@@ -100,35 +101,52 @@ leases). The CLI defaults (`--estimated-files 5 --cross-module 1
 | `visceral_plan` | Stage 2: triage, create the wave plan, and finalize it (fail-closed gate) |
 | `visceral_claim` | Stage 3: acquire one file-pattern lease per task pattern and mark the task claimed |
 | `visceral_checkpoint` | Stage 3: apply a validated task status transition and record the event |
-| `visceral_run` | Stage 3 driver: walk the waves, claim -> worker seam -> checkpoint (no-op worker seam over MCP) |
-| `visceral_verify` | Stage 4: run the verifier seam over the run's completed tasks (no-op verifier seam over MCP) |
+| `visceral_run` | Stage 3 driver: walk the waves, claim -> worker seam -> checkpoint (`backend="noop"` default, or `backend="subprocess"` with `providers_config`) |
+| `visceral_verify` | Stage 4: run the verifier seam over completed tasks (`backend="noop"` default, or `backend="subprocess"` cross-lab verifier + optional `check_cmd`) |
 | `visceral_learn` | Stage 4: record outcome-derived per-pattern learnings, optionally exporting `learnings.jsonl` |
 
 Domain failures surface as MCP `ToolError` with the error code contained in
-the text. Real worker, verifier, and critic seams plug in via the Python API
-(`visceral.orchestrator`, `visceral.planner`); the MCP and CLI surfaces use
-the documented no-op seams, labeled as no-ops in their output.
+the text. By default (`backend="noop"`), `visceral_run` and `visceral_verify`
+use the deterministic offline no-op seams; passing `backend="subprocess"`
+activates headless CLI provider routing (`visceral.providers`,
+`visceral.dispatch`) with child-environment scrubbing, HTTP 429 cooldown
+fallback, lease-containment checks, and cross-vendor verification.
 
 ## CLI commands (binary `visceral`)
 
 ```sh
 visceral doctor [--root PATH] [--json]
 visceral status [--run-id ID] [--root PATH] [--json]
+visceral quota [--providers-config PATH] [--stage recon|spec|implement|verify] [--root PATH] [--json]
 visceral init-agents [--target auto|claude-code|codex|cursor|mistral-vibe|antigravity|opencode] [--root PATH] [--json]
 visceral unlock-stale [--root PATH] [--json]
 visceral recon --run-id ID [--pattern GLOB ...] [--root PATH] [--json]
-visceral plan --run-id ID (--task '<json>' ... | --tasks-file PATH) \
+visceral plan --run-id ID (--task '<json>' ... | --tasks-file PATH | --from-handoff PATH) \
   [--estimated-files N] [--cross-module N] [--ambiguity-level N] [--risk-level N] [--root PATH] [--json]
-visceral run --run-id ID [--holder-prefix PREFIX] [--root PATH] [--json]
+visceral resolve-critique --run-id ID --critique-id ID [--critique-id ID ...] [--note TEXT] [--no-finalize] [--root PATH] [--json]
+visceral run --run-id ID [--holder-prefix PREFIX] [--backend noop|subprocess] [--providers-config PATH] [--root PATH] [--json]
 visceral claim --run-id ID --task-id ID --holder ID [--ttl-seconds 300] [--root PATH] [--json]
 visceral checkpoint --run-id ID --task-id ID --status STATUS [--summary TEXT] [--root PATH] [--json]
-visceral verify --run-id ID [--verifier-id ID] [--root PATH] [--json]
+visceral verify --run-id ID [--verifier-id ID] [--backend noop|subprocess] [--providers-config PATH] [--check-cmd CMD] [--root PATH] [--json]
 visceral learn --run-id ID [--export] [--root PATH] [--json]
+visceral dispatch --run-id ID (--task '<json>' ... | --tasks-file PATH | --from-handoff PATH) \
+  [--providers-config PATH] [--backend noop|subprocess] [--check-cmd CMD] [--export-learnings] [--root PATH] [--json]
 visceral --version
 ```
 
-- `status` and `unlock-stale` are read-only and never create the state
-  database on a fresh root.
+- `status`, `quota`, and `unlock-stale` are read-only on fresh roots and
+  never create the state database when `.visceral/state.db` is absent.
+- `dispatch` runs the full waterfall (`recon` -> `plan` -> `run` -> `verify`
+  -> `learn`) in one command and emits a structured receipt (`executed`,
+  `verified`, `failed`, `provider_assignments`, `cooldowns`,
+  `lease_violations`).
+- When `--backend subprocess` is selected, child CLI processes run with
+  harness-detection markers (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`,
+  `CODEX_HOME`, `CURSOR_AGENT`, `VIBE_HOME`, `ANTIGRAVITY_AGENT`, `OPENCODE`)
+  stripped unless listed in `preserve_env`, automatically fall back to the
+  next eligible provider on HTTP 429 or quota exhaustion, and fail with
+  `lease_violation` details if unleased paths outside `packet.patterns` are
+  modified (leaving the working tree intact).
 - `checkpoint --status` accepts exactly: `pending`, `claimed`, `completed`,
   `failed`, `skipped`, `verified` (transitions are validated — see the
   graph below).
@@ -225,8 +243,11 @@ path — has no critiques and finalizes clean.
 | `VISCERAL_LEARNING_INVALID` | 2 | Invalid learning record: empty pattern, bad polarity, confidence/failure_rate outside [0, 1] |
 | `VISCERAL_BOOTSTRAP_INVALID` | 2 | Invalid init-agents input: unknown target, root resolving to the home, symlink escape, no harness detected under `auto` |
 | `VISCERAL_TASK_UNKNOWN` | 2 | Unknown run_id or task_id passed to a stage |
+| `VISCERAL_INVALID_HANDOFF` | 2 | Invalid crucible handoff.json input |
+| `VISCERAL_CONFIG_INVALID` | 2 | Invalid `providers.toml` path, TOML syntax, schema, or dispatch option |
 | `VISCERAL_UNRESOLVED_BLOCKERS` | 3 | Plan finalize refused: unresolved blocker-severity critiques (full_swarm) |
 | `VISCERAL_TASK_STATE` | 3 | Invalid task status transition, or a stage called in the wrong predecessor state |
+| `VISCERAL_PROVIDER_UNAVAILABLE` | 3 | No eligible CLI provider available for the requested stage |
 | `VISCERAL_LEASE_CONFLICT` | 4 | Claim refused by an overlapping active lease held by a different task/holder |
 | `VISCERAL_DOCTOR_FAILED` | 5 | One or more offline doctor checks failed (CLI; the MCP tool returns the report instead) |
 | `VISCERAL_NOT_A_REPO`, `VISCERAL_INVALID_GITFILE` | 2 | Coordination-root resolution failed (path errors) |

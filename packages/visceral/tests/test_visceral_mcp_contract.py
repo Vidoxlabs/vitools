@@ -292,3 +292,36 @@ def test_zero_stray_stdout_bytes_and_clean_exit(mcp_client: McpClient) -> None:
     for line in lines:
         message = json.loads(line.decode("utf-8"))  # raises on any stray byte
         assert message.get("jsonrpc") == "2.0"
+
+
+def test_visceral_run_invalid_providers_config_maps_to_tool_error(
+    mcp_client: McpClient, tmp_path: Path
+) -> None:
+    """Invalid providers_config on visceral_run surfaces VISCERAL_CONFIG_INVALID ToolError."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / ".git").mkdir()
+    initialize(mcp_client)
+    mcp_client.send(
+        {
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "visceral_run",
+                "arguments": {
+                    "run_id": "run-bad-cfg",
+                    "root": str(root),
+                    "backend": "subprocess",
+                    "providers_config": str(root / "nonexistent.toml"),
+                },
+            },
+        }
+    )
+    response = mcp_client.recv(7, timeout=120)
+    result = response["result"]
+    assert result["isError"] is True
+    text = "".join(
+        block.get("text", "") for block in result.get("content", []) if isinstance(block, dict)
+    )
+    assert "VISCERAL_CONFIG_INVALID" in text

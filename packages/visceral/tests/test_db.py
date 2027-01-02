@@ -211,7 +211,7 @@ def test_utcnow_iso_fixed_width_utc() -> None:
     stamp = db.utcnow_iso()
     assert TS_RE.fullmatch(stamp) is not None
     earlier = "2026-01-01T00:00:00.000000+00:00"
-    later = "2027-01-01T00:00:00.000000+00:00"
+    later = "2100-01-01T00:00:00.000000+00:00"
     assert earlier < stamp < later
 
 

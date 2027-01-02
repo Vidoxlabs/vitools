@@ -10,12 +10,13 @@ annotated inputs, domain failures raised as ``ToolError`` with the error
 code CONTAINED in the text, and ALL logging to ``sys.stderr`` (nothing but
 JSON-RPC frames on stdout).
 
-Seams: ``visceral_run``/``visceral_verify`` use the documented no-op
-WorkerFn/VerifierFn seams (no real subagents in this zero-daemon
-deterministic code); plug real seams via the Python API
-(:mod:`visceral.orchestrator`). ``visceral_doctor`` returns its report
-even when checks fail (a report tool, like yt-md's ``yt_doctor``); the
-CLI is where unhealthy maps to a non-zero exit.
+Seams: ``visceral_run``/``visceral_verify`` default to ``backend="noop"``
+(the deterministic offline WorkerFn/VerifierFn seams) and optionally accept
+``backend="subprocess"`` + ``providers_config`` (plus ``check_cmd`` on
+``visceral_verify``) to dispatch headless CLI workers and cross-lab
+verifiers. ``visceral_doctor`` returns its report even when checks fail
+(a report tool, like yt-md's ``yt_doctor``); the CLI is where unhealthy
+maps to a non-zero exit.
 
 Every input and output schema stays <= :data:`MAX_SCHEMA_BYTES` (16 KiB,
 owner-mandated budget; asserted by tests/test_visceral_mcp_schemas.py and
@@ -36,6 +37,12 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from visceral import __version__
+from visceral.dispatch import (
+    CrossLabVerifier,
+    DeterministicCheckVerifier,
+    DispatchBackend,
+    SubprocessWorker,
+)
 from visceral.doctor import DoctorReport, run_doctor
 from visceral.errors import VisceralError
 from visceral.orchestrator import (
@@ -44,7 +51,9 @@ from visceral.orchestrator import (
     LearnSummary,
     ReconSummary,
     TaskState,
+    VerifierFn,
     VerifySummary,
+    WorkerFn,
     checkpoint,
     claim,
     learn,
@@ -58,6 +67,7 @@ from visceral.orchestrator import (
 )
 from visceral.paths import VisceralPathError, resolve_coordination_root
 from visceral.planner import PlanResult, TaskSpec
+from visceral.providers import load_routing_policy
 
 #: Owner-mandated serialized schema-size budget per tool (input and output).
 MAX_SCHEMA_BYTES = 16384
@@ -262,8 +272,9 @@ def visceral_plan(
     description=(
         "Stage 3 execute: walk the plan's waves claiming each pending task, "
         "run the worker seam, and checkpoint the outcome (leases release at "
-        "task end). Uses the documented no-op worker seam (records completion "
-        "without side effects); plug a real WorkerFn via the Python API. "
+        "task end). Defaults to backend='noop' (deterministic offline seam); "
+        "pass backend='subprocess' (and optional providers_config) to route "
+        "tasks to headless CLI providers with 429 fallback and lease checks. "
         "Requires a finalized (ready) run."
     ),
     annotations=ToolAnnotations(
@@ -283,13 +294,28 @@ def visceral_run(
     holder_prefix: Annotated[
         str, Field(description="Prefix for the worker holder ids (default 'worker').")
     ] = "worker",
+    backend: Annotated[
+        DispatchBackend,
+        Field(description="Execution backend: 'noop' (default) or 'subprocess'."),
+    ] = "noop",
+    providers_config: Annotated[
+        str | None,
+        Field(description="Optional path to a providers.toml routing policy."),
+    ] = None,
 ) -> ExecuteSummary:
-    """Execute the run's waves with the no-op worker seam."""
+    """Execute the run's waves with the selected worker backend."""
     try:
+        resolved_root = _resolve_root(root)
+        worker_fn: WorkerFn = noop_worker
+        if backend == "subprocess":
+            policy = load_routing_policy(resolved_root, config_path=providers_config)
+            worker_fn = SubprocessWorker(resolved_root, policy=policy)
+        elif providers_config is not None:
+            load_routing_policy(resolved_root, config_path=providers_config)
         return run(
-            _resolve_root(root),
+            resolved_root,
             run_id=run_id,
-            worker=noop_worker,
+            worker=worker_fn,
             holder_prefix=holder_prefix,
         )
     except (VisceralError, VisceralPathError) as exc:
@@ -386,8 +412,9 @@ def visceral_checkpoint(
     description=(
         "Stage 4 verify: run the verifier seam over the run's completed "
         "tasks, record verifications rows + events, and move passed tasks to "
-        "'verified'. Uses the documented no-op verifier seam (passes without "
-        "running checks); plug a real VerifierFn via the Python API."
+        "'verified'. Defaults to backend='noop'; pass backend='subprocess' "
+        "(plus optional providers_config and check_cmd) to verify via a "
+        "cross-lab read-only CLI provider."
     ),
     annotations=ToolAnnotations(
         title="Visceral Verify",
@@ -406,13 +433,42 @@ def visceral_verify(
         str | None,
         Field(description="Coordination root path (default: resolved from the server cwd)."),
     ] = None,
+    backend: Annotated[
+        DispatchBackend,
+        Field(description="Verification backend: 'noop' (default) or 'subprocess'."),
+    ] = "noop",
+    providers_config: Annotated[
+        str | None,
+        Field(description="Optional path to a providers.toml routing policy."),
+    ] = None,
+    check_cmd: Annotated[
+        str | None,
+        Field(description="Optional deterministic check command (run with shell=False)."),
+    ] = None,
 ) -> VerifySummary:
-    """Verify completed tasks with the no-op verifier seam."""
+    """Verify completed tasks with the selected verifier backend."""
     try:
+        resolved_root = _resolve_root(root)
+        verifier_fn: VerifierFn = noop_verifier
+        if backend == "subprocess":
+            policy = load_routing_policy(resolved_root, config_path=providers_config)
+            verifier_fn = CrossLabVerifier(
+                resolved_root,
+                policy=policy,
+                check_cmd=check_cmd,
+            )
+        else:
+            if providers_config is not None:
+                load_routing_policy(resolved_root, config_path=providers_config)
+            if check_cmd is not None:
+                verifier_fn = DeterministicCheckVerifier(
+                    resolved_root,
+                    check_cmd=check_cmd,
+                )
         return verify(
-            _resolve_root(root),
+            resolved_root,
             run_id=run_id,
-            verifier=noop_verifier,
+            verifier=verifier_fn,
             verifier_id=verifier_id,
         )
     except (VisceralError, VisceralPathError) as exc:
